@@ -1,0 +1,29 @@
+# Yazi keymap customizations
+# Extends defaults -- only overrides/additions listed here
+# Syntax: yazi v26.x (uses "mgr" not "manager", "%s" not "$0")
+
+# M = Markdown preview with Glow (avoids shadowing "g" prefix navigation)
+# "g" is a prefix key for: gg (top), gh (home), gc (config), gd (downloads),
+# g<Space> (zoxide jump), gf (follow symlink) -- do not override it
+[[mgr.prepend_keymap]]
+on = "M"
+run = 'shell "PAGER=\"less -R\" glow -p %s" --block --confirm'
+desc = "Preview current file with Glow"
+
+# e = Open exact file and checkout in VS Code
+[[mgr.prepend_keymap]]
+on = "e"
+run = 'shell "open-dev-document %s" --orphan --confirm'
+desc = "Open in VS Code (exact checkout)"
+
+# B = Browse current directory in desktop VS Code; Mo integration retired.
+[[mgr.prepend_keymap]]
+on = "B"
+run = 'shell "open-dev-document %h" --orphan --confirm'
+desc = "Browse folder in VS Code (Mo retired)"
+
+# Shift-O = Reveal in Finder (opens the containing folder and selects the file)
+[[mgr.prepend_keymap]]
+on = "O"
+run = 'shell "open -R %s" --confirm'
+desc = "Reveal in Finder"

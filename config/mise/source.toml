@@ -1,0 +1,12 @@
+# Personal defaults. This tracked source is inert until `toolchain update --apply`.
+[tools]
+node = "26.9.0"
+bun = "1.4.4"
+python = "3.11.9"
+"github:gastownhall/beads" = "1.3.0"
+
+[settings]
+idiomatic_version_file_enable_tools = ["node", "python"]
+lockfile = true
+not_found_auto_install = false
+not_found_system_fallback = false

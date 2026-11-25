@@ -7,5 +7,6 @@ coverage/
 .env
 .env.*
 !.env.example
+bin/kgp
 
 .worktrees/

@@ -1,0 +1,37 @@
+{
+  "activationApps" : [
+
+  ],
+  "activationSites" : [
+
+  ],
+  "autocapitalizeInsert" : true,
+  "contextFromActiveApplication" : false,
+  "contextFromClipboard" : false,
+  "contextFromSelection" : false,
+  "contextTemplate" : "Use the copied text as context to complete this task.\n\nCopied text: ",
+  "description" : "",
+  "diarize" : false,
+  "iconName" : "macbook",
+  "key" : "local",
+  "language" : "en",
+  "languageModelID" : "",
+  "literalPunctuation" : false,
+  "name" : "Default",
+  "prompt" : "",
+  "promptExamples" : [
+
+  ],
+  "realtimeOutput" : false,
+  "script" : "",
+  "scriptEnabled" : false,
+  "shortcut" : {
+    "carbonKeyCode" : 62,
+    "carbonModifiers" : 4096
+  },
+  "translateToEnglish" : false,
+  "type" : "voice",
+  "useSystemAudio" : false,
+  "version" : 1,
+  "voiceModelID" : "cohere-transcribe-q4"
+}

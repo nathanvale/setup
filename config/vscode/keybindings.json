@@ -1,0 +1,128 @@
+// ============================================================================
+// NATHAN VALE — VMUX-STYLE KEYBINDINGS FOR ADHD-FRIENDLY AGENTIC CODING
+// Cleaned, structured, readable, and future-proof.
+// ============================================================================
+
+[
+	{ "key": "ctrl+cmd+,", "command": "workbench.action.openSettingsJson" },
+	{
+		"key": "ctrl+backspace",
+		"command": "workbench.action.navigateToLastEditLocation"
+	},
+	// Ctrl+G leader bindings live in the Nathan ADHD Helper extension.
+
+	// ───────────────────────────────────────────────────────────────
+	// LAYOUT MODES (Laptop / Big Monitor)
+	// ───────────────────────────────────────────────────────────────
+
+	{
+		"key": "ctrl+cmd+1",
+		"command": "extension.multiCommand.execute",
+		"args": { "command": "layout.laptopMode" }
+	},
+	{
+		"key": "ctrl+cmd+2",
+		"command": "extension.multiCommand.execute",
+		"args": { "command": "layout.bigMonitor" }
+	},
+	{
+		"key": "escape escape",
+		"command": "-workbench.action.exitZenMode",
+		"when": "inZenMode"
+	},
+
+	// ───────────────────────────────────────────────────────────────
+	// TERMINAL PANE NAVIGATION
+	// ───────────────────────────────────────────────────────────────
+
+	{
+		"key": "ctrl+alt+h",
+		"command": "workbench.action.terminal.focusPreviousPane",
+		"when": "terminalFocus && terminalHasBeenCreated || terminalFocus && terminalProcessSupported"
+	},
+	{
+		"key": "alt+cmd+left",
+		"command": "-workbench.action.terminal.focusPreviousPane"
+	},
+
+	{
+		"key": "ctrl+alt+l",
+		"command": "workbench.action.terminal.focusNextPane",
+		"when": "terminalFocus && terminalHasBeenCreated || terminalFocus && terminalProcessSupported"
+	},
+	{
+		"key": "alt+cmd+right",
+		"command": "-workbench.action.terminal.focusNextPane"
+	},
+
+	{
+		"key": "shift+alt+h",
+		"command": "workbench.action.terminal.focusPrevious",
+		"when": "terminalFocus && terminalHasBeenCreated && !terminalEditorFocus"
+	},
+	{
+		"key": "shift+cmd[",
+		"command": "-workbench.action.terminal.focusPrevious"
+	},
+
+	// ───────────────────────────────────────────────────────────────
+	// EDITOR SPLITTING / GROUP MANAGEMENT
+	// ───────────────────────────────────────────────────────────────
+
+	{ "key": "ctrl--", "command": "workbench.action.previousEditor" },
+	{ "key": "ctrl-=", "command": "workbench.action.nextEditor" },
+
+	// ───────────────────────────────────────────────────────────────
+	// PANEL / SIDEBAR RESIZING
+	// ───────────────────────────────────────────────────────────────
+
+	{ "key": "ctrl+'", "command": "workbench.action.increaseViewWidth" },
+	{ "key": "ctrl+;", "command": "workbench.action.decreaseViewWidth" },
+
+	// ───────────────────────────────────────────────────────────────
+	// FILE / TAB / WINDOW
+	// ───────────────────────────────────────────────────────────────
+
+	{ "key": "ctrl+s w", "command": "workbench.action.switchWindow" },
+
+	// Open lazygit. Uses the "lazygit" terminal profile defined in
+	// settings.json, and inherits terminal.integrated.defaultLocation
+	// ("editor"), so it opens as a full editor tab rather than in the panel.
+	{
+		"key": "ctrl+s g",
+		"command": "workbench.action.terminal.newWithProfile",
+		"args": { "profileName": "lazygit" }
+	},
+
+	{
+		"key": "alt+space",
+		"command": "editor.action.inlineSuggest.trigger",
+		"when": "editorTextFocus && !inlineSuggestionsVisible"
+	},
+
+	// ───────────────────────────────────────────────────────────────
+	// TERMINAL MISC
+	// ───────────────────────────────────────────────────────────────
+
+	{
+		"key": "shift+enter",
+		"command": "workbench.action.terminal.sendSequence",
+		"args": { "text": "\\\r\n" },
+		"when": "terminalFocus"
+	},
+	{
+		"key": "cmd+n",
+		"command": "-workbench.action.chat.newChat",
+		"when": "chatIsEnabled && inChat && chatLocation == 'panel'"
+	},
+	{
+		"key": "cmd+n",
+		"command": "-workbench.action.openChat",
+		"when": "chatIsEnabled && inChat && inChatEditor"
+	},
+	{
+		"key": "ctrl+l",
+		"command": "-workbench.action.chat.newChat",
+		"when": "chatIsEnabled && inChat && chatLocation == 'panel'"
+	}
+]

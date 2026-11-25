@@ -1,0 +1,79 @@
+root = "~/.local/share/my-second-brain-playground/herdr-projects-root"
+
+[profiles.codex-safe]
+agent = "codex"
+model = "gpt-6-luna"
+effort = "medium"
+args = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", "~/.local/share/my-second-brain-playground/herdr-projects-root", "--ask-for-approval", "never", "--search"]
+
+[profiles.claude-opus]
+agent = "claude"
+model = "claude-opus-5-5"
+effort = "high"
+description = "Claude Code on Opus 5.5 at high effort: design-sensitive code, live proofs, reviews"
+
+[profiles.claude-sonnet]
+agent = "claude"
+model = "claude-sonnet-5"
+effort = "medium"
+
+[profiles.codex-sol]
+agent = "codex"
+model = "gpt-6-sol"
+effort = "high"
+
+[profiles.claude-fable]
+agent = "claude"
+model = "claude-fable-5-1"
+effort = "high"
+
+[profiles.codex-luna-max]
+agent = "codex"
+model = "gpt-6-luna"
+effort = "max"
+description = "GPT-6-Luna at max effort: Figma and Chrome parity checks"
+args = ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.network_access=true", "--add-dir", "~/.local/share/my-second-brain-playground/herdr-projects-root", "--ask-for-approval", "never", "--search"]
+
+[profiles.claude-haik]
+agent = "claude"
+model = "claude-haiku-4-5-20251001"
+
+[profiles.claude-haiku]
+agent = "claude"
+model = "claude-haiku-4-5-20251001"
+
+[profiles.codex-intake-fg]
+agent = "codex"
+model = "gpt-6-luna"
+effort = "medium"
+description = "Granted one-item Source Intake foreground"
+args = ["--sandbox", "danger-full-access", "--ask-for-approval", "never"]
+
+[profiles.codex-terra]
+agent = "codex"
+model = "gpt-5.6-terra"
+effort = "high"
+
+[profiles.codex-sol61]
+agent = "codex"
+model = "gpt-6.1-sol"
+effort = "high"
+
+[profiles.claude-sonnet-55]
+agent = "claude"
+model = "claude-sonnet-5-5"
+effort = "high"
+
+[profiles.claude-sonnet-monash]
+agent = "claude"
+model = "claude-sonnet-5"
+effort = "high"
+description = "Sonnet 5 high on Monash Foundry: EN01 lane work"
+args = ["--settings", '{"env":{"CLAUDE_CODE_USE_FOUNDRY":"1","ANTHROPIC_FOUNDRY_RESOURCE":"monash-edu-smst-ai-claude-code"}}']
+
+[profiles.claude-sonnet-monash-gpt]
+agent = "claude"
+model = "claude-sonnet-5"
+effort = "high"
+description = "Sonnet 5 on the Monash Foundry GPT resource: isolated EN02 route candidate"
+args = ["--settings", '{"env":{"CLAUDE_CODE_USE_FOUNDRY":"1","ANTHROPIC_FOUNDRY_RESOURCE":"monash-edu-esol-smst-ai-dev-gpt","ANTHROPIC_DEFAULT_SONNET_MODEL":"claude-sonnet-5","ANTHROPIC_DEFAULT_HAIKU_MODEL":"claude-sonnet-5","ANTHROPIC_API_KEY":"","ANTHROPIC_AUTH_TOKEN":"","ANTHROPIC_BASE_URL":"","ANTHROPIC_FOUNDRY_API_KEY":"","ANTHROPIC_FOUNDRY_AUTH_TOKEN":"","ANTHROPIC_FOUNDRY_BASE_URL":"","CLAUDE_CODE_USE_BEDROCK":"","CLAUDE_CODE_USE_VERTEX":""}}']

@@ -1,4 +1,10 @@
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  statSync,
+} from "node:fs";
 import { mkdir, rename, symlink, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
@@ -87,7 +93,9 @@ export function inspectLinkStatus(
     const stat = lstatSync(destination);
     if (!stat.isSymbolicLink()) return "different";
     const target = readlinkSync(destination);
-    return target === expectedSource ? "in-place" : "different";
+    if (target !== expectedSource) return "different";
+    statSync(destination);
+    return "in-place";
   } catch (error) {
     if (isMissingError(error)) return "missing";
     throw error;

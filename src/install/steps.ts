@@ -26,6 +26,7 @@ export async function runToolsStep<Effect extends string>(params: {
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
   readonly profile: Profile;
+  readonly repoRoot: string;
   readonly brewPath: string | null;
   readonly misePath: string | null;
   readonly brewfilePath: string;
@@ -40,7 +41,8 @@ export async function runToolsStep<Effect extends string>(params: {
       params.recorded,
       params.validatePath(params.brewPath),
       ["bundle", `--file=${params.brewfilePath}`],
-      params.profile,
+      { HOMEBREW_DOTFILES_PROFILE: params.profile },
+      params.validatePath,
     );
     brewExitCode = brewResult.exitCode;
     const confirmed = isConfirmedProgramResult(
@@ -56,7 +58,7 @@ export async function runToolsStep<Effect extends string>(params: {
       params.programs,
       params.recorded,
       params.validatePath(params.misePath),
-      ["install"],
+      ["-C", params.repoRoot, "install"],
     );
     miseExitCode = miseResult.exitCode;
     const confirmed = isConfirmedProgramResult(

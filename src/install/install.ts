@@ -287,6 +287,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 programs: context.programs,
                 recorded,
                 profile,
+                repoRoot: options.repoRoot,
                 brewPath,
                 misePath,
                 brewfilePath,

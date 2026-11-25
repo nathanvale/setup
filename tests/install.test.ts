@@ -41,6 +41,11 @@ printf 'mise %s\\n' "$*" >> "${logFile}"
 if [ -n "\${STUB_MISE_FAIL:-}" ]; then
   exit 1
 fi
+case "$*" in
+  *--json*)
+    printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
+    ;;
+esac
 exit 0
 `;
   writeFileSync(join(binDir, "brew"), brewStub);
@@ -151,7 +156,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const calls = readCalls(logFile);
       expect(calls.length).toBe(2);
       expect(calls[0]).toStartWith("brew bundle --file=");
-      expect(calls[1]).toBe("mise install");
+      expect(calls[1]).toBe(`mise -C ${repoRoot} install`);
 
       expect(lstatSync(join(home, ".zshrc")).isSymbolicLink()).toBe(true);
       expect(readlinkSync(join(home, ".zshrc"))).toBe(join(repoRoot, ".zshrc"));
@@ -226,7 +231,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const emptyCalls = readCalls(logFile);
       expect(emptyCalls.length).toBe(2);
       expect(emptyCalls[0]).toStartWith("brew bundle check --file=");
-      expect(emptyCalls[1]).toBe("mise ls");
+      expect(emptyCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
       expect(emptyCheck.stdout).toContain("missing");
 
       writeFileSync(logFile, "");
@@ -254,7 +259,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const cleanCalls = readCalls(logFile);
       expect(cleanCalls.length).toBe(2);
       expect(cleanCalls[0]).toStartWith("brew bundle check --file=");
-      expect(cleanCalls[1]).toBe("mise ls");
+      expect(cleanCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
 
       rmSync(join(home, ".zshrc"));
       writeFileSync(join(home, ".zshrc"), "# hand edited\n");
@@ -277,7 +282,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const driftCalls = readCalls(logFile);
       expect(driftCalls.length).toBe(2);
       expect(driftCalls[0]).toStartWith("brew bundle check --file=");
-      expect(driftCalls[1]).toBe("mise ls");
+      expect(driftCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -401,7 +406,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expect(readCalls(logFile)).toEqual(["mise install"]);
+      expect(readCalls(logFile)).toEqual([`mise -C ${repoRoot} install`]);
 
       writeFileSync(logFile, "");
       const beforeHome = captureFingerprint(home);
@@ -411,7 +416,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expect(readCalls(logFile)).toEqual(["mise ls"]);
+      expect(readCalls(logFile)).toEqual([`mise -C ${repoRoot} ls --json`]);
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
       ).toBe(true);

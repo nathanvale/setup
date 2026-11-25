@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../shared/causes.ts";
@@ -29,7 +32,52 @@ export type CheckCommandOptions = {
 type CheckToolResult = {
   readonly status: "in-place" | "missing" | "different" | "skipped";
   readonly exitCode: number | null;
+  readonly missingRuntimes?: readonly string[];
 };
+
+function evaluateMiseListOutput(
+  exitCode: number | null,
+  stdout: string,
+): CheckToolResult {
+  if (exitCode !== 0) {
+    return { status: "different", exitCode };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return { status: "different", exitCode };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { status: "different", exitCode };
+  }
+  const missingRuntimes: string[] = [];
+  for (const [tool, entries] of Object.entries(parsed)) {
+    if (!Array.isArray(entries)) {
+      return { status: "different", exitCode };
+    }
+    for (const entry of entries) {
+      if (typeof entry !== "object" || entry === null) {
+        return { status: "different", exitCode };
+      }
+      const installed: unknown = Reflect.get(entry, "installed");
+      if (installed !== true) {
+        const version: unknown =
+          Reflect.get(entry, "version") ??
+          Reflect.get(entry, "requested_version");
+        missingRuntimes.push(
+          typeof version === "string" && version.length > 0
+            ? `${tool}@${version}`
+            : tool,
+        );
+      }
+    }
+  }
+  if (missingRuntimes.length > 0) {
+    return { status: "missing", exitCode, missingRuntimes };
+  }
+  return { status: "in-place", exitCode };
+}
 
 export function createCheckCommand(options: CheckCommandOptions) {
   return command({
@@ -90,7 +138,8 @@ export function createCheckCommand(options: CheckCommandOptions) {
             context.programs,
             options.validatePath(brewPath),
             ["bundle", "check", `--file=${brewfilePath}`],
-            profile,
+            { HOMEBREW_DOTFILES_PROFILE: profile },
+            options.validatePath,
           );
           brewCheck = {
             status: ran.exitCode === 0 ? "in-place" : "different",
@@ -104,15 +153,26 @@ export function createCheckCommand(options: CheckCommandOptions) {
       if (misePath === null) {
         miseCheck = { status: "missing", exitCode: null };
       } else {
-        const ran = await runInspectProgram(
-          context.programs,
-          options.validatePath(misePath),
-          ["ls"],
-        );
-        miseCheck = {
-          status: ran.exitCode === 0 ? "in-place" : "different",
-          exitCode: ran.exitCode,
-        };
+        const miseScratch = mkdtempSync(join(tmpdir(), "setup-mise-check-"));
+        const miseStateDir = join(miseScratch, "state");
+        const miseCacheDir = join(miseScratch, "cache");
+        mkdirSync(miseStateDir, { recursive: true });
+        mkdirSync(miseCacheDir, { recursive: true });
+        try {
+          const ran = await runInspectProgram(
+            context.programs,
+            options.validatePath(misePath),
+            ["-C", options.repoRoot, "ls", "--json"],
+            {
+              MISE_STATE_DIR: miseStateDir,
+              MISE_CACHE_DIR: miseCacheDir,
+            },
+            options.validatePath,
+          );
+          miseCheck = evaluateMiseListOutput(ran.exitCode, ran.stdout);
+        } finally {
+          rmSync(miseScratch, { recursive: true, force: true });
+        }
       }
 
       const items = inspectLinkEntries(

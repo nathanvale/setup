@@ -31,39 +31,49 @@ export function isConfirmedProgramResult(
   );
 }
 
-async function withProfileEnv<T>(
-  profile: string | undefined,
-  work: () => Promise<T>,
-): Promise<T> {
-  if (profile === undefined) return work();
-  const previous = process.env.HOMEBREW_DOTFILES_PROFILE;
-  process.env.HOMEBREW_DOTFILES_PROFILE = profile;
-  try {
-    return await work();
-  } finally {
-    if (previous === undefined) {
-      delete process.env.HOMEBREW_DOTFILES_PROFILE;
-    } else {
-      process.env.HOMEBREW_DOTFILES_PROFILE = previous;
-    }
-  }
+function resolveEnvCommand(
+  executable: ExecutablePath,
+  args: readonly string[],
+  envOverrides: Readonly<Record<string, string>> | undefined,
+  validatePath?: PathValidator,
+): { readonly executable: ExecutablePath; readonly args: readonly string[] } {
+  if (envOverrides === undefined) return { executable, args };
+  const entries = Object.entries(envOverrides);
+  if (entries.length === 0) return { executable, args };
+  const envBinary = resolveExecutable("env") ?? "/usr/bin/env";
+  const envExecutable =
+    validatePath !== undefined ? validatePath(envBinary) : executable;
+  if (validatePath === undefined) return { executable, args };
+  return {
+    executable: envExecutable,
+    args: [
+      ...entries.map(([key, value]) => `${key}=${value}`),
+      executable,
+      ...args,
+    ],
+  };
 }
 
 export function runInspectProgram(
   programs: ProgramsCapability,
   executable: ExecutablePath,
   args: readonly string[],
-  brewProfile?: string,
+  envOverrides?: Readonly<Record<string, string>>,
+  validatePath?: PathValidator,
 ): Promise<ProgramResult> {
-  return withProfileEnv(brewProfile, () =>
-    programs.inspect({
-      executable,
-      args,
-      timeoutMilliseconds: defaultTimeoutMilliseconds,
-      outputLimitBytes: defaultOutputLimitBytes,
-      shutdownMilliseconds: defaultShutdownMilliseconds,
-    }),
+  const resolved = resolveEnvCommand(
+    executable,
+    args,
+    envOverrides,
+    validatePath,
   );
+  return programs.inspect({
+    executable: resolved.executable,
+    args: resolved.args,
+    timeoutMilliseconds: defaultTimeoutMilliseconds,
+    outputLimitBytes: defaultOutputLimitBytes,
+    shutdownMilliseconds: defaultShutdownMilliseconds,
+  });
 }
 
 export function runDomainProgram<Effect extends string>(
@@ -71,15 +81,20 @@ export function runDomainProgram<Effect extends string>(
   recorded: RecordedEffect<Effect>,
   executable: ExecutablePath,
   args: readonly string[],
-  brewProfile?: string,
+  envOverrides?: Readonly<Record<string, string>>,
+  validatePath?: PathValidator,
 ): Promise<ProgramResult> {
-  return withProfileEnv(brewProfile, () =>
-    programs.domain(recorded).start({
-      executable,
-      args,
-      timeoutMilliseconds: defaultTimeoutMilliseconds,
-      outputLimitBytes: defaultOutputLimitBytes,
-      shutdownMilliseconds: defaultShutdownMilliseconds,
-    }),
+  const resolved = resolveEnvCommand(
+    executable,
+    args,
+    envOverrides,
+    validatePath,
   );
+  return programs.domain(recorded).start({
+    executable: resolved.executable,
+    args: resolved.args,
+    timeoutMilliseconds: defaultTimeoutMilliseconds,
+    outputLimitBytes: defaultOutputLimitBytes,
+    shutdownMilliseconds: defaultShutdownMilliseconds,
+  });
 }

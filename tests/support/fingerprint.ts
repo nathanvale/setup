@@ -1,10 +1,10 @@
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, relative } from "node:path";
 import {
   captureFingerprint,
   compareCodePoints,
   type Fingerprint,
   type FingerprintEntry,
-  hashFilePrefix,
+  hashCapturedPrefix,
   secretPathPattern,
 } from "./fingerprint-capture.ts";
 
@@ -53,7 +53,6 @@ function isInsideFolder(entryPath: string, folderPath: string): boolean {
 function isScanLogAppendValid(
   before: FingerprintEntry | undefined,
   after: FingerprintEntry | undefined,
-  afterRoot: string,
 ): boolean {
   if (after === undefined || after.type !== "file") return false;
   if (after.secret || before?.secret === true) return false;
@@ -72,11 +71,8 @@ function isScanLogAppendValid(
   const afterSize = BigInt(after.size);
   if (afterSize < beforeSize) return false;
   if (afterSize === beforeSize) return before.sha256 === after.sha256;
-  const prefixHash = hashFilePrefix(
-    join(afterRoot, after.path),
-    Number(beforeSize),
-  );
-  return prefixHash === before.sha256;
+  const prefixHash = hashCapturedPrefix(after, Number(beforeSize));
+  return prefixHash !== null && prefixHash === before.sha256;
 }
 
 function isSecretPathInSnapshots(
@@ -217,7 +213,6 @@ function compareEntries(
 }
 
 type NormalizedCompareContext = {
-  readonly afterRoot: string;
   readonly scanLogPath: string | null;
   readonly ledgerFolder: string | null;
   readonly afterRevert: boolean;
@@ -240,7 +235,7 @@ function comparePath(
   if (
     context.scanLogPath !== null &&
     path === context.scanLogPath &&
-    isScanLogAppendValid(beforeEntry, afterEntry, context.afterRoot)
+    isScanLogAppendValid(beforeEntry, afterEntry)
   ) {
     return;
   }
@@ -287,7 +282,6 @@ export function compareFingerprints(
       ? null
       : normalizeOptionPath(after.root, options.allowLedgerFolder);
   const context: NormalizedCompareContext = {
-    afterRoot: after.root,
     scanLogPath,
     ledgerFolder,
     afterRevert: options.afterRevert === true,

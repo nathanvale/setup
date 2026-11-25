@@ -1,16 +1,12 @@
 import { createHash } from "node:crypto";
 import {
   type BigIntStats,
-  closeSync,
   lstatSync,
-  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
-  readSync,
-  realpathSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 export const secretPathPattern =
   /(^|\/)(\.env[^/]*|op|hosts\.yml|gcloud|.*\.keychain(-db)?)(\/|$)/;
@@ -62,76 +58,85 @@ function entryKindFromStat(stat: BigIntStats): FingerprintEntryKind {
   return "other";
 }
 
-function resolveWithoutOpeningLeaf(targetPath: string): string {
-  const parent = dirname(targetPath);
-  const name = basename(targetPath);
-  try {
-    return join(realpathSync.native(parent), name);
-  } catch {
-    return targetPath;
-  }
-}
-
 const maxSymlinkHops = 40;
+const capturedFileBytes = new WeakMap<FingerprintEntry, Buffer>();
 
-function resolvePathSafely(
-  fullPath: string,
-  linkTarget: string | null,
-): string {
-  let current = resolveWithoutOpeningLeaf(fullPath);
-  let target = linkTarget;
-  for (let hop = 0; hop < maxSymlinkHops && target !== null; hop += 1) {
-    current = resolveWithoutOpeningLeaf(resolve(dirname(current), target));
-    try {
-      const stat = lstatSync(current);
-      target = stat.isSymbolicLink() ? readlinkSync(current) : null;
-    } catch {
-      target = null;
+function pushPathComponents(stack: string[], pathValue: string): void {
+  const parts = pathValue.split("/");
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (part !== undefined && part.length > 0) {
+      stack.push(part);
     }
   }
-  return current;
 }
 
-function isSecretEntryPath(
-  relativePath: string,
-  fullPath: string,
-  linkTarget: string | null,
-): boolean {
+function resolvePathSafely(fullPath: string): string {
+  const absoluteStart = isAbsolute(fullPath)
+    ? fullPath
+    : `${process.cwd()}/${fullPath}`;
+  const resolvedParts: string[] = [];
+  const pending: string[] = [];
+  pushPathComponents(pending, absoluteStart);
+  let hops = 0;
+
+  while (pending.length > 0) {
+    const part = pending.pop();
+    if (part === undefined || part === ".") continue;
+    if (part === "..") {
+      resolvedParts.pop();
+      continue;
+    }
+    const candidate = `/${[...resolvedParts, part].join("/")}`;
+    try {
+      const stat = lstatSync(candidate);
+      if (stat.isSymbolicLink() && hops < maxSymlinkHops) {
+        hops += 1;
+        const target = readlinkSync(candidate);
+        if (target.startsWith("/")) {
+          resolvedParts.length = 0;
+        }
+        pushPathComponents(pending, target);
+        continue;
+      }
+    } catch {
+      resolvedParts.push(part);
+      continue;
+    }
+    resolvedParts.push(part);
+  }
+
+  return `/${resolvedParts.join("/")}`;
+}
+
+function isSecretEntryPath(relativePath: string, fullPath: string): boolean {
   if (
     secretPathPattern.test(relativePath) ||
     secretPathPattern.test(fullPath)
   ) {
     return true;
   }
-  return secretPathPattern.test(resolvePathSafely(fullPath, linkTarget));
+  return secretPathPattern.test(resolvePathSafely(fullPath));
 }
 
-function hashFile(fullPath: string): string {
-  return createHash("sha256").update(readFileSync(fullPath)).digest("hex");
+function hashBytes(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
-export function hashFilePrefix(fullPath: string, byteLength: number): string {
-  const buffer = Buffer.alloc(byteLength);
-  const descriptor = openSync(fullPath, "r");
-  try {
-    let offset = 0;
-    while (offset < byteLength) {
-      const bytesRead = readSync(
-        descriptor,
-        buffer,
-        offset,
-        byteLength - offset,
-        offset,
-      );
-      if (bytesRead === 0) break;
-      offset += bytesRead;
-    }
-    return createHash("sha256")
-      .update(buffer.subarray(0, offset))
-      .digest("hex");
-  } finally {
-    closeSync(descriptor);
+export function hashCapturedPrefix(
+  entry: FingerprintEntry,
+  byteLength: number,
+): string | null {
+  const content = capturedFileBytes.get(entry);
+  if (content === undefined) return null;
+  if (
+    !Number.isSafeInteger(byteLength) ||
+    byteLength < 0 ||
+    byteLength > content.byteLength
+  ) {
+    return null;
   }
+  return hashBytes(content.subarray(0, byteLength));
 }
 
 function isPermissionError(error: unknown): boolean {
@@ -145,13 +150,17 @@ function isPermissionError(error: unknown): boolean {
 function readEntry(fullPath: string, relativePath: string): FingerprintEntry {
   const stat = lstatSync(fullPath, { bigint: true });
   const type = entryKindFromStat(stat);
-  const linkTarget = type === "symlink" ? readlinkSync(fullPath) : null;
-  const secret = isSecretEntryPath(relativePath, fullPath, linkTarget);
+  const linkTarget =
+    type === "symlink"
+      ? readlinkSync(fullPath, "buffer").toString("hex")
+      : null;
+  const secret = isSecretEntryPath(relativePath, fullPath);
   const mode = Number(stat.mode & 0o7777n);
   const unreadable = type === "directory" && secret && (mode & 0o500) !== 0o500;
-  const sha256 = type === "file" && !secret ? hashFile(fullPath) : null;
+  const content = type === "file" && !secret ? readFileSync(fullPath) : null;
+  const sha256 = content === null ? null : hashBytes(content);
   const recordTimes = secret || unreadable;
-  return {
+  const entry: FingerprintEntry = {
     path: relativePath,
     type,
     mode,
@@ -165,6 +174,10 @@ function readEntry(fullPath: string, relativePath: string): FingerprintEntry {
     mtimeNs: recordTimes ? stat.mtimeNs.toString() : null,
     ctimeNs: recordTimes ? stat.ctimeNs.toString() : null,
   };
+  if (content !== null) {
+    capturedFileBytes.set(entry, content);
+  }
+  return entry;
 }
 
 function markEntryUnreadable(

@@ -3,6 +3,7 @@ import {
   appendFileSync,
   chmodSync,
   closeSync,
+  lstatSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -385,8 +386,12 @@ test("scan-log allowance rejects a file replaced by rename", () => {
     writeFileSync(scanLog, '{"date":"2026-11-26","clean":true}\n');
 
     const before = captureFingerprint(root);
+    const beforeInode = lstatSync(scanLog, { bigint: true }).ino;
 
     writeFileSync(replacementLog, '{"date":"2026-11-26","clean":true}\n');
+    expect(lstatSync(replacementLog, { bigint: true }).ino).not.toBe(
+      beforeInode,
+    );
     renameSync(replacementLog, scanLog);
     const afterSameContentReplace = captureFingerprint(root);
 
@@ -403,15 +408,20 @@ test("scan-log allowance rejects a file replaced by rename", () => {
       ),
     ).toBe(true);
 
+    const beforeAppended = captureFingerprint(root);
+    const beforeAppendedInode = lstatSync(scanLog, { bigint: true }).ino;
     writeFileSync(
       replacementLog,
       '{"date":"2026-11-26","clean":true}\n{"date":"2026-11-27","clean":true}\n',
+    );
+    expect(lstatSync(replacementLog, { bigint: true }).ino).not.toBe(
+      beforeAppendedInode,
     );
     renameSync(replacementLog, scanLog);
     const afterAppendedReplace = captureFingerprint(root);
 
     const appendedReplaceComparison = compareFingerprints(
-      before,
+      beforeAppended,
       afterAppendedReplace,
       { allowScanLogAppend: "state/scan-log.jsonl" },
     );

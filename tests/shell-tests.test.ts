@@ -35,8 +35,13 @@ const macOnlyTests = new Set<string>([
   "herdr-gui-server-test.sh",
   "herdr-report-forward-test.sh",
   "lm-studio-ensure-test.sh",
+  "with-one-password-token-test.sh",
   "zsh-startup-silence-test.sh",
 ]);
+
+const plutilDependentTests = new Set<string>(["husky-direct-pins-test.sh"]);
+
+const lockfDependentTests = new Set<string>(["toolchain-apply-test.sh"]);
 
 function canRunProcessList(): boolean {
   try {
@@ -82,6 +87,8 @@ function hasSilentCompinit(): boolean {
 const psAvailable = canRunProcessList();
 const zshAvailable = hasZsh();
 const compinitSilent = hasSilentCompinit();
+const plutilAvailable = existsSync("/usr/bin/plutil");
+const lockfAvailable = existsSync("/usr/bin/lockf");
 const isDarwin = process.platform === "darwin";
 
 function skipReasonFor(name: string): string | null {
@@ -92,6 +99,12 @@ function skipReasonFor(name: string): string | null {
   }
   if (zshDependentTests.has(name) && !zshAvailable) {
     return "requires /bin/zsh (not installed in this environment)";
+  }
+  if (plutilDependentTests.has(name) && !plutilAvailable) {
+    return "requires macOS /usr/bin/plutil (not installed in this environment)";
+  }
+  if (lockfDependentTests.has(name) && !lockfAvailable) {
+    return "requires macOS /usr/bin/lockf and BSD stat (not installed in this environment)";
   }
   if (macOnlyTests.has(name) && !isDarwin) {
     return "requires macOS host environment";

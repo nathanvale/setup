@@ -31,6 +31,11 @@
 unsetopt EXTENDED_GLOB NULL_GLOB GLOB_DOTS
 setopt NOMATCH
 
+# Debian and Ubuntu /etc/zsh/zshrc run an unguarded `compinit` before ~/.zshrc,
+# which prompts on /dev/tty and aborts in non-tty interactive shells (`zsh -i -c`).
+# ~/.zshrc owns tty-gated `compinit -C -d "$ZSH_COMPDUMP"` instead.
+skip_global_compinit=1
+
 # Codex sandboxes block the default ~/.cache/clang path. Keep Swift module
 # compilation in OS-managed temporary storage available to sandboxed workers.
 export CLANG_MODULE_CACHE_PATH="${TMPDIR:-/tmp}/clang-module-cache"

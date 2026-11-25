@@ -164,4 +164,52 @@ describe("server profile persistence and check", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("shell install sets skip_global_compinit in .zshenv and zsh -i -c exit is silent", () => {
+    const zshBin = Bun.which("zsh");
+    if (zshBin === null) {
+      return;
+    }
+    const root = testFolder("install-shell-zsh-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      const binDir = makeStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+
+      const installed = runCli(
+        ["install", "--profile", "shell", "--json"],
+        env,
+      );
+      expect(installed.exitCode).toBe(0);
+
+      const shell = Bun.spawnSync(
+        [zshBin, "-i", "-c", 'printf "%s" "${skip_global_compinit:-}"'],
+        {
+          cwd: home,
+          env: {
+            HOME: home,
+            XDG_STATE_HOME: stateHome,
+            PATH: `${binDir}:/usr/bin:/bin`,
+            TMPDIR: process.env.TMPDIR ?? "/tmp",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
+      expect(shell.exitCode).toBe(0);
+      expect(shell.stdout.toString()).toBe("1");
+      expect(shell.stderr.toString()).not.toContain("compinit");
+      expect(shell.stderr.toString()).not.toContain("not interactive");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

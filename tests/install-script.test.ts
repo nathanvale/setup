@@ -110,7 +110,7 @@ describe("install.sh pinned mise verification", () => {
         env: {
           HOME: home,
           PATH: `${binDir}:/usr/bin:/bin`,
-          TMPDIR: process.env.TMPDIR ?? "/tmp",
+          TMPDIR: root,
         },
         stdout: "pipe",
         stderr: "pipe",
@@ -156,7 +156,7 @@ fi
         env: {
           HOME: home,
           PATH: `${binDir}:/usr/bin:/bin`,
-          TMPDIR: process.env.TMPDIR ?? "/tmp",
+          TMPDIR: root,
         },
         stdout: "pipe",
         stderr: "pipe",

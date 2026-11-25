@@ -87,8 +87,8 @@ function hasSilentCompinit(): boolean {
 const psAvailable = canRunProcessList();
 const zshAvailable = hasZsh();
 const compinitSilent = hasSilentCompinit();
-const plutilAvailable = existsSync("/usr/bin/plutil");
-const lockfAvailable = existsSync("/usr/bin/lockf");
+const plutilAvailable = Bun.which("plutil") !== null;
+const lockfAvailable = Bun.which("lockf") !== null;
 const isDarwin = process.platform === "darwin";
 
 function skipReasonFor(name: string): string | null {

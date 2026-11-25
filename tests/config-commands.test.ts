@@ -43,31 +43,26 @@ function checkRepoPathsInText(filePath: string, text: string): string[] {
   return missing;
 }
 
+function isMissingAerospaceCommand(command: string): boolean {
+  if (namedSystemTools.has(command)) return false;
+  if (
+    command.startsWith("~/code/setup/") ||
+    command.startsWith("$HOME/code/setup/")
+  ) {
+    const rel = command.replace(/^(?:~|\$HOME)\/code\/setup\//, "");
+    return !existsSync(join(repoRoot, rel));
+  }
+  return !existsSync(join(repoRoot, "bin", command));
+}
+
 function checkAerospaceCommands(text: string): string[] {
   const missing: string[] = [];
   const lines = text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index] ?? "";
-    const trimmed = line.trim();
-    if (trimmed.startsWith("#")) continue;
-    const match = /exec-and-forget\s+([^\s'"]+)/.exec(line);
-    if (match === null) continue;
-    const command = match[1];
-    if (command === undefined) continue;
-    if (namedSystemTools.has(command)) continue;
-    if (
-      command.startsWith("~/code/setup/") ||
-      command.startsWith("$HOME/code/setup/")
-    ) {
-      const rel = command.replace(/^(?:~|\$HOME)\/code\/setup\//, "");
-      if (!existsSync(join(repoRoot, rel))) {
-        missing.push(
-          `config/aerospace/aerospace.toml:${String(index + 1)} -> ${command}`,
-        );
-      }
-      continue;
-    }
-    if (!existsSync(join(repoRoot, "bin", command))) {
+    const line = (lines[index] ?? "").trim();
+    if (line.startsWith("#")) continue;
+    const command = /exec-and-forget\s+([^\s'"]+)/.exec(line)?.[1];
+    if (command !== undefined && isMissingAerospaceCommand(command)) {
       missing.push(
         `config/aerospace/aerospace.toml:${String(index + 1)} -> ${command}`,
       );

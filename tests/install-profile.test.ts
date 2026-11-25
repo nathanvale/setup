@@ -105,7 +105,7 @@ describe("server profile persistence and check", () => {
           HOME: home,
           XDG_STATE_HOME: stateHome,
           PATH: `${binDir}:/usr/bin:/bin`,
-          TMPDIR: process.env.TMPDIR ?? "/tmp",
+          TMPDIR: root,
         };
         const shell = Bun.spawnSync(
           [
@@ -197,7 +197,7 @@ describe("server profile persistence and check", () => {
             HOME: home,
             XDG_STATE_HOME: stateHome,
             PATH: `${binDir}:/usr/bin:/bin`,
-            TMPDIR: process.env.TMPDIR ?? "/tmp",
+            TMPDIR: root,
           },
           stdout: "pipe",
           stderr: "pipe",

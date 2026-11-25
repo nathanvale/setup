@@ -39,13 +39,35 @@ type CheckToolResult = {
   readonly missingRuntimes?: readonly string[];
 };
 
+function formatRuntimeName(tool: string, entry: object): string {
+  const version: unknown =
+    Reflect.get(entry, "version") ?? Reflect.get(entry, "requested_version");
+  return typeof version === "string" && version.length > 0
+    ? `${tool}@${version}`
+    : tool;
+}
+
+function collectMissingRuntimesForTool(
+  tool: string,
+  entries: unknown,
+): readonly string[] | null {
+  if (!Array.isArray(entries)) return null;
+  const missing: string[] = [];
+  for (const item of entries) {
+    const entry: unknown = item;
+    if (typeof entry !== "object" || entry === null) return null;
+    if (Reflect.get(entry, "installed") !== true) {
+      missing.push(formatRuntimeName(tool, entry));
+    }
+  }
+  return missing;
+}
+
 function evaluateMiseListOutput(
   exitCode: number | null,
   stdout: string,
 ): CheckToolResult {
-  if (exitCode !== 0) {
-    return { status: "different", exitCode };
-  }
+  if (exitCode !== 0) return { status: "different", exitCode };
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -57,30 +79,13 @@ function evaluateMiseListOutput(
   }
   const missingRuntimes: string[] = [];
   for (const [tool, entries] of Object.entries(parsed)) {
-    if (!Array.isArray(entries)) {
-      return { status: "different", exitCode };
-    }
-    for (const entry of entries) {
-      if (typeof entry !== "object" || entry === null) {
-        return { status: "different", exitCode };
-      }
-      const installed: unknown = Reflect.get(entry, "installed");
-      if (installed !== true) {
-        const version: unknown =
-          Reflect.get(entry, "version") ??
-          Reflect.get(entry, "requested_version");
-        missingRuntimes.push(
-          typeof version === "string" && version.length > 0
-            ? `${tool}@${version}`
-            : tool,
-        );
-      }
-    }
+    const toolMissing = collectMissingRuntimesForTool(tool, entries);
+    if (toolMissing === null) return { status: "different", exitCode };
+    missingRuntimes.push(...toolMissing);
   }
-  if (missingRuntimes.length > 0) {
-    return { status: "missing", exitCode, missingRuntimes };
-  }
-  return { status: "in-place", exitCode };
+  return missingRuntimes.length > 0
+    ? { status: "missing", exitCode, missingRuntimes }
+    : { status: "in-place", exitCode };
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {

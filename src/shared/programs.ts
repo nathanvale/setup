@@ -40,10 +40,11 @@ function resolveEnvCommand(
   if (envOverrides === undefined) return { executable, args };
   const entries = Object.entries(envOverrides);
   if (entries.length === 0) return { executable, args };
-  const envBinary = resolveExecutable("env") ?? "/usr/bin/env";
-  const envExecutable =
-    validatePath !== undefined ? validatePath(envBinary) : executable;
-  if (validatePath === undefined) return { executable, args };
+  const envBinary = resolveExecutable("env");
+  if (envBinary === null || validatePath === undefined) {
+    return { executable, args };
+  }
+  const envExecutable = validatePath(envBinary);
   return {
     executable: envExecutable,
     args: [

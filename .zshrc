@@ -494,10 +494,6 @@ alias ccs="npx @mariozechner/snap-happy to local"
 alias ccd="c ~/Library/Application\ Support/Claude/claude_desktop_config.json"
 alias ccr="claude --dangerously-skip-permissions -r"
 alias cleanpaste='pbpaste | sed "s/^[[:space:]]*//" | pbcopy'  # Fix Claude Code copy-paste whitespace
-alias claude-mcp="bun run ~/code/side-quest-marketplace/plugins/mcp-manager/src/cli.ts"
-
-# Para-Obsidian Inbox Processor (AI-powered inbox processing)
-alias inbox="bun run ~/code/side-quest-marketplace/plugins/para-obsidian/src/cli.ts process-inbox"
 
 # Codex (YOLO mode)
 alias cx="codex --dangerously-bypass-approvals-and-sandbox"
@@ -768,9 +764,6 @@ if [[ "${DOTFILES_MISE_ACTIVE:-0}" != 1 ]] && [[ -o interactive ]] && command -v
   # pyenv prepends its shims; re-apply the safe-PATH invariant after it.
   sanitize-path
 fi
-
-# PARA Obsidian CLI
-alias para="bun run $HOME/code/side-quest-marketplace/plugins/para-obsidian/src/cli.ts"
 
 # ----------------------------------------------------------------------------
 # Machine profile (desktop or server)

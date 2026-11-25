@@ -4,7 +4,11 @@ import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../shared/causes.ts";
-import { inspectLinkEntries, loadProfilePlan } from "../shared/filesystem.ts";
+import {
+  inspectLinkEntries,
+  inspectProfileState,
+  loadProfilePlan,
+} from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import { profileOption } from "./rules.ts";
@@ -180,12 +184,14 @@ export function createCheckCommand(options: CheckCommandOptions) {
         options.home,
         options.repoRoot,
       );
+      const profileState = inspectProfileState(options.home, profile);
       const brewOk =
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
       const miseOk = miseCheck.status === "in-place";
       const linksOk = items.every((item) => item.status === "in-place");
+      const profileOk = profileState.status === "in-place";
 
-      if (brewOk && miseOk && linksOk) {
+      if (brewOk && miseOk && linksOk && profileOk) {
         return context.result(
           {
             commandIdentity: "setup.check",
@@ -196,6 +202,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             data: {
               profile,
               ok: true,
+              profileState,
               brew: brewCheck,
               mise: miseCheck,
               items,
@@ -216,6 +223,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           data: {
             profile,
             ok: false,
+            profileState,
             brew: brewCheck,
             mise: miseCheck,
             items,

@@ -5,7 +5,7 @@ import {
   readlinkSync,
   statSync,
 } from "node:fs";
-import { mkdir, rename, symlink, unlink } from "node:fs/promises";
+import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
   CheckItemResult,
@@ -158,4 +158,65 @@ export async function applyAtomicSymlink(
     status: current === "missing" ? "created" : "updated",
     changed: true,
   };
+}
+
+export type ProfileStateResult = {
+  readonly path: string;
+  readonly expected: Profile;
+  readonly actual: string | null;
+  readonly status: CheckItemStatus;
+};
+
+export function inspectProfileState(
+  home: string,
+  expected: Profile,
+): ProfileStateResult {
+  const filePath = join(home, ".dotfiles_state", "profile");
+  try {
+    const stat = lstatSync(filePath);
+    if (stat.isSymbolicLink()) {
+      return {
+        path: "~/.dotfiles_state/profile",
+        expected,
+        actual: null,
+        status: "linked",
+      };
+    }
+    if (!stat.isFile()) {
+      return {
+        path: "~/.dotfiles_state/profile",
+        expected,
+        actual: null,
+        status: "different",
+      };
+    }
+    const actual = readFileSync(filePath, "utf8").trim();
+    return {
+      path: "~/.dotfiles_state/profile",
+      expected,
+      actual,
+      status: actual === expected ? "in-place" : "different",
+    };
+  } catch (error) {
+    if (isMissingError(error)) {
+      return {
+        path: "~/.dotfiles_state/profile",
+        expected,
+        actual: null,
+        status: "missing",
+      };
+    }
+    throw error;
+  }
+}
+
+export async function writeProfileState(
+  home: string,
+  profile: Profile,
+): Promise<void> {
+  const filePath = join(home, ".dotfiles_state", "profile");
+  await mkdir(dirname(filePath), { recursive: true });
+  const tempPath = `${filePath}.setup-tmp`;
+  await writeFile(tempPath, `${profile}\n`, "utf8");
+  await rename(tempPath, filePath);
 }

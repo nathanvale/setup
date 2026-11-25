@@ -7,7 +7,9 @@ import {
   findConflictingRealPaths,
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
+  inspectProfileState,
   loadProfilePlan,
+  writeProfileState,
 } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable } from "../shared/programs.ts";
@@ -83,7 +85,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     },
     capabilities: { programs: true },
     effectClass: "external",
-    effects: ["install.tools", "links.apply"],
+    effects: ["install.tools", "links.apply", "profile.write"],
     ifNoResult: options.state.descriptor.ifNoResult,
     heldLockCause: "DOMAIN_SETUP_INSTALL_HELD",
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
@@ -310,6 +312,16 @@ export function createInstallCommand(options: InstallCommandOptions) {
             () =>
               Promise.resolve(
                 allLinksInPlace(activeLinks, options.home, options.repoRoot),
+              ),
+          );
+
+          await transaction.record(
+            "profile.write",
+            () => writeProfileState(options.home, profile),
+            () =>
+              Promise.resolve(
+                inspectProfileState(options.home, profile).status ===
+                  "in-place",
               ),
           );
         },

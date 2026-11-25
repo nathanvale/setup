@@ -5,7 +5,7 @@ REPO_ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
 MISE_VERSION="v2026.9.10"
 
 install_pinned_mise() {
-  local os arch platform archive base_url tmp_dir expected_line
+  local os arch platform archive base_url tmp_dir expected_sha256
   case "$(uname -s)" in
     Linux) os="linux" ;;
     Darwin) os="macos" ;;
@@ -24,20 +24,32 @@ install_pinned_mise() {
   esac
 
   platform="${os}-${arch}"
+  case "$platform" in
+    linux-x64)
+      expected_sha256="cf6c0d4713932cf47da67f4f753348bc1ccf9a22d4d1e3c76d3c23a6187a853c"
+      ;;
+    linux-arm64)
+      expected_sha256="efbfab6beaac07f933b63a95cb8746bbb7b2d48b70f636c19eb03a38f5786361"
+      ;;
+    macos-arm64)
+      expected_sha256="7d0c48e10a46a9cd6cf466303827cec34af6e5ed526c34d9348944eca9bcec99"
+      ;;
+    macos-x64)
+      expected_sha256="6704c8986e60d1b03e3b2e95e88bc24b20e94bb762f26d6ec88755115638fc53"
+      ;;
+    *)
+      printf 'Unsupported platform for pinned mise %s: %s\n' "$MISE_VERSION" "$platform" >&2
+      return 1
+      ;;
+  esac
+
   archive="mise-${MISE_VERSION}-${platform}.tar.gz"
   base_url="https://github.com/jdx/mise/releases/download/${MISE_VERSION}"
   tmp_dir="$(mktemp -d)"
   trap 'rm -rf "$tmp_dir"' RETURN
 
   curl -fsSL "${base_url}/${archive}" -o "${tmp_dir}/${archive}"
-  curl -fsSL "${base_url}/SHASUMS256.txt" -o "${tmp_dir}/SHASUMS256.txt"
-
-  expected_line="$(grep -E "[[:space:]](\./)?${archive}$" "${tmp_dir}/SHASUMS256.txt" | head -n 1 || true)"
-  if [ -z "$expected_line" ]; then
-    printf 'Checksum entry for %s not found in SHASUMS256.txt\n' "$archive" >&2
-    return 1
-  fi
-  printf '%s  %s\n' "${expected_line%% *}" "${tmp_dir}/${archive}" > "${tmp_dir}/check.sha256"
+  printf '%s  %s\n' "$expected_sha256" "${tmp_dir}/${archive}" > "${tmp_dir}/check.sha256"
 
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum -c --strict "${tmp_dir}/check.sha256" >/dev/null

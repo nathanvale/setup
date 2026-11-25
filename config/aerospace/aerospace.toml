@@ -87,10 +87,6 @@ inner.vertical = [{ monitor."^built-in" = 5 }, 10]
 
 # All possible commands: https://nikitabobko.github.io/AeroSpace/commands
 
-# Quick app launchers
-# See: https://nikitabobko.github.io/AeroSpace/commands#exec-and-forget
-ctrl-alt-cmd-space = 'exec-and-forget open_all_my_apps.sh'
-
 # Individual app launchers for quick access
 ctrl-cmd-enter = 'exec-and-forget open -a "Ghostty"'  # Quick terminal
 ctrl-alt-cmd-c = 'exec-and-forget open -a "Visual Studio Code"'  # Quick code editor
@@ -98,9 +94,9 @@ ctrl-alt-cmd-b = 'exec-and-forget open -a "Arc"'  # Quick browser
 ctrl-alt-cmd-n = 'exec-and-forget open -a "Notion"'  # Quick notes
 
 # SuperWhisper mode switchers (manual override)
-ctrl-alt-cmd-d = 'exec-and-forget ~/code/setup/bin/aerospace/superwhisper-mode-switch.sh default'  # Default mode (no AI)
-ctrl-alt-cmd-t = 'exec-and-forget ~/code/setup/bin/aerospace/superwhisper-mode-switch.sh casual-text'  # Casual text cleanup
-ctrl-alt-cmd-e = 'exec-and-forget ~/code/setup/bin/aerospace/superwhisper-mode-switch.sh email'  # Email mode
+ctrl-alt-cmd-d = 'exec-and-forget ~/code/setup/apps/hyperflow/superwhisper-mode-switch.sh default'  # Default mode (no AI)
+ctrl-alt-cmd-t = 'exec-and-forget ~/code/setup/apps/hyperflow/superwhisper-mode-switch.sh casual-text'  # Casual text cleanup
+ctrl-alt-cmd-e = 'exec-and-forget ~/code/setup/apps/hyperflow/superwhisper-mode-switch.sh email'  # Email mode
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#layout
 ctrl-cmd-backslash = 'layout tiles accordion'  # Moved from slash to backslash
@@ -129,15 +125,14 @@ ctrl-cmd-shift-rightSquareBracket = 'move down'
 
 
 # See: https://nikitabobko.github.io/AeroSpace/commands#workspace
-# Smart workspace switching with toggle and window cycling
-ctrl-1 = 'exec-and-forget workspace-smart.sh 1'
-ctrl-2 = 'exec-and-forget workspace-smart.sh 2'
-ctrl-3 = 'exec-and-forget workspace-smart.sh 3'
-ctrl-4 = 'exec-and-forget workspace-smart.sh 4'
-ctrl-5 = 'exec-and-forget workspace-smart.sh 5'
-ctrl-6 = 'exec-and-forget workspace-smart.sh 6'
-ctrl-7 = 'exec-and-forget workspace-smart.sh 7'
-ctrl-0 = 'exec-and-forget workspace-smart.sh 0'
+ctrl-1 = 'workspace 1'
+ctrl-2 = 'workspace 2'
+ctrl-3 = 'workspace 3'
+ctrl-4 = 'workspace 4'
+ctrl-5 = 'workspace 5'
+ctrl-6 = 'workspace 6'
+ctrl-7 = 'workspace 7'
+ctrl-0 = 'workspace 0'
 ctrl-cmd-c = 'workspace C'
 ctrl-cmd-s = 'workspace S'
 ctrl-cmd-f = 'workspace F'
@@ -184,10 +179,6 @@ ctrl-alt-shift-right = ['move-node-to-monitor next', 'focus-monitor next']
 # See: https://nikitabobko.github.io/AeroSpace/commands#modeLLLhH
 ctrl-cmd-semicolon = 'mode service'
 ctrl-cmd-quote = 'mode resize'
-
-# Help and reference
-ctrl-cmd-slash = 'exec-and-forget hud.sh --notify'  # Quick help notification
-ctrl-cmd-shift-slash = 'exec-and-forget open -a Terminal help.sh'  # Full interactive help
 
 [mode.resize.binding]
 b = 'balance-sizes'
@@ -412,4 +403,4 @@ run = 'layout floating'
 inherit-env-vars = true
 
 [exec.env-vars]
-PATH = '/opt/homebrew/bin:/opt/homebrew/sbin:${HOME}/code/setup/bin/aerospace:${HOME}/code/setup/bin/tmux:${HOME}/code/setup/bin/utils:${PATH}'
+PATH = '/opt/homebrew/bin:/opt/homebrew/sbin:${HOME}/code/setup/bin:${HOME}/code/setup/bin/tmux:${PATH}'

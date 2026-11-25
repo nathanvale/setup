@@ -34,11 +34,15 @@ const harnessDestinationPrefixes = [
   "$HOME/.agents",
 ];
 
+const allowedPointerSkillPaths = new Set([
+  ".agents/skills/agent-cli-kernel/SKILL.md",
+  ".agents/skills/verify-cli/SKILL.md",
+  ".claude/skills/agent-cli-kernel/SKILL.md",
+  ".claude/skills/verify-cli/SKILL.md",
+]);
+
 function isAllowedPointerSkillPath(relPath: string): boolean {
-  return (
-    relPath.startsWith(".agents/skills/") ||
-    relPath.startsWith(".claude/skills/")
-  );
+  return allowedPointerSkillPaths.has(relPath);
 }
 
 function isClaudeSubAgentPath(relPath: string): boolean {
@@ -152,9 +156,17 @@ describe("mac-layer repository guard", () => {
       );
       mkdirSync(join(fixture, "skills/rogue"), { recursive: true });
       writeFileSync(join(fixture, "skills/rogue/SKILL.md"), "# rogue\n");
+      mkdirSync(join(fixture, ".agents/skills/rogue"), { recursive: true });
+      writeFileSync(
+        join(fixture, ".agents/skills/rogue/SKILL.md"),
+        "# rogue\n",
+      );
 
       const violations = findAgentContentViolations(fixture);
-      expect(violations).toEqual(["forbidden SKILL.md: skills/rogue/SKILL.md"]);
+      expect(violations).toEqual([
+        "forbidden SKILL.md: .agents/skills/rogue/SKILL.md",
+        "forbidden SKILL.md: skills/rogue/SKILL.md",
+      ]);
     } finally {
       rmSync(fixture, { recursive: true, force: true });
     }

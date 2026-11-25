@@ -273,3 +273,156 @@ test("secret-shaped fixture file renamed away and back passes under revert while
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("unreadable secret directory fails closed even when only a child is touched", () => {
+  const root = testFolder("fingerprint-unreadable-dir-");
+  const secretDir = join(root, "op");
+  const secretChild = join(secretDir, "session.json");
+  try {
+    mkdirSync(secretDir, { recursive: true });
+    writeFileSync(secretChild, '{"token":"secret"}\n');
+    chmodSync(secretDir, 0o300);
+
+    const before = captureFingerprint(root);
+    const touchedAt = new Date(Date.now() + 5_000);
+    utimesSync(secretChild, touchedAt, touchedAt);
+    const after = captureFingerprint(root);
+
+    const comparison = compareFingerprints(before, after);
+    expect(comparison.equal).toBe(false);
+    expect(
+      comparison.differences.some(
+        (diff) => diff.path === "op" && diff.field === "unreadable",
+      ),
+    ).toBe(true);
+    expect(compareFingerprints(before, before).equal).toBe(false);
+  } finally {
+    chmodSync(secretDir, 0o700);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("scan-log allowance never applies to a secret-shaped path", () => {
+  const root = testFolder("fingerprint-secret-scan-log-");
+  const secretDir = join(root, "op");
+  const secretLog = join(secretDir, "scan-log.jsonl");
+  try {
+    mkdirSync(secretDir, { recursive: true });
+    writeFileSync(secretLog, '{"entry":1}\n');
+    chmodSync(secretLog, 0o000);
+
+    const before = captureFingerprint(root);
+    const touchedAt = new Date(Date.now() + 5_000);
+    utimesSync(secretLog, touchedAt, touchedAt);
+    const afterTouch = captureFingerprint(root);
+
+    const touchComparison = compareFingerprints(before, afterTouch, {
+      allowScanLogAppend: "op/scan-log.jsonl",
+    });
+    expect(touchComparison.equal).toBe(false);
+    expect(
+      touchComparison.differences.some(
+        (diff) => diff.path === "op/scan-log.jsonl" && diff.field === "mtimeNs",
+      ),
+    ).toBe(true);
+
+    chmodSync(secretLog, 0o600);
+    appendFileSync(secretLog, '{"entry":2}\n');
+    chmodSync(secretLog, 0o000);
+    const afterAppend = captureFingerprint(root);
+
+    const appendComparison = compareFingerprints(before, afterAppend, {
+      allowScanLogAppend: "op/scan-log.jsonl",
+    });
+    expect(appendComparison.equal).toBe(false);
+    expect(
+      appendComparison.differences.some(
+        (diff) => diff.path === "op/scan-log.jsonl" && diff.field === "size",
+      ),
+    ).toBe(true);
+  } finally {
+    chmodSync(secretLog, 0o600);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("after-revert keeps inode checks for replaced directories", () => {
+  const root = testFolder("fingerprint-revert-dir-");
+  const targetDir = join(root, "dir");
+  const replacementDir = join(root, "dir-replacement");
+  try {
+    mkdirSync(targetDir, { recursive: true });
+    writeFileSync(join(targetDir, "note.txt"), "same\n");
+
+    const before = captureFingerprint(root);
+    mkdirSync(replacementDir, { recursive: true });
+    writeFileSync(join(replacementDir, "note.txt"), "same\n");
+    rmSync(targetDir, { recursive: true, force: true });
+    renameSync(replacementDir, targetDir);
+    const after = captureFingerprint(root);
+
+    const comparison = compareFingerprints(before, after, {
+      afterRevert: true,
+    });
+    expect(comparison.equal).toBe(false);
+    expect(
+      comparison.differences.some(
+        (diff) => diff.path === "dir" && diff.field === "inode",
+      ),
+    ).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("scan-log allowance rejects a file replaced by rename", () => {
+  const root = testFolder("fingerprint-scan-log-replace-");
+  const stateDir = join(root, "state");
+  const scanLog = join(stateDir, "scan-log.jsonl");
+  const replacementLog = join(stateDir, "scan-log.jsonl.tmp");
+  try {
+    mkdirSync(stateDir, { recursive: true });
+    writeFileSync(scanLog, '{"date":"2026-11-26","clean":true}\n');
+
+    const before = captureFingerprint(root);
+
+    writeFileSync(replacementLog, '{"date":"2026-11-26","clean":true}\n');
+    renameSync(replacementLog, scanLog);
+    const afterSameContentReplace = captureFingerprint(root);
+
+    const sameContentComparison = compareFingerprints(
+      before,
+      afterSameContentReplace,
+      { allowScanLogAppend: "state/scan-log.jsonl" },
+    );
+    expect(sameContentComparison.equal).toBe(false);
+    expect(
+      sameContentComparison.differences.some(
+        (diff) =>
+          diff.path === "state/scan-log.jsonl" && diff.field === "inode",
+      ),
+    ).toBe(true);
+
+    writeFileSync(
+      replacementLog,
+      '{"date":"2026-11-26","clean":true}\n{"date":"2026-11-27","clean":true}\n',
+    );
+    renameSync(replacementLog, scanLog);
+    const afterAppendedReplace = captureFingerprint(root);
+
+    const appendedReplaceComparison = compareFingerprints(
+      before,
+      afterAppendedReplace,
+      { allowScanLogAppend: "state/scan-log.jsonl" },
+    );
+    expect(appendedReplaceComparison.equal).toBe(false);
+    expect(
+      appendedReplaceComparison.differences.some(
+        (diff) =>
+          diff.path === "state/scan-log.jsonl" && diff.field === "inode",
+      ),
+    ).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

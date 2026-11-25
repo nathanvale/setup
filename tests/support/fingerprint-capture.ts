@@ -218,7 +218,16 @@ function collectDirectory(
   }
 }
 
+function hasParentTraversalComponent(root: string): boolean {
+  return root.split(/[\\/]/).includes("..");
+}
+
 export function captureFingerprint(root: string): Fingerprint {
+  if (hasParentTraversalComponent(root)) {
+    throw new Error(
+      "capture root contains ..; pass a resolved root, for example from realpathSync.native",
+    );
+  }
   const entries = new Map<string, FingerprintEntry>();
   collectDirectory(root, "", entries);
   return { root, entries };

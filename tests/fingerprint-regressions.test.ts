@@ -3,6 +3,7 @@ import {
   chmodSync,
   lutimesSync,
   mkdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -108,5 +109,51 @@ test("symlink target comparison uses raw bytes so distinct non-UTF-8 targets dif
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("capture refuses a root containing a parent traversal component while accepting its resolved path", () => {
+  const base = testFolder("fingerprint-root-traversal-");
+  const realTemp = join(base, "real-temp");
+  const linkedTemp = join(base, "linked-temp");
+  try {
+    mkdirSync(join(realTemp, "actual", "nested"), { recursive: true });
+    mkdirSync(join(realTemp, "nested"), { recursive: true });
+    mkdirSync(join(realTemp, "op"), { recursive: true });
+    writeFileSync(join(realTemp, "actual", "payload"), "alpha-1234\n");
+    writeFileSync(join(realTemp, "payload"), "alpha-1234\n");
+    writeFileSync(join(realTemp, "note.txt"), "visible\n");
+    symlinkSync("actual/nested", join(realTemp, "hop"));
+    symlinkSync(realTemp, linkedTemp);
+
+    const expectedError =
+      /capture root contains \.\..*pass a resolved root, for example from realpathSync\.native/;
+    const hopParentRoot = `${linkedTemp}/hop/..`;
+    const secretParentRoot = `${linkedTemp}/op/..`;
+
+    expect(() => captureFingerprint(hopParentRoot)).toThrow(expectedError);
+    expect(() => captureFingerprint(secretParentRoot)).toThrow(expectedError);
+
+    const resolvedActual = realpathSync.native(hopParentRoot);
+    const beforeActual = captureFingerprint(resolvedActual);
+    writeFileSync(join(resolvedActual, "payload"), "bravo-5678\n");
+    const afterActual = captureFingerprint(resolvedActual);
+    const actualComparison = compareFingerprints(beforeActual, afterActual);
+    expect(actualComparison.equal).toBe(false);
+    expect(
+      actualComparison.differences.some(
+        (diff) => diff.path === "payload" && diff.field === "sha256",
+      ),
+    ).toBe(true);
+
+    const resolvedTemp = realpathSync.native(secretParentRoot);
+    const beforeTemp = captureFingerprint(resolvedTemp);
+    const afterTemp = captureFingerprint(resolvedTemp);
+    expect(compareFingerprints(beforeTemp, afterTemp)).toEqual({
+      equal: true,
+      differences: [],
+    });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });

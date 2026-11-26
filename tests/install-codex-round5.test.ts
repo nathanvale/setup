@@ -15,6 +15,7 @@ import {
   installPinnedGitShim,
   populateInstalledPluginCopy,
 } from "./support/codex-stub-fixture.ts";
+import { sanitizedGitEnv } from "./support/git-fixture.ts";
 import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -109,15 +110,7 @@ function commitSubmoduleEntry(marketplaceDir: string, relPath: string): string {
   if (realGit === null) {
     throw new Error("git is required on PATH for Codex tests.");
   }
-  const gitEnv = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "Fixture",
-    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
+  const gitEnv = sanitizedGitEnv();
   const subDir = join(marketplaceDir, relPath);
   mkdirSync(subDir, { recursive: true });
   writeFileSync(join(subDir, "README.md"), "# sub\n");

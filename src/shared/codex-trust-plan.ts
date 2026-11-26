@@ -266,6 +266,39 @@ export function evaluateHooksForInstall(
   return { hookResults, trustEdits, trustExpectations };
 }
 
+export function mergeHookInstallResults(
+  first: readonly CodexHookInstallResult[],
+  second: readonly CodexHookInstallResult[],
+  secondExpectedKeys: ReadonlySet<string>,
+): readonly CodexHookInstallResult[] {
+  const firstByKey = new Map(first.map((entry) => [entry.key, entry]));
+  const merged: CodexHookInstallResult[] = [];
+  const seen = new Set<string>();
+  for (const entry of second) {
+    seen.add(entry.key);
+    const earlier = firstByKey.get(entry.key);
+    merged.push(
+      earlier !== undefined && !secondExpectedKeys.has(entry.key)
+        ? earlier
+        : entry,
+    );
+  }
+  for (const entry of first) {
+    if (!seen.has(entry.key)) merged.push(entry);
+  }
+  return merged;
+}
+
+export function mergeTrustExpectations(
+  first: readonly CodexTrustExpectation[],
+  second: readonly CodexTrustExpectation[],
+): readonly CodexTrustExpectation[] {
+  const byKey = new Map<string, CodexTrustExpectation>();
+  for (const item of first) byKey.set(item.key, item);
+  for (const item of second) byKey.set(item.key, item);
+  return [...byKey.values()];
+}
+
 export function verifyReadBackOwnedKeys(
   config: object,
   spec: OwnedKeyFileSpec,

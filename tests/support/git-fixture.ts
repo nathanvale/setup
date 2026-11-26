@@ -25,18 +25,21 @@ const gitEnv = {
   GIT_COMMITTER_EMAIL: "fixture@example.invalid",
 };
 
-function inherited(): Record<string, string | undefined> {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      ([name]) => !repositoryLocation.includes(name),
+export function sanitizedGitEnv(): Record<string, string | undefined> {
+  return {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !repositoryLocation.includes(name),
+      ),
     ),
-  );
+    ...gitEnv,
+  };
 }
 
 export function git(root: string, ...args: string[]): string {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
-    env: { ...inherited(), ...gitEnv },
+    env: sanitizedGitEnv(),
     stdout: "pipe",
     stderr: "pipe",
     timeout: gitMilliseconds,

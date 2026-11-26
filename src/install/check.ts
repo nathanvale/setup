@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../shared/causes.ts";
-import { inspectCodexState } from "../shared/codex-trust.ts";
+import { inspectCodexState } from "../shared/codex-check.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";

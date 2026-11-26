@@ -7,12 +7,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { stubServerScript } from "./codex-stub-server-script.ts";
+import { sanitizedGitEnv } from "./git-fixture.ts";
+import { testRootFolder } from "./test-folder.ts";
 
 export type StubHookFixture = {
   readonly key: string;
@@ -59,6 +60,7 @@ export type CodexStubConfig = {
   readonly swapLinkOnMethod?: StubSwapLinkConfig;
   readonly hangOnMethod?: string;
   readonly exitEarlyOnMethod?: string;
+  readonly simulateCodexHomeWrites?: boolean;
 };
 
 export function makeLocalPluginFixture(
@@ -90,10 +92,10 @@ export function installCodexStub(
   writeFileSync(codexFixtureFile, `${JSON.stringify(config, null, 2)}\n`);
   writeFileSync(serverScriptPath, stubServerScript);
 
-  const realRoot = realpathSync.native(root);
+  const allowedRoot = testRootFolder();
   const wrapper = `#!/bin/sh
 if [ "$1" = "app-server" ]; then
-  CODEX_STUB_ROOT="${realRoot}" CODEX_STUB_LOG="${codexLogFile}" CODEX_STUB_FIXTURE="${codexFixtureFile}" exec "${process.execPath}" run "${serverScriptPath}"
+  CODEX_STUB_ROOT="${allowedRoot}" CODEX_STUB_LOG="${codexLogFile}" CODEX_STUB_FIXTURE="${codexFixtureFile}" exec "${process.execPath}" run "${serverScriptPath}"
 fi
 printf 'unexpected codex args: %s\\n' "$*" >&2
 exit 2
@@ -158,15 +160,7 @@ export function createCodexMarketplaceClone(
     mkdirSync(join(fullPath, ".."), { recursive: true });
     symlinkSync(target, fullPath);
   }
-  const gitEnv = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "Fixture",
-    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
+  const gitEnv = sanitizedGitEnv();
   for (const args of [
     ["init", "--quiet", "--initial-branch=main"],
     ["add", ...trackedPaths],
@@ -282,15 +276,7 @@ export function commitCloneChange(
   content: string,
 ): void {
   writeFileSync(join(marketplaceDir, relPath), content);
-  const gitEnv = {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "Fixture",
-    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
-    GIT_COMMITTER_NAME: "Fixture",
-    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
-  };
+  const gitEnv = sanitizedGitEnv();
   const realGit = resolveRealGit();
   for (const args of [
     ["-C", marketplaceDir, "add", relPath],

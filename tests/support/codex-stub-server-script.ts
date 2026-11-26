@@ -200,6 +200,11 @@ function handleLine(line) {
     return;
   }
   if (req.method === "initialize") {
+    if (fixture.simulateCodexHomeWrites) {
+      const stagingDir = join(codexHome, ".tmp", ".staging");
+      mkdirSync(stagingDir, { recursive: true });
+      writeFileSync(join(stagingDir, "state_5.sqlite"), "stub-sqlite");
+    }
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { userAgent: "codex-stub/0.171.0" } }) + "\\n");
     return;
   }
@@ -221,29 +226,45 @@ function handleLine(line) {
     return;
   }
   if (req.method === "hooks/list") {
+    if (fixture.simulateCodexHomeWrites) {
+      const hookTrustDir = join(codexHome, ".hook-trust");
+      mkdirSync(hookTrustDir, { recursive: true });
+      writeFileSync(join(hookTrustDir, "probe-sha256"), "stub-trust");
+    }
     if (fixture.hooksListError) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks: [], errors: [{ message: fixture.hooksListError }] }] } }) + "\\n");
       return;
     }
     const config = readConfig();
     const state = isPlainObject(config.hooks) && isPlainObject(config.hooks.state) ? config.hooks.state : {};
-    const hooks = fixture.hooks.map((hook) => {
-      const record = isPlainObject(state[hook.key]) ? state[hook.key] : null;
-      const trustedHash = record && typeof record.trusted_hash === "string" ? record.trusted_hash : null;
-      const trustStatus =
-        trustedHash === null
-          ? "untrusted"
-          : trustedHash === hook.currentHash
-            ? "trusted"
-            : "modified";
-      return {
-        key: hook.key,
-        sourcePath: hook.sourcePath,
-        enabled: hook.enabled,
-        currentHash: hook.currentHash,
-        trustStatus,
-      };
-    });
+    const pluginsConfig = isPlainObject(config.plugins) ? config.plugins : {};
+    const hooks = fixture.hooks
+      .filter((hook) => {
+        const colonIndex = hook.key.indexOf(":");
+        const prefix = colonIndex > 0 ? hook.key.slice(0, colonIndex) : "";
+        if (prefix.includes("@")) {
+          const pluginEntry = pluginsConfig[prefix];
+          return isPlainObject(pluginEntry) && pluginEntry.enabled === true;
+        }
+        return true;
+      })
+      .map((hook) => {
+        const record = isPlainObject(state[hook.key]) ? state[hook.key] : null;
+        const trustedHash = record && typeof record.trusted_hash === "string" ? record.trusted_hash : null;
+        const trustStatus =
+          trustedHash === null
+            ? "untrusted"
+            : trustedHash === hook.currentHash
+              ? "trusted"
+              : "modified";
+        return {
+          key: hook.key,
+          sourcePath: hook.sourcePath,
+          enabled: hook.enabled,
+          currentHash: hook.currentHash,
+          trustStatus,
+        };
+      });
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks, errors: [] }] } }) + "\\n");
     return;
   }

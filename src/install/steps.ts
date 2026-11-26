@@ -325,6 +325,21 @@ export function formatSupersededToolsWarning(
   return `${baseMessage} Superseded unfinished tools step from ${interruptedToolsIds.join(", ")}; run ${formatBrewBundleCheckCommand(brewfilePath)} and reinstall any app that looks incomplete.`;
 }
 
+function formatRefusedCodexPluginsSuffix(codex: CodexInstallResult): string {
+  const refusedPlugins: string[] = [];
+  for (const hook of codex.hooks) {
+    if (hook.status !== "refused" && hook.status !== "untrusted-now") {
+      continue;
+    }
+    const name = hook.plugin ?? hook.key;
+    if (!refusedPlugins.includes(name)) {
+      refusedPlugins.push(name);
+    }
+  }
+  if (refusedPlugins.length === 0) return "";
+  return ` Refused hook trust for ${refusedPlugins.join(", ")}.`;
+}
+
 export function buildInstallSuccessPayload(params: {
   readonly profile: Profile;
   readonly tools: ToolsStepOutcome;
@@ -345,7 +360,7 @@ export function buildInstallSuccessPayload(params: {
     params.appliedOwnedKeys.length +
     (params.codex.status === "skipped" ? 0 : 1) -
     changedCount;
-  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).`;
+  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).${formatRefusedCodexPluginsSuffix(params.codex)}`;
   const data = {
     profile: params.profile,
     changedCount,

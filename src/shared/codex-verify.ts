@@ -3,6 +3,7 @@ import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { OwnedKeyFileSpec, Profile } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
+import type { CodexHookEntry } from "./codex-app-server.ts";
 import { listCodexMarketplaces, readCodexPlugin } from "./codex-app-server.ts";
 import {
   gitNoOptionalLocksEnv,
@@ -14,6 +15,14 @@ import {
   verifyConfinedDirectory,
   verifyConfinedFile,
 } from "./codex-path-confinement.ts";
+import type { CodexReadOnlySnapshot } from "./codex-snapshot.ts";
+import {
+  readCodexStateInSnapshot,
+  remapLivePathToScratch,
+  remapScratchPathToLive,
+  withCodexReadOnlySnapshot,
+} from "./codex-snapshot.ts";
+import { matchReviewedPluginKey } from "./codex-trust-plan.ts";
 import type { OwnedKeyValidationError } from "./owned-keys.ts";
 import { loadOwnedKeySpecs } from "./owned-keys.ts";
 import type { LinkedHarnessDestination } from "./pointers.ts";
@@ -258,10 +267,74 @@ async function verifyGitCloneCommit(params: {
   return { ok: true, commit: actualCommit };
 }
 
-export async function verifyReviewedPlugin(params: {
+function remapIfSnapshot(
+  targetPath: string,
+  snapshot: CodexReadOnlySnapshot | undefined,
+): string {
+  return snapshot === undefined
+    ? targetPath
+    : remapScratchPathToLive(targetPath, snapshot);
+}
+
+async function resolveMarketplaceManifest(params: {
   readonly programs: ProgramsCapability;
   readonly codexPath: string;
   readonly codexHome: string;
+  readonly rpcCodexHome: string;
+  readonly snapshot?: CodexReadOnlySnapshot;
+  readonly marketplaceName: string;
+  readonly marketplacesRoot: string;
+  readonly validatePath: PathValidator;
+}): Promise<
+  | { readonly ok: true; readonly rpcManifestPath: string }
+  | { readonly ok: false; readonly reason: string }
+> {
+  const listed = await listCodexMarketplaces({
+    programs: params.programs,
+    codexPath: params.codexPath,
+    codexHome: params.rpcCodexHome,
+    validatePath: params.validatePath,
+  });
+  if (!listed.ok) return { ok: false, reason: listed.error };
+  const matching = listed.marketplaces.filter(
+    (entry) => entry.name === params.marketplaceName,
+  );
+  if (matching.length === 0) {
+    return {
+      ok: false,
+      reason: `Marketplace ${params.marketplaceName} is not listed by codex plugin/list.`,
+    };
+  }
+  if (matching.length > 1 || matching[0] === undefined) {
+    return {
+      ok: false,
+      reason: `Marketplace ${params.marketplaceName} is listed multiple times by codex plugin/list.`,
+    };
+  }
+  const rawManifestPath = matching[0].path;
+  const liveManifestCandidate = remapIfSnapshot(
+    rawManifestPath,
+    params.snapshot,
+  );
+  const manifestCheck = verifyConfinedFile({
+    codexHome: params.codexHome,
+    rootDir: join(params.marketplacesRoot, params.marketplaceName),
+    targetPath: liveManifestCandidate,
+    label: "marketplace manifest",
+  });
+  if (!manifestCheck.ok) return { ok: false, reason: manifestCheck.reason };
+  const rpcManifestPath =
+    params.snapshot !== undefined && liveManifestCandidate !== rawManifestPath
+      ? remapLivePathToScratch(manifestCheck.realPath, params.snapshot)
+      : manifestCheck.realPath;
+  return { ok: true, rpcManifestPath };
+}
+
+async function verifyReviewedPlugin(params: {
+  readonly programs: ProgramsCapability;
+  readonly codexPath: string;
+  readonly codexHome: string;
+  readonly snapshot?: CodexReadOnlySnapshot;
   readonly pluginKey: string;
   readonly expectedCommit: string;
   readonly validatePath: PathValidator;
@@ -274,49 +347,25 @@ export async function verifyReviewedPlugin(params: {
         reason: `Invalid reviewed plugin key: ${params.pluginKey}`,
       };
     }
-    const listed = await listCodexMarketplaces({
+    const rpcCodexHome = params.snapshot?.scratchCodexHome ?? params.codexHome;
+    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
+    const manifest = await resolveMarketplaceManifest({
       programs: params.programs,
       codexPath: params.codexPath,
       codexHome: params.codexHome,
+      rpcCodexHome,
+      ...(params.snapshot === undefined ? {} : { snapshot: params.snapshot }),
+      marketplaceName,
+      marketplacesRoot,
       validatePath: params.validatePath,
     });
-    if (!listed.ok) {
-      return { ok: false, reason: listed.error };
-    }
-    const matchingMarketplaces = listed.marketplaces.filter(
-      (entry) => entry.name === marketplaceName,
-    );
-    if (matchingMarketplaces.length === 0) {
-      return {
-        ok: false,
-        reason: `Marketplace ${marketplaceName} is not listed by codex plugin/list.`,
-      };
-    }
-    if (
-      matchingMarketplaces.length > 1 ||
-      matchingMarketplaces[0] === undefined
-    ) {
-      return {
-        ok: false,
-        reason: `Marketplace ${marketplaceName} is listed multiple times by codex plugin/list.`,
-      };
-    }
-    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
-    const manifestCheck = verifyConfinedFile({
-      codexHome: params.codexHome,
-      rootDir: join(marketplacesRoot, marketplaceName),
-      targetPath: matchingMarketplaces[0].path,
-      label: "marketplace manifest",
-    });
-    if (!manifestCheck.ok) {
-      return { ok: false, reason: manifestCheck.reason };
-    }
+    if (!manifest.ok) return manifest;
     const pluginRead = await readCodexPlugin({
       programs: params.programs,
       codexPath: params.codexPath,
-      codexHome: params.codexHome,
+      codexHome: rpcCodexHome,
       pluginName,
-      marketplacePath: manifestCheck.realPath,
+      marketplacePath: manifest.rpcManifestPath,
       validatePath: params.validatePath,
     });
     if (!pluginRead.ok) {
@@ -331,7 +380,7 @@ export async function verifyReviewedPlugin(params: {
     const pathCheck = verifyConfinedDirectory({
       codexHome: params.codexHome,
       rootDir: marketplacesRoot,
-      targetPath: pluginRead.sourcePath,
+      targetPath: remapIfSnapshot(pluginRead.sourcePath, params.snapshot),
       label: "marketplace clone",
     });
     if (!pathCheck.ok) {
@@ -351,15 +400,16 @@ export async function verifyReviewedPlugin(params: {
     if (!cloneVerified.ok) return cloneVerified;
 
     const installedPath =
-      pluginRead.installedPath ??
-      join(
-        params.codexHome,
-        "plugins",
-        "cache",
-        marketplaceName,
-        pluginName,
-        "local",
-      );
+      pluginRead.installedPath !== undefined
+        ? remapIfSnapshot(pluginRead.installedPath, params.snapshot)
+        : join(
+            params.codexHome,
+            "plugins",
+            "cache",
+            marketplaceName,
+            pluginName,
+            "local",
+          );
     return await verifyInstalledPluginCopy({
       programs: params.programs,
       gitPath,
@@ -375,4 +425,50 @@ export async function verifyReviewedPlugin(params: {
       reason: `Failed to verify reviewed plugin ${params.pluginKey}: ${describeVerificationError(error)}`,
     };
   }
+}
+
+export async function inspectCodexSnapshotWithVerifications(params: {
+  readonly codexHome: string;
+  readonly codexPath: string;
+  readonly pins: ReviewedPluginPins;
+  readonly programs: ProgramsCapability;
+  readonly validatePath: PathValidator;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly config: object;
+      readonly hooks: readonly CodexHookEntry[];
+      readonly verifications: Map<string, PluginVerification>;
+    }
+  | { readonly ok: false; readonly error: string }
+> {
+  return await withCodexReadOnlySnapshot(params.codexHome, async (snapshot) => {
+    const read = await readCodexStateInSnapshot({
+      programs: params.programs,
+      codexPath: params.codexPath,
+      snapshot,
+      validatePath: params.validatePath,
+    });
+    if (!read.ok) return read;
+    const verifications = new Map<string, PluginVerification>();
+    for (const hook of read.hooks) {
+      const pluginKey = matchReviewedPluginKey(hook.key, params.pins);
+      if (pluginKey === null || verifications.has(pluginKey)) continue;
+      const expectedCommit = params.pins[pluginKey];
+      if (expectedCommit === undefined) continue;
+      verifications.set(
+        pluginKey,
+        await verifyReviewedPlugin({
+          programs: params.programs,
+          codexPath: params.codexPath,
+          codexHome: params.codexHome,
+          snapshot,
+          pluginKey,
+          expectedCommit,
+          validatePath: params.validatePath,
+        }),
+      );
+    }
+    return { ok: true, config: read.config, hooks: read.hooks, verifications };
+  });
 }

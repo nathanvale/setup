@@ -68,6 +68,10 @@ describe("Codex link refusals and read-only check drift (AC-06)", () => {
           ],
           plugins: {},
         });
+      writeFileSync(
+        join(codexHome, "config.toml"),
+        '[plugins."other-plugin@other-market"]\nenabled = true\n',
+      );
 
       const installed = runSetupCli(
         ["install", "--profile", "desktop", "--json"],

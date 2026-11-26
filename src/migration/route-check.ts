@@ -11,13 +11,14 @@ import {
 } from "./rules.ts";
 
 export function computeOldCheckoutRoots(home: string): readonly string[] {
-  const realHome = resolvePathSafely(home);
+  const realHome = resolvePathSafely(home) ?? resolve(home);
   const roots = new Set<string>();
   for (const rel of oldCheckoutRelativeDirs) {
     const rawRoot = resolve(home, rel);
     roots.add(rawRoot);
     roots.add(resolve(realHome, rel));
-    roots.add(resolvePathSafely(rawRoot));
+    const resolvedRoot = resolvePathSafely(rawRoot);
+    if (resolvedRoot !== null) roots.add(resolvedRoot);
   }
   return [...roots];
 }
@@ -56,11 +57,11 @@ function checkRouteEntry(
   const resolvedTarget = resolvePathSafely(targetPath);
   if (
     isOldCheckoutRouteText(route) ||
-    isPathInsideRoots(resolvedTarget, oldRoots)
+    (resolvedTarget !== null && isPathInsideRoots(resolvedTarget, oldRoots))
   ) {
     return { kind: "route-old-checkout", file: filePath, route, line };
   }
-  if (!existsSync(targetPath)) {
+  if (resolvedTarget === null || !existsSync(resolvedTarget)) {
     return { kind: "route-unresolved", file: filePath, route, line };
   }
   return null;
@@ -74,10 +75,11 @@ function checkSingleRouteFile(
   issues: RouteIssue[],
 ): void {
   const filePath = expandHomePath(template, home);
+  if (isSecretPath(filePath)) return;
   const resolvedFile = resolvePathSafely(filePath);
-  if (isSecretPath(filePath) || isSecretPath(resolvedFile)) return;
+  if (resolvedFile === null || isSecretPath(resolvedFile)) return;
 
-  const content = existsSync(filePath)
+  const content = existsSync(resolvedFile)
     ? readRouteFileContent(resolvedFile)
     : null;
   if (content === null) {

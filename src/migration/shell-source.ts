@@ -3,12 +3,32 @@ export type ShellSourceDirective = {
   readonly guarded: boolean;
 };
 
+export type LogicalShellLine = {
+  readonly text: string;
+  readonly lineNumber: number;
+};
+
 export type ResolvedShellSource =
   | { readonly resolved: string; readonly unresolved: false }
   | { readonly resolved: null; readonly unresolved: true };
 
-const guardConditionPattern =
-  /(?:^|[;&|]\s*)(?:\[\[?\s*-[fres]\s+[^\]]+\]\]?|if\s+\[\[?\s*-[fres]\s+[^\]]+\]\]?)/;
+const fileGuardPattern =
+  /^(?:(?:if|elif|then|else|do|\{)\s+)*(?:\[\[?\s*-[fres]\s+[^\]]+\]\]?|test\s+-[fres]\s+\S+)/;
+
+const ifBranchResetPattern = /^(?:else|elif|fi)(?:\s|$)/;
+
+const leadingShellPrefixes = new Set([
+  "if",
+  "elif",
+  "then",
+  "else",
+  "do",
+  "while",
+  "until",
+  "{",
+  "!",
+  "builtin",
+]);
 
 type QuoteState = {
   inSingle: boolean;
@@ -44,47 +64,121 @@ function stepQuoteState(state: QuoteState, ch: string): boolean {
   return false;
 }
 
+function isCommentStart(
+  line: string,
+  index: number,
+  state: QuoteState,
+): boolean {
+  return (
+    line[index] === "#" &&
+    isUnquoted(state) &&
+    (index === 0 || /[\s;&|(){}]/.test(line[index - 1] ?? ""))
+  );
+}
+
+function lineEndsWithContinuation(line: string, state: QuoteState): boolean {
+  for (let index = 0; index < line.length; index += 1) {
+    const ch = line[index] ?? "";
+    if (state.escaped) {
+      state.escaped = false;
+      continue;
+    }
+    if (ch === "\\" && !state.inSingle) {
+      if (index === line.length - 1) return true;
+      state.escaped = true;
+      continue;
+    }
+    if (isCommentStart(line, index, state)) return false;
+    stepQuoteState(state, ch);
+  }
+  return false;
+}
+
+export function joinLogicalShellLines(
+  content: string,
+): readonly LogicalShellLine[] {
+  const physicalLines = content.split("\n");
+  const logical: LogicalShellLine[] = [];
+  let buffer = "";
+  let startLine = 1;
+  let state = createQuoteState();
+
+  for (let index = 0; index < physicalLines.length; index += 1) {
+    const raw = (physicalLines[index] ?? "").replace(/\r$/, "");
+    if (buffer.length === 0) startLine = index + 1;
+    if (lineEndsWithContinuation(raw, state)) {
+      buffer += raw.slice(0, -1);
+      continue;
+    }
+    logical.push({ text: buffer + raw, lineNumber: startLine });
+    buffer = "";
+    state = createQuoteState();
+  }
+  if (buffer.length > 0) {
+    logical.push({ text: buffer, lineNumber: startLine });
+  }
+  return logical;
+}
+
 function stripInlineComment(line: string): string {
   const state = createQuoteState();
   for (let index = 0; index < line.length; index += 1) {
-    const ch = line[index] ?? "";
-    if (stepQuoteState(state, ch)) continue;
-    if (
-      ch === "#" &&
-      isUnquoted(state) &&
-      (index === 0 || /\s/.test(line[index - 1] ?? ""))
-    ) {
+    if (isCommentStart(line, index, state)) {
       return line.slice(0, index);
     }
+    stepQuoteState(state, line[index] ?? "");
   }
   return line;
 }
 
-function separatorWidth(line: string, index: number): number {
+type ShellSeparator = ";" | "&&" | "||" | "|" | "&" | null;
+
+type ShellSegment = {
+  readonly text: string;
+  readonly separatorAfter: ShellSeparator;
+};
+
+function readSeparator(
+  line: string,
+  index: number,
+): {
+  readonly separator: Exclude<ShellSeparator, null>;
+  readonly width: number;
+} | null {
   const ch = line[index] ?? "";
   const next = line[index + 1] ?? "";
-  if (ch === ";") return 1;
-  if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) return 2;
-  return 0;
+  if (ch === ";") return { separator: ";", width: 1 };
+  if (ch === "&" && next === "&") return { separator: "&&", width: 2 };
+  if (ch === "|" && next === "|") return { separator: "||", width: 2 };
+  if (ch === "|") return { separator: "|", width: 1 };
+  if (ch === "&") {
+    const prev = line[index - 1] ?? "";
+    if (prev !== ">" && prev !== "<" && next !== ">") {
+      return { separator: "&", width: 1 };
+    }
+  }
+  return null;
 }
 
-function splitShellSegments(line: string): readonly string[] {
-  const segments: string[] = [];
+function splitShellSegments(line: string): readonly ShellSegment[] {
+  const segments: ShellSegment[] = [];
   const state = createQuoteState();
   let current = "";
   for (let index = 0; index < line.length; index += 1) {
     const ch = line[index] ?? "";
-    const width = isUnquoted(state) ? separatorWidth(line, index) : 0;
-    if (width > 0) {
-      segments.push(current);
+    const sep = isUnquoted(state) ? readSeparator(line, index) : null;
+    if (sep !== null) {
+      segments.push({ text: current, separatorAfter: sep.separator });
       current = "";
-      index += width - 1;
+      index += sep.width - 1;
       continue;
     }
     stepQuoteState(state, ch);
     current += ch;
   }
-  if (current.length > 0) segments.push(current);
+  if (current.length > 0) {
+    segments.push({ text: current, separatorAfter: null });
+  }
   return segments;
 }
 
@@ -112,20 +206,52 @@ function readNextWord(
   return { word: token, nextIndex: index };
 }
 
-function tokenizeFirstTwoWords(segment: string): readonly string[] {
-  const tokens: string[] = [];
-  const trimmed = segment.trim();
-  let index = 0;
-  while (index < trimmed.length && tokens.length < 2) {
-    while (index < trimmed.length && /\s/.test(trimmed[index] ?? "")) {
-      index += 1;
+function stripGroupingParens(text: string): string {
+  let trimmed = text.trim();
+  while (trimmed.startsWith("(")) {
+    trimmed = trimmed.slice(1).trim();
+    if (trimmed.endsWith(")")) {
+      trimmed = trimmed.slice(0, -1).trim();
     }
+  }
+  return trimmed;
+}
+
+function skipWhitespace(text: string, startIndex: number): number {
+  let index = startIndex;
+  while (index < text.length && /\s/.test(text[index] ?? "")) {
+    index += 1;
+  }
+  return index;
+}
+
+function tokenizeSegmentWords(segment: string): readonly string[] {
+  const trimmed = stripGroupingParens(segment);
+  const words: string[] = [];
+  let index = 0;
+  while (index < trimmed.length) {
+    index = skipWhitespace(trimmed, index);
     if (index >= trimmed.length) break;
     const { word, nextIndex } = readNextWord(trimmed, index);
-    tokens.push(word);
+    words.push(word);
     index = nextIndex;
   }
-  return tokens;
+  return words;
+}
+
+function extractSourceTargetFromSegment(segment: string): string | null {
+  const words = tokenizeSegmentWords(segment);
+  let cursor = 0;
+  while (
+    cursor < words.length &&
+    leadingShellPrefixes.has(words[cursor] ?? "")
+  ) {
+    cursor += 1;
+  }
+  const command = words[cursor];
+  const target = words[cursor + 1];
+  if (command !== "source" && command !== ".") return null;
+  return target !== undefined && target.length > 0 ? target : null;
 }
 
 export function extractShellSourceTargets(
@@ -133,18 +259,28 @@ export function extractShellSourceTargets(
 ): readonly ShellSourceDirective[] {
   const withoutComment = stripInlineComment(line);
   if (withoutComment.trim().length === 0) return [];
-  const guarded = guardConditionPattern.test(withoutComment);
   const directives: ShellSourceDirective[] = [];
-  for (const rawSegment of splitShellSegments(withoutComment)) {
-    const cleaned = rawSegment.trim().replace(/^(?:then|else|do)\s+/, "");
-    const [cmd, target] = tokenizeFirstTwoWords(cleaned);
-    if (
-      (cmd === "source" || cmd === ".") &&
-      target !== undefined &&
-      target.length > 0
-    ) {
-      directives.push({ rawTarget: target, guarded });
+  let andGuarded = false;
+  let ifGuarded = false;
+
+  for (const segment of splitShellSegments(withoutComment)) {
+    const trimmed = stripGroupingParens(segment.text);
+    if (ifBranchResetPattern.test(trimmed)) {
+      ifGuarded = false;
     }
+    const target = extractSourceTargetFromSegment(trimmed);
+    if (target !== null) {
+      directives.push({
+        rawTarget: target,
+        guarded: andGuarded || ifGuarded,
+      });
+    }
+    const isGuard = fileGuardPattern.test(trimmed);
+    if (/^(?:if|elif)\s+/.test(trimmed) && isGuard) {
+      ifGuarded = true;
+    }
+    andGuarded =
+      segment.separatorAfter === "&&" ? andGuarded || isGuard : false;
   }
   return directives;
 }

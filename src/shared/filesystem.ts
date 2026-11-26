@@ -233,7 +233,32 @@ function pushPathComponents(stack: string[], pathValue: string): void {
   }
 }
 
-export function resolvePathSafely(fullPath: string): string {
+function stepPathComponent(
+  part: string,
+  resolvedParts: string[],
+  pending: string[],
+  hops: number,
+): number | null {
+  const candidate = `/${[...resolvedParts, part].join("/")}`;
+  try {
+    const stat = lstatSync(candidate);
+    if (!stat.isSymbolicLink()) {
+      resolvedParts.push(part);
+      return hops;
+    }
+    if (hops >= maxSymlinkHops) return null;
+    const target = readlinkSync(candidate);
+    if (target.startsWith("/")) resolvedParts.length = 0;
+    pushPathComponents(pending, target);
+    return hops + 1;
+  } catch (error) {
+    if (!isMissingError(error)) return null;
+    resolvedParts.push(part);
+    return hops;
+  }
+}
+
+export function resolvePathSafely(fullPath: string): string | null {
   const absoluteStart = isAbsolute(fullPath) ? fullPath : resolve(fullPath);
   const resolvedParts: string[] = [];
   const pending: string[] = [];
@@ -247,23 +272,9 @@ export function resolvePathSafely(fullPath: string): string {
       resolvedParts.pop();
       continue;
     }
-    const candidate = `/${[...resolvedParts, part].join("/")}`;
-    try {
-      const stat = lstatSync(candidate);
-      if (stat.isSymbolicLink() && hops < maxSymlinkHops) {
-        hops += 1;
-        const target = readlinkSync(candidate);
-        if (target.startsWith("/")) {
-          resolvedParts.length = 0;
-        }
-        pushPathComponents(pending, target);
-        continue;
-      }
-    } catch {
-      resolvedParts.push(part);
-      continue;
-    }
-    resolvedParts.push(part);
+    const nextHops = stepPathComponent(part, resolvedParts, pending, hops);
+    if (nextHops === null) return null;
+    hops = nextHops;
   }
 
   return `/${resolvedParts.join("/")}`;

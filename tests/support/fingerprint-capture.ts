@@ -68,7 +68,8 @@ function isSecretEntryPath(relativePath: string, fullPath: string): boolean {
   ) {
     return true;
   }
-  return secretPathPattern.test(resolvePathSafely(fullPath));
+  const resolved = resolvePathSafely(fullPath);
+  return resolved === null || secretPathPattern.test(resolved);
 }
 
 function hashBytes(bytes: Uint8Array): string {

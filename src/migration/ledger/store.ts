@@ -44,9 +44,10 @@ export type LedgerFs = {
   ) => number;
   readonly writeSync: (
     fd: number,
-    data: string,
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
     position: number | null,
-    encoding: BufferEncoding,
   ) => number;
   readonly fsyncSync: (fd: number) => void;
   readonly closeSync: (fd: number) => void;
@@ -181,15 +182,40 @@ export function createLedgerDir(
   return ledgerHandleForDir(dir);
 }
 
+function writeAllBytes(
+  fd: number,
+  buffer: Uint8Array,
+  tempPath: string,
+  fs: LedgerFs,
+): void {
+  let offset = 0;
+  while (offset < buffer.length) {
+    const written = fs.writeSync(
+      fd,
+      buffer,
+      offset,
+      buffer.length - offset,
+      null,
+    );
+    if (written <= 0) {
+      throw new Error(
+        `Short write to ${tempPath}: wrote ${String(offset)} of ${String(buffer.length)} bytes.`,
+      );
+    }
+    offset += written;
+  }
+}
+
 function writeFileDurable0600(
   filePath: string,
   content: string,
   fs: LedgerFs,
 ): void {
   const tempPath = `${filePath}.tmp`;
+  const buffer = Buffer.from(content, "utf8");
   const fd = fs.openSync(tempPath, "w", 0o600);
   try {
-    fs.writeSync(fd, content, null, "utf8");
+    writeAllBytes(fd, buffer, tempPath, fs);
     fs.fsyncSync(fd);
   } finally {
     fs.closeSync(fd);

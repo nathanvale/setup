@@ -12,6 +12,7 @@ import {
   type LedgerRow,
   statEntryState,
 } from "../ledger/types.ts";
+import { findReachableSpecial } from "./gates.ts";
 
 export type RevertValidationCause =
   | "DOMAIN_MIGRATION_NO_LEDGER"
@@ -123,16 +124,22 @@ export function validateChildRowConfinement(
       String(sourcePath ?? ""),
     );
   }
-  if (
-    row.action === "link" &&
-    row.after.linkTarget !== null &&
-    row.after.linkTarget !== expectedSource
-  ) {
-    return revertValidationFail(
-      "DOMAIN_MIGRATION_LEDGER_INVALID",
-      `Ledger link target does not match expected checkout path: ${row.after.linkTarget}`,
+  if (row.action === "link" && row.after.linkTarget !== null) {
+    const resolvedTarget = resolve(
+      dirname(row.destination),
       row.after.linkTarget,
     );
+    const confinedTarget =
+      row.after.linkTarget === expectedSource ||
+      resolvedTarget === expectedHomeConfig ||
+      isStrictlyInside(resolvedTarget, expectedHomeConfig);
+    if (!confinedTarget) {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_LEDGER_INVALID",
+        `Ledger link target escapes allowed roots: ${row.after.linkTarget}`,
+        row.after.linkTarget,
+      );
+    }
   }
   return null;
 }
@@ -184,20 +191,50 @@ function validateRealAncestorsUnder(
   return null;
 }
 
+function validateRealPathFromHome(
+  home: string,
+  targetDir: string,
+  label: string,
+): RevertValidationFailure | null {
+  const resolvedHome = resolve(home);
+  if (statEntryState(resolvedHome).kind !== "directory") {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_REVERT_CONFLICT",
+      `${label} HOME root is not a real folder: ${resolvedHome}`,
+      resolvedHome,
+    );
+  }
+  const rel = relative(resolvedHome, targetDir);
+  if (rel === "") return null;
+  let current = resolvedHome;
+  for (const part of rel.split("/")) {
+    current = join(current, part);
+    const kind = statEntryState(current).kind;
+    if (kind !== "directory") {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_REVERT_CONFLICT",
+        `${label} ancestor is not a real folder: ${current}`,
+        current,
+      );
+    }
+  }
+  return null;
+}
+
 export function validateChildRowAncestors(
   childRows: readonly LedgerRow[],
+  home: string,
   homeConfig: string,
   childRoot: string,
   checkoutConfig: string,
   allowMissingDestAncestors: boolean,
 ): RevertValidationFailure | null {
-  if (!isRealDirectoryPath(checkoutConfig)) {
-    return revertValidationFail(
-      "DOMAIN_MIGRATION_REVERT_CONFLICT",
-      "Checkout config folder is not a real folder.",
-      checkoutConfig,
-    );
-  }
+  const homeToCheckoutErr = validateRealPathFromHome(
+    home,
+    checkoutConfig,
+    "Checkout",
+  );
+  if (homeToCheckoutErr !== null) return homeToCheckoutErr;
   for (const row of childRows) {
     const rel = relative(homeConfig, row.destination);
     const checkoutErr = validateRealAncestorsUnder(
@@ -289,7 +326,10 @@ function collectKnownStagingPaths(
   for (const row of childRows) {
     const rel = relative(homeConfig, row.destination);
     known.add(rel);
-    if (row.action === "link" && row.state === "started") {
+    if (
+      row.action === "link" &&
+      (row.state === "started" || row.state === "reverting")
+    ) {
       known.add(`${rel}.setup-tmp`);
     }
   }
@@ -324,7 +364,7 @@ function inspectStagingDirectory(
   return null;
 }
 
-export function validateStagingEntries(
+function validateStagingEntries(
   stagingRoot: string,
   homeConfig: string,
   childRows: readonly LedgerRow[],
@@ -349,4 +389,99 @@ export function validateStagingEntries(
     if (err !== null) return err;
   }
   return null;
+}
+
+function inspectDirectoryPostApply(
+  dir: string,
+  homeConfig: string,
+  checkoutConfig: string,
+  knownPaths: ReadonlySet<string>,
+  carryPaths: string[],
+): RevertValidationFailure | null {
+  const fullDir = dir === "" ? homeConfig : join(homeConfig, dir);
+  if (statEntryState(fullDir).kind !== "directory") {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_REVERT_CONFLICT",
+      `Created folder changed since apply: ${dir || ".config"}`,
+      fullDir,
+    );
+  }
+  for (const name of readdirSync(fullDir).sort()) {
+    const rel = dir === "" ? name : `${dir}/${name}`;
+    if (knownPaths.has(rel)) continue;
+    if (statEntryState(join(checkoutConfig, rel)).kind !== "missing") {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_REVERT_CONFLICT",
+        `Post-apply entry collides with checkout: ${rel}`,
+        rel,
+      );
+    }
+    carryPaths.push(rel);
+  }
+  return null;
+}
+
+function validatePostApplyEntries(
+  homeConfig: string,
+  checkoutConfig: string,
+  createdDirs: readonly string[],
+  knownPaths: ReadonlySet<string>,
+):
+  | { readonly ok: true; readonly carryPaths: readonly string[] }
+  | RevertValidationFailure {
+  const carryPaths: string[] = [];
+  for (const dir of ["", ...createdDirs]) {
+    const err = inspectDirectoryPostApply(
+      dir,
+      homeConfig,
+      checkoutConfig,
+      knownPaths,
+      carryPaths,
+    );
+    if (err !== null) return err;
+  }
+  return { ok: true, carryPaths };
+}
+
+export function validateRevertTreeEntries(
+  childrenInHomeConfig: boolean,
+  childRoot: string,
+  homeConfig: string,
+  stagingRoot: string,
+  checkoutConfig: string,
+  childRows: readonly LedgerRow[],
+  createdDirs: readonly string[],
+):
+  | { readonly ok: true; readonly carryPaths: readonly string[] }
+  | RevertValidationFailure {
+  if (statEntryState(childRoot).kind === "directory") {
+    const special = findReachableSpecial(childRoot, childRoot);
+    if (special !== null) {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT",
+        `Live socket or pipe reachable at ${special}; stop its owner first.`,
+        special,
+      );
+    }
+  }
+  if (childrenInHomeConfig) {
+    const knownPaths = new Set<string>([
+      ...createdDirs,
+      ...childRows.map((row) => relative(homeConfig, row.destination)),
+    ]);
+    return validatePostApplyEntries(
+      homeConfig,
+      checkoutConfig,
+      createdDirs,
+      knownPaths,
+    );
+  }
+  const stagingError = validateStagingEntries(
+    stagingRoot,
+    homeConfig,
+    childRows,
+    createdDirs,
+  );
+  if (stagingError !== null) return stagingError;
+  return { ok: true, carryPaths: [] };
 }

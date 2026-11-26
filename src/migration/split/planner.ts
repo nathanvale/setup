@@ -26,7 +26,16 @@ export type PlannedConfigSplit = {
 
 type EntryClassification = "tracked" | "runtime" | "mixed";
 
-function computeRebasedRelativeTarget(
+function isInsideCheckout(relToCheckout: string): boolean {
+  return (
+    relToCheckout === "" ||
+    (relToCheckout !== ".." &&
+      !relToCheckout.startsWith("../") &&
+      !isAbsolute(relToCheckout))
+  );
+}
+
+function computeRebasedSymlinkTarget(
   src: string,
   destination: string,
   rawTarget: string,
@@ -35,9 +44,11 @@ function computeRebasedRelativeTarget(
 ): string {
   const resolvedTarget = resolve(dirname(src), rawTarget);
   const relToCheckout = relative(checkoutConfig, resolvedTarget);
-  const insideCheckout =
-    relToCheckout === "" ||
-    (!relToCheckout.startsWith("..") && !isAbsolute(relToCheckout));
+  const insideCheckout = isInsideCheckout(relToCheckout);
+  if (isAbsolute(rawTarget)) {
+    if (!insideCheckout) return rawTarget;
+    return relToCheckout === "" ? homeConfig : join(homeConfig, relToCheckout);
+  }
   const postApplyTarget = insideCheckout
     ? relToCheckout === ""
       ? homeConfig
@@ -54,9 +65,8 @@ function symlinkNeedsRebase(
 ): boolean {
   const src = join(checkoutConfig, rel);
   const rawTarget = readlinkSync(src);
-  if (isAbsolute(rawTarget)) return false;
   const destination = join(homeConfig, rel);
-  const rebased = computeRebasedRelativeTarget(
+  const rebased = computeRebasedSymlinkTarget(
     src,
     destination,
     rawTarget,
@@ -64,6 +74,83 @@ function symlinkNeedsRebase(
     homeConfig,
   );
   return rebased !== rawTarget;
+}
+
+function inspectPureTrackedChild(
+  child: string,
+  preflight: ConfigSplitPreflight,
+  visited: Set<string>,
+  stack: string[],
+): "tracked" | "directory" | "runtime" {
+  const childRel = relative(preflight.checkoutConfig, child);
+  const stat = lstatSync(child);
+  if (preflight.trackedSet.has(childRel)) {
+    if (
+      stat.isSymbolicLink() &&
+      trackedSymlinkPostApplyTarget(childRel, preflight, visited) !== null
+    ) {
+      return "runtime";
+    }
+    return "tracked";
+  }
+  if (stat.isSymbolicLink() || !stat.isDirectory()) return "runtime";
+  stack.push(child);
+  return "directory";
+}
+
+function isPureTrackedDirectory(
+  dirPath: string,
+  preflight: ConfigSplitPreflight,
+  visited: Set<string>,
+): boolean {
+  let hasTracked = false;
+  const stack: string[] = [dirPath];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === undefined) continue;
+    for (const name of readdirSync(current)) {
+      const outcome = inspectPureTrackedChild(
+        join(current, name),
+        preflight,
+        visited,
+        stack,
+      );
+      if (outcome === "runtime") return false;
+      if (outcome === "tracked") hasTracked = true;
+    }
+  }
+  return hasTracked;
+}
+
+function trackedSymlinkPostApplyTarget(
+  rel: string,
+  preflight: ConfigSplitPreflight,
+  visited: Set<string> = new Set(),
+): string | null {
+  if (visited.has(rel)) return null;
+  visited.add(rel);
+  const src = join(preflight.checkoutConfig, rel);
+  const rawTarget = readlinkSync(src);
+  const resolvedTarget = resolve(dirname(src), rawTarget);
+  const relToCheckout = relative(preflight.checkoutConfig, resolvedTarget);
+  if (!isInsideCheckout(relToCheckout)) return null;
+  if (relToCheckout === "") return preflight.homeConfig;
+  const postApply = join(preflight.homeConfig, relToCheckout);
+  try {
+    const targetStat = lstatSync(resolvedTarget);
+    if (preflight.trackedSet.has(relToCheckout)) {
+      return targetStat.isSymbolicLink() ? postApply : null;
+    }
+    if (
+      targetStat.isDirectory() &&
+      isPureTrackedDirectory(resolvedTarget, preflight, visited)
+    ) {
+      return null;
+    }
+  } catch {
+    return postApply;
+  }
+  return postApply;
 }
 
 type DescendantScanState = {
@@ -82,6 +169,12 @@ function inspectDescendantEntry(
   const stat = lstatSync(child);
   if (preflight.trackedSet.has(rel)) {
     state.hasTracked = true;
+    if (
+      stat.isSymbolicLink() &&
+      trackedSymlinkPostApplyTarget(rel, preflight) !== null
+    ) {
+      state.hasRebasedLink = true;
+    }
     return;
   }
   if (stat.isSymbolicLink()) {
@@ -115,7 +208,9 @@ function walkDirectoryDescendants(
     if (current === undefined) continue;
     for (const name of readdirSync(current)) {
       inspectDescendantEntry(join(current, name), preflight, state, stack);
-      if (state.hasTracked && state.hasRuntime) return state;
+      if ((state.hasTracked && state.hasRuntime) || state.hasRebasedLink) {
+        return state;
+      }
     }
   }
   return state;
@@ -136,7 +231,7 @@ function classifyEntry(
     preflight,
   );
   if (hasTracked && hasRuntime) return "mixed";
-  if (!hasTracked && hasRebasedLink) return "mixed";
+  if (hasRebasedLink) return "mixed";
   return hasTracked ? "tracked" : "runtime";
 }
 
@@ -173,24 +268,22 @@ function buildRuntimeRow(
   const before = statEntryState(src, src);
   if (before.kind === "symlink") {
     const rawTarget = readlinkSync(src);
-    if (!isAbsolute(rawTarget)) {
-      const rebasedTarget = computeRebasedRelativeTarget(
-        src,
+    const rebasedTarget = computeRebasedSymlinkTarget(
+      src,
+      destination,
+      rawTarget,
+      preflight.checkoutConfig,
+      preflight.homeConfig,
+    );
+    if (rebasedTarget !== rawTarget) {
+      return {
+        step: "config-split",
+        action: "move-link",
         destination,
-        rawTarget,
-        preflight.checkoutConfig,
-        preflight.homeConfig,
-      );
-      if (rebasedTarget !== rawTarget) {
-        return {
-          step: "config-split",
-          action: "move-link",
-          destination,
-          before,
-          after: plannedSymlinkAfter(rebasedTarget),
-          state: "planned",
-        };
-      }
+        before,
+        after: plannedSymlinkAfter(rebasedTarget),
+        state: "planned",
+      };
     }
   }
   return {
@@ -199,6 +292,24 @@ function buildRuntimeRow(
     destination,
     before,
     after: before,
+    state: "planned",
+  };
+}
+
+function buildTrackedRow(
+  rel: string,
+  preflight: ConfigSplitPreflight,
+): LedgerRow {
+  const src = join(preflight.checkoutConfig, rel);
+  const trackedTarget = lstatSync(src).isSymbolicLink()
+    ? (trackedSymlinkPostApplyTarget(rel, preflight) ?? src)
+    : src;
+  return {
+    step: "config-split",
+    action: "link",
+    destination: join(preflight.homeConfig, rel),
+    before: missingEntryState(src),
+    after: plannedSymlinkAfter(trackedTarget),
     state: "planned",
   };
 }
@@ -226,15 +337,7 @@ export function buildConfigSplitPlan(
         mixedDirs.push({ rel, mode });
         visit(rel);
       } else if (kind === "tracked") {
-        const src = join(preflight.checkoutConfig, rel);
-        rows.push({
-          step: "config-split",
-          action: "link",
-          destination: join(preflight.homeConfig, rel),
-          before: missingEntryState(src),
-          after: plannedSymlinkAfter(src),
-          state: "planned",
-        });
+        rows.push(buildTrackedRow(rel, preflight));
         linkCount += 1;
       } else {
         const runtimeRow = buildRuntimeRow(rel, preflight);

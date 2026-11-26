@@ -21,7 +21,13 @@ export const ledgerActions = [
 
 export type LedgerAction = (typeof ledgerActions)[number];
 
-export const ledgerRowStates = ["planned", "started", "done"] as const;
+export const ledgerRowStates = [
+  "planned",
+  "started",
+  "done",
+  "reverting",
+  "reverted",
+] as const;
 
 export type LedgerRowState = (typeof ledgerRowStates)[number];
 

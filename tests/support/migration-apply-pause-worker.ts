@@ -14,7 +14,10 @@ if (import.meta.main) {
   const stateHome = process.env.XDG_STATE_HOME ?? join(home, ".local", "state");
   const repoRoot = join(import.meta.dir, "../..");
   const isBeforeTx = mode === "before-tx-apply" || mode === "before-tx-revert";
-  const action = mode === "before-tx-revert" ? "revert" : "apply";
+  const isRevertProgress = mode.startsWith("revert:");
+  const revertTarget = isRevertProgress ? mode.slice("revert:".length) : "";
+  const action =
+    mode === "before-tx-revert" || isRevertProgress ? "revert" : "apply";
 
   let paused = false;
 
@@ -33,19 +36,32 @@ if (import.meta.main) {
             }
           },
         }
-      : {
-          onMigrationApplyProgress: (event) => {
-            if (
-              !paused &&
-              event.phase === "row-started" &&
-              event.action === mode
-            ) {
-              paused = true;
-              process.stdout.write("READY\n");
-              readFileSync(0);
-            }
-          },
-        }),
+      : isRevertProgress
+        ? {
+            onMigrationRevertProgress: (event) => {
+              const matches =
+                event.phase === revertTarget ||
+                `${event.phase}:${event.action}` === revertTarget;
+              if (!paused && matches) {
+                paused = true;
+                process.stdout.write("READY\n");
+                readFileSync(0);
+              }
+            },
+          }
+        : {
+            onMigrationApplyProgress: (event) => {
+              if (
+                !paused &&
+                event.phase === "row-started" &&
+                event.action === mode
+              ) {
+                paused = true;
+                process.stdout.write("READY\n");
+                readFileSync(0);
+              }
+            },
+          }),
   });
 
   await runProcess(

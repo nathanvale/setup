@@ -12,6 +12,7 @@ import {
 } from "./command-shared.ts";
 import type { ApplyProgressHook } from "./executor.ts";
 import { runMigrationRevert } from "./revert.ts";
+import type { RevertProgressHook } from "./reverter.ts";
 
 const unresolvedRepair =
   "Run status to inspect unfinished setup operations, then run setup migration revert config-split to restore the prior state.";
@@ -24,6 +25,7 @@ export type MigrationCommandOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly onProgress?: ApplyProgressHook;
+  readonly onRevertProgress?: RevertProgressHook;
   readonly onBeforeTransaction?: BeforeTransactionHook;
 };
 

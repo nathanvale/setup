@@ -10,6 +10,7 @@ import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
 import { createMigrationCommand } from "./migration/split/migration.ts";
 import { createMigrationPlanCommand } from "./migration/split/plan.ts";
+import type { RevertProgressHook } from "./migration/split/reverter.ts";
 import { causes } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
@@ -65,6 +66,7 @@ export type SetupCliOptions = {
   readonly stateRoot: string;
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
+  readonly onMigrationRevertProgress?: RevertProgressHook;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
 };
 
@@ -193,6 +195,9 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.onMigrationApplyProgress === undefined
       ? {}
       : { onProgress: options.onMigrationApplyProgress }),
+    ...(options.onMigrationRevertProgress === undefined
+      ? {}
+      : { onRevertProgress: options.onMigrationRevertProgress }),
     ...(options.onMigrationBeforeTransaction === undefined
       ? {}
       : { onBeforeTransaction: options.onMigrationBeforeTransaction }),

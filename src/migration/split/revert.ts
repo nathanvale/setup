@@ -11,7 +11,10 @@ import {
   type ValidatedConfigSplitRevert,
   validateConfigSplitRevert,
 } from "./revert-validate.ts";
-import { executeConfigSplitRevert } from "./reverter.ts";
+import {
+  executeConfigSplitRevert,
+  type RevertProgressHook,
+} from "./reverter.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
@@ -20,6 +23,7 @@ export type MigrationRevertRunOptions = {
   readonly stateRoot: string;
   readonly state: SetupStateAddon;
   readonly onBeforeTransaction?: BeforeTransactionHook;
+  readonly onRevertProgress?: RevertProgressHook;
 };
 
 export async function runMigrationRevert(
@@ -76,7 +80,10 @@ export async function runMigrationRevert(
       validatedBox.value = validatedInside;
       summaryBox.value = await transaction.record(
         "migration.config-split",
-        () => Promise.resolve(executeConfigSplitRevert(validatedInside)),
+        () =>
+          Promise.resolve(
+            executeConfigSplitRevert(validatedInside, options.onRevertProgress),
+          ),
         () => Promise.resolve(existsSync(validatedInside.handle.revertedPath)),
       );
     },

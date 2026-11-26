@@ -1,4 +1,3 @@
-import { readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import {
   type EntryState,
@@ -6,19 +5,19 @@ import {
   type LedgerRow,
   statEntryState,
 } from "../ledger/types.ts";
-import { findReachableSpecial } from "./gates.ts";
 import {
   loadValidatedLedger,
   type RevertValidationFailure,
   revertValidationFail,
   validateChildRowAncestors,
   validateChildRowConfinement,
+  validateRevertTreeEntries,
   validateRootRowConfinement,
-  validateStagingEntries,
 } from "./revert-confinement.ts";
 
 export type RealFolderBoundary =
   | "before"
+  | "staging-aside-dest-absent"
   | "old-aside-dest-absent"
   | "new-in-place-old-aside"
   | "after";
@@ -97,6 +96,17 @@ function detectStartedRealFolderBoundary(
   return null;
 }
 
+function detectRevertingRealFolderBoundary(
+  presence: RootPresence,
+): RealFolderBoundary | null {
+  const started = detectStartedRealFolderBoundary(presence);
+  if (started !== null) return started;
+  if (presence.cfgMissing && presence.oldMissing && presence.stagingIsDir) {
+    return "staging-aside-dest-absent";
+  }
+  return null;
+}
+
 function detectRealFolderBoundary(
   rootRow: LedgerRow,
   homeConfig: string,
@@ -119,12 +129,15 @@ function detectRealFolderBoundary(
       ? "after"
       : null;
   }
-  if (rootRow.state === "planned") {
+  if (rootRow.state === "planned" || rootRow.state === "reverted") {
     return presence.cfgIsOrigLink &&
       presence.oldMissing &&
       (presence.stagingIsDir || presence.stagingMissing)
       ? "before"
       : null;
+  }
+  if (rootRow.state === "reverting") {
+    return detectRevertingRealFolderBoundary(presence);
   }
   return detectStartedRealFolderBoundary(presence);
 }
@@ -164,7 +177,7 @@ function validateLinkRow(
   const destMatches = isSymlinkWithTarget(activeDest, expectedTarget);
   const tempMatches = isSymlinkWithTarget(tempPath, expectedTarget);
 
-  if (row.state === "planned") {
+  if (row.state === "planned" || row.state === "reverted") {
     return destMissing && tempMissing
       ? null
       : revertValidationFail(
@@ -202,7 +215,9 @@ function isValidMoveLinkState(
   destMatches: boolean,
   destMissing: boolean,
 ): boolean {
-  if (state === "planned") return srcMatches && destMissing;
+  if (state === "planned" || state === "reverted") {
+    return srcMatches && destMissing;
+  }
   if (state === "done") return srcMissing && destMatches;
   return (
     (srcMatches && destMissing) ||
@@ -252,7 +267,7 @@ function validateMoveRow(
   const destMatches = matchesMovedEntry(destStat, row.before);
 
   const valid =
-    row.state === "planned"
+    row.state === "planned" || row.state === "reverted"
       ? srcMatches && destStat.kind === "missing"
       : row.state === "done"
         ? srcStat.kind === "missing" && destMatches
@@ -266,66 +281,6 @@ function validateMoveRow(
         `Moved entry changed or checkout path reoccupied: ${row.destination}`,
         activeDest,
       );
-}
-
-function inspectDirectoryPostApply(
-  dir: string,
-  homeConfig: string,
-  checkoutConfig: string,
-  knownPaths: ReadonlySet<string>,
-  carryPaths: string[],
-): RevertValidationFailure | null {
-  const fullDir = dir === "" ? homeConfig : join(homeConfig, dir);
-  if (!isRealDir(fullDir)) {
-    return revertValidationFail(
-      "DOMAIN_MIGRATION_REVERT_CONFLICT",
-      `Created folder changed since apply: ${dir || ".config"}`,
-      fullDir,
-    );
-  }
-  for (const name of readdirSync(fullDir).sort()) {
-    const rel = dir === "" ? name : `${dir}/${name}`;
-    if (knownPaths.has(rel)) continue;
-    if (!isMissingPath(join(checkoutConfig, rel))) {
-      return revertValidationFail(
-        "DOMAIN_MIGRATION_REVERT_CONFLICT",
-        `Post-apply entry collides with checkout: ${rel}`,
-        rel,
-      );
-    }
-    const special = findReachableSpecial(join(homeConfig, rel), homeConfig);
-    if (special !== null) {
-      return revertValidationFail(
-        "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT",
-        `Post-apply live socket or pipe at ${special}; stop its owner first.`,
-        special,
-      );
-    }
-    carryPaths.push(rel);
-  }
-  return null;
-}
-
-function validatePostApplyEntries(
-  homeConfig: string,
-  checkoutConfig: string,
-  createdDirs: readonly string[],
-  knownPaths: ReadonlySet<string>,
-):
-  | { readonly ok: true; readonly carryPaths: readonly string[] }
-  | RevertValidationFailure {
-  const carryPaths: string[] = [];
-  for (const dir of ["", ...createdDirs]) {
-    const err = inspectDirectoryPostApply(
-      dir,
-      homeConfig,
-      checkoutConfig,
-      knownPaths,
-      carryPaths,
-    );
-    if (err !== null) return err;
-  }
-  return { ok: true, carryPaths };
 }
 
 function validateSingleChildRow(
@@ -351,6 +306,7 @@ function validateSingleChildRow(
 
 function validateChildRows(
   childRows: readonly LedgerRow[],
+  home: string,
   homeConfig: string,
   childRoot: string,
   checkoutConfig: string,
@@ -358,6 +314,7 @@ function validateChildRows(
 ): RevertValidationFailure | null {
   const ancestorError = validateChildRowAncestors(
     childRows,
+    home,
     homeConfig,
     childRoot,
     checkoutConfig,
@@ -424,6 +381,7 @@ export function validateConfigSplitRevert(
 
   const childError = validateChildRows(
     childRows,
+    home,
     homeConfig,
     childRoot,
     checkoutConfig,
@@ -432,29 +390,16 @@ export function validateConfigSplitRevert(
   if (childError !== null) return childError;
 
   const createdDirs = collectCreatedDirs(childRows, homeConfig);
-  let carryPaths: readonly string[] = [];
-  if (childrenInHomeConfig) {
-    const knownPaths = new Set<string>([
-      ...createdDirs,
-      ...childRows.map((row) => relative(homeConfig, row.destination)),
-    ]);
-    const postApply = validatePostApplyEntries(
-      homeConfig,
-      checkoutConfig,
-      createdDirs,
-      knownPaths,
-    );
-    if (!postApply.ok) return postApply;
-    carryPaths = postApply.carryPaths;
-  } else {
-    const stagingError = validateStagingEntries(
-      stagingRoot,
-      homeConfig,
-      childRows,
-      createdDirs,
-    );
-    if (stagingError !== null) return stagingError;
-  }
+  const treeEntries = validateRevertTreeEntries(
+    childrenInHomeConfig,
+    childRoot,
+    homeConfig,
+    stagingRoot,
+    checkoutConfig,
+    childRows,
+    createdDirs,
+  );
+  if (!treeEntries.ok) return treeEntries;
 
   return {
     ok: true,
@@ -467,6 +412,6 @@ export function validateConfigSplitRevert(
     rootRow: loaded.rootRow,
     rootBoundary,
     createdDirs,
-    carryPaths,
+    carryPaths: treeEntries.carryPaths,
   };
 }

@@ -7,6 +7,7 @@ import { causes } from "../shared/causes.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
+import { formatSeedValidationMessage } from "../shared/seeds.ts";
 import { profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -26,6 +27,7 @@ const nothingChanged = {
 export type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
@@ -126,13 +128,41 @@ export function createCheckCommand(options: CheckCommandOptions) {
         },
         independentObservable: "setup.check:drift",
       }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode:
+          "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+        trigger:
+          "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+        repairAction:
+          "Fix the invalid destination or source in config/seeds.json, then run setup check again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup check again.",
+          },
+        },
+        independentObservable: "setup.check:invalid-seeds",
+      }),
     ],
     run: async (input, context) => {
-      const { profile, activeLinks, brewfilePath } = loadProfilePlan(
-        options.repoRoot,
-        input["--profile"],
-        options.platform,
-      );
+      const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
+        loadProfilePlan(options, input["--profile"]);
+      if (seedErrors.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode:
+              "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: formatSeedValidationMessage(seedErrors),
+            data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
 
       let brewCheck: CheckToolResult = { status: "skipped", exitCode: null };
       if (profile !== "shell") {
@@ -181,17 +211,22 @@ export function createCheckCommand(options: CheckCommandOptions) {
         }
       }
 
-      const { items, pointers, ownedKeys } = inspectProfileItems({
+      const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,
         activeLinks,
+        activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
       const profileState = inspectProfileState(options.home, profile);
       const brewOk =
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
       const miseOk = miseCheck.status === "in-place";
       const linksOk = items.every((item) => item.status === "in-place");
+      const seedsOk = seeds.every((item) => item.status === "present");
       const pointersOk = pointers.every((item) => item.status === "in-place");
       const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
       const profileOk = profileState.status === "in-place";
@@ -200,6 +235,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         brewOk &&
         miseOk &&
         linksOk &&
+        seedsOk &&
         pointersOk &&
         ownedKeysOk &&
         profileOk
@@ -210,7 +246,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
           },
           {
-            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
+            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
             data: {
               profile,
               ok: true,
@@ -218,6 +254,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
               brew: brewCheck,
               mise: miseCheck,
               items,
+              seeds,
               pointers,
               ownedKeys,
             },
@@ -227,6 +264,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       }
 
       const driftedLinks = items.filter((item) => item.status !== "in-place");
+      const driftedSeeds = seeds.filter((item) => item.status !== "present");
       const driftedPointers = pointers.filter(
         (item) => item.status !== "in-place",
       );
@@ -239,7 +277,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).`,
           data: {
             profile,
             ok: false,
@@ -247,6 +285,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             brew: brewCheck,
             mise: miseCheck,
             items,
+            seeds,
             pointers,
             ownedKeys,
           },

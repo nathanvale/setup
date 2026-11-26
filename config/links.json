@@ -203,11 +203,6 @@
     },
     {
       "profiles": ["desktop"],
-      "destination": "~/Documents/superwhisper",
-      "source": "config/superwhisper"
-    },
-    {
-      "profiles": ["desktop"],
       "destination": "~/Library/LaunchAgents/com.nathanvale.raycast-restart.plist",
       "source": "config/launchd/com.nathanvale.raycast-restart.plist"
     },

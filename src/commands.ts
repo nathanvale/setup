@@ -14,6 +14,7 @@ import { createMigrationPlanCommand } from "./migration/split/plan.ts";
 import type { RevertProgressHook } from "./migration/split/reverter.ts";
 import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
+import type { SeedBeforePublishHook } from "./shared/seeds.ts";
 
 const noInput = {
   arguments: [],
@@ -71,10 +72,12 @@ export type SetupCliOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
   readonly now?: () => Date;
   readonly installToolsTimeoutMilliseconds?: number;
 };
@@ -168,21 +171,31 @@ export function setupCli(options: SetupCliOptions) {
     return pathValidator(value);
   };
 
+  const xdgDataHomeOption =
+    options.xdgDataHome === undefined
+      ? {}
+      : { xdgDataHome: options.xdgDataHome };
+
   const install = createInstallCommand({
     repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
+    ...xdgDataHomeOption,
     platform: options.platform,
     state,
     validatePath,
     ...(options.installToolsTimeoutMilliseconds === undefined
       ? {}
       : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
+    ...(options.onBeforeSeedPublish === undefined
+      ? {}
+      : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
   });
 
   const check = createCheckCommand({
     repoRoot: options.repoRoot,
     home: options.home,
+    ...xdgDataHomeOption,
     platform: options.platform,
     validatePath,
   });
@@ -190,6 +203,7 @@ export function setupCli(options: SetupCliOptions) {
   const plan = createPlanCommand({
     repoRoot: options.repoRoot,
     home: options.home,
+    ...xdgDataHomeOption,
     platform: options.platform,
   });
 

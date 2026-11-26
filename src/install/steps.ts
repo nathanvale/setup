@@ -1,31 +1,19 @@
 import { join } from "node:path";
-import type {
-  JsonValue,
-  ProgramsCapability,
-  RecordedEffect,
-} from "agent-cli-kernel";
+import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
   applyAtomicSymlink,
   brewfilePathForRepo,
-  findConflictingRealPaths,
-  hasDoneLayerCutoverLedger,
-  hasOldCheckout,
   inspectLinkEntries,
   inspectLinkStatus,
 } from "../shared/filesystem.ts";
 import {
   applyOwnedKeysFile,
-  findConflictingOwnedKeyPaths,
-  findInvalidOwnedKeyTargets,
-  findLinkedOwnedKeyDestinations,
   inspectOwnedKeyEntries,
   loadOwnedKeySpecs,
 } from "../shared/owned-keys.ts";
 import {
   applyAtomicPointerFile,
-  findConflictingPointerPaths,
-  findLinkedHarnessDestinations,
   inspectPointerEntries,
 } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
@@ -34,9 +22,13 @@ import {
   installToolsTimeoutMilliseconds,
   isConfirmedProgramResult,
   programTimedOut,
-  resolveExecutable,
   runDomainProgram,
 } from "../shared/programs.ts";
+import {
+  applySeedEntry,
+  inspectSeedEntries,
+  type SeedBeforePublishHook,
+} from "../shared/seeds.ts";
 import { collectBrewFailure, formatBrewFailureDetails } from "./brew-log.ts";
 import type {
   CheckItemResult,
@@ -49,6 +41,9 @@ import type {
   PointerEntry,
   PointerInstallResult,
   Profile,
+  SeedCheckResult,
+  SeedEntry,
+  SeedInstallResult,
 } from "./rules.ts";
 import {
   expandHomePath,
@@ -189,6 +184,31 @@ export async function applyPointersStep(
   }
 }
 
+export async function applySeedsStep(params: {
+  readonly activeSeeds: readonly SeedEntry[];
+  readonly home: string;
+  readonly repoRoot: string;
+  readonly appliedSeeds: SeedInstallResult[];
+  readonly xdgDataHome?: string;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
+}): Promise<void> {
+  for (const entry of params.activeSeeds) {
+    params.appliedSeeds.push(
+      await applySeedEntry({
+        entry,
+        home: params.home,
+        repoRoot: params.repoRoot,
+        ...(params.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: params.xdgDataHome }),
+        ...(params.onBeforeSeedPublish === undefined
+          ? {}
+          : { onBeforePublish: params.onBeforeSeedPublish }),
+      }),
+    );
+  }
+}
+
 export async function applyOwnedKeysStep(
   ownedKeySpecs: readonly OwnedKeyFileSpec[],
   home: string,
@@ -219,24 +239,16 @@ export function nonRanCause(kind: string) {
   return "DOMAIN_SETUP_INSTALL_UNAVAILABLE" as const;
 }
 
-function findMissingTools(
-  profile: Profile,
-  brewPath: string | null,
-  misePath: string | null,
-): readonly string[] {
-  const missing: string[] = [];
-  if (profile !== "shell" && brewPath === null) missing.push("brew");
-  if (misePath === null) missing.push("mise");
-  return missing;
-}
-
 export function inspectProfileItems(params: {
   readonly profile: Profile;
   readonly activeLinks: readonly LinkEntry[];
+  readonly activeSeeds: readonly SeedEntry[];
   readonly home: string;
   readonly repoRoot: string;
+  readonly xdgDataHome?: string;
 }): {
   readonly items: readonly CheckItemResult[];
+  readonly seeds: readonly SeedCheckResult[];
   readonly pointers: readonly PointerCheckResult[];
   readonly ownedKeys: readonly OwnedKeyCheckResult[];
 } {
@@ -244,6 +256,11 @@ export function inspectProfileItems(params: {
     params.activeLinks,
     params.home,
     params.repoRoot,
+  );
+  const seeds = inspectSeedEntries(
+    params.activeSeeds,
+    params.home,
+    params.xdgDataHome,
   );
   const pointers = inspectPointerEntries(
     pointersForProfile(params.profile),
@@ -262,7 +279,7 @@ export function inspectProfileItems(params: {
     );
   }
   const ownedKeys = inspectOwnedKeyEntries(loadedOwnedKeys.specs, params.home);
-  return { items, pointers, ownedKeys };
+  return { items, seeds, pointers, ownedKeys };
 }
 
 export function toolFailed(tools: ToolsStepOutcome): boolean {
@@ -344,15 +361,18 @@ export function buildInstallSuccessPayload(params: {
   readonly tools: ToolsStepOutcome;
   readonly misePath: string | null;
   readonly appliedItems: readonly InstallItemResult[];
+  readonly appliedSeeds: readonly SeedInstallResult[];
   readonly appliedPointers: readonly PointerInstallResult[];
   readonly appliedOwnedKeys: readonly OwnedKeyInstallResult[];
 }) {
   const changedCount =
     params.appliedItems.filter((item) => item.changed).length +
+    params.appliedSeeds.filter((item) => item.changed).length +
     params.appliedPointers.filter((item) => item.changed).length +
     params.appliedOwnedKeys.filter((item) => item.changed).length;
   const unchangedCount =
     params.appliedItems.length +
+    params.appliedSeeds.length +
     params.appliedPointers.length +
     params.appliedOwnedKeys.length -
     changedCount;
@@ -370,121 +390,9 @@ export function buildInstallSuccessPayload(params: {
       exitCode: params.tools.miseExitCode,
     },
     items: params.appliedItems,
+    seeds: params.appliedSeeds,
     pointers: params.appliedPointers,
     ownedKeys: params.appliedOwnedKeys,
   };
   return { baseMessage, data };
-}
-
-export type InstallPreflightRefusal = {
-  readonly ok: false;
-  readonly causeCode:
-    | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
-    | "DOMAIN_SETUP_OWNED_KEY_INVALID"
-    | "DOMAIN_SETUP_HARNESS_LINKED"
-    | "DOMAIN_SETUP_INSTALL_CONFLICT"
-    | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
-    | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
-  readonly message: string;
-  readonly data: JsonValue;
-};
-
-export type InstallPreflightReady = {
-  readonly ok: true;
-  readonly activePointers: readonly PointerEntry[];
-  readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
-  readonly brewPath: string | null;
-  readonly misePath: string | null;
-};
-
-export function runInstallPreflight(params: {
-  readonly profile: Profile;
-  readonly repoRoot: string;
-  readonly home: string;
-  readonly stateRoot: string;
-  readonly activeLinks: readonly LinkEntry[];
-}): InstallPreflightRefusal | InstallPreflightReady {
-  const { profile, repoRoot, home, stateRoot, activeLinks } = params;
-  if (hasOldCheckout(home) && !hasDoneLayerCutoverLedger(stateRoot)) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT",
-      message:
-        "Refused: the old dotfiles checkout exists without a done layer-cutover ledger.",
-      data: {
-        oldCheckout: join(home, "code", "dotfiles"),
-        requiredSteps: [
-          "migration config-split",
-          "migration harness-cutover",
-          "migration layer-cutover",
-        ],
-      },
-    };
-  }
-
-  const loadedOwnedKeys = loadOwnedKeySpecs(
-    repoRoot,
-    ownedKeyManifestsForProfile(profile),
-  );
-  if (!loadedOwnedKeys.ok) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_OWNED_KEY_INVALID",
-      message: `Refused: ${String(loadedOwnedKeys.errors.length)} invalid owned-keys definition(s).`,
-      data: { profile, errors: loadedOwnedKeys.errors },
-    };
-  }
-  const ownedKeySpecs = loadedOwnedKeys.specs;
-  const activePointers = pointersForProfile(profile);
-
-  const linkedHarnesses = [
-    ...findLinkedHarnessDestinations(activePointers, home),
-    ...findLinkedOwnedKeyDestinations(ownedKeySpecs, home),
-  ];
-  if (linkedHarnesses.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
-      message: `Refused: ${String(linkedHarnesses.length)} harness destination(s) or ancestor(s) are symlinks.`,
-      data: { profile, linkedHarnesses },
-    };
-  }
-
-  const conflicts = [
-    ...findConflictingRealPaths(activeLinks, home),
-    ...findConflictingPointerPaths(activePointers, home),
-    ...findConflictingOwnedKeyPaths(ownedKeySpecs, home),
-  ];
-  if (conflicts.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
-      message: `Refused: ${String(conflicts.length)} destination(s) hold real files or directories.`,
-      data: { profile, conflicts },
-    };
-  }
-
-  const invalidSettings = findInvalidOwnedKeyTargets(ownedKeySpecs, home);
-  if (invalidSettings.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
-      message: `Refused: ${String(invalidSettings.length)} harness settings file(s) contain invalid JSON.`,
-      data: { profile, invalidSettings },
-    };
-  }
-
-  const brewPath = profile === "shell" ? null : resolveExecutable("brew");
-  const misePath = resolveExecutable("mise");
-  const missingTools = findMissingTools(profile, brewPath, misePath);
-  if (missingTools.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_INSTALL_TOOL_MISSING",
-      message: `Refused: required tool(s) missing from PATH: ${missingTools.join(", ")}.`,
-      data: { profile, missingTools },
-    };
-  }
-
-  return { ok: true, activePointers, ownedKeySpecs, brewPath, misePath };
 }

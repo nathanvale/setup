@@ -6,10 +6,11 @@ import {
   readFileSync,
   readlinkSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
+import { secretPathPattern } from "../../src/migration/rules.ts";
+import { resolvePathSafely } from "../../src/shared/filesystem.ts";
 
-export const secretPathPattern =
-  /(^|\/)(\.env[^/]*|op|hosts\.yml|gcloud|.*\.keychain(-db)?)(\/|$)/;
+export { secretPathPattern };
 
 export type FingerprintEntryKind =
   | "file"
@@ -58,56 +59,7 @@ function entryKindFromStat(stat: BigIntStats): FingerprintEntryKind {
   return "other";
 }
 
-const maxSymlinkHops = 40;
 const capturedFileBytes = new WeakMap<FingerprintEntry, Buffer>();
-
-function pushPathComponents(stack: string[], pathValue: string): void {
-  const parts = pathValue.split("/");
-  for (let index = parts.length - 1; index >= 0; index -= 1) {
-    const part = parts[index];
-    if (part !== undefined && part.length > 0) {
-      stack.push(part);
-    }
-  }
-}
-
-function resolvePathSafely(fullPath: string): string {
-  const absoluteStart = isAbsolute(fullPath)
-    ? fullPath
-    : `${process.cwd()}/${fullPath}`;
-  const resolvedParts: string[] = [];
-  const pending: string[] = [];
-  pushPathComponents(pending, absoluteStart);
-  let hops = 0;
-
-  while (pending.length > 0) {
-    const part = pending.pop();
-    if (part === undefined || part === ".") continue;
-    if (part === "..") {
-      resolvedParts.pop();
-      continue;
-    }
-    const candidate = `/${[...resolvedParts, part].join("/")}`;
-    try {
-      const stat = lstatSync(candidate);
-      if (stat.isSymbolicLink() && hops < maxSymlinkHops) {
-        hops += 1;
-        const target = readlinkSync(candidate);
-        if (target.startsWith("/")) {
-          resolvedParts.length = 0;
-        }
-        pushPathComponents(pending, target);
-        continue;
-      }
-    } catch {
-      resolvedParts.push(part);
-      continue;
-    }
-    resolvedParts.push(part);
-  }
-
-  return `/${resolvedParts.join("/")}`;
-}
 
 function isSecretEntryPath(relativePath: string, fullPath: string): boolean {
   if (
@@ -116,7 +68,8 @@ function isSecretEntryPath(relativePath: string, fullPath: string): boolean {
   ) {
     return true;
   }
-  return secretPathPattern.test(resolvePathSafely(fullPath));
+  const resolved = resolvePathSafely(fullPath);
+  return resolved === null || secretPathPattern.test(resolved);
 }
 
 function hashBytes(bytes: Uint8Array): string {

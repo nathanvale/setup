@@ -6,7 +6,7 @@ import {
   statSync,
 } from "node:fs";
 import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   CheckItemResult,
   CheckItemStatus,
@@ -22,7 +22,7 @@ import {
   resolveProfile,
 } from "../install/rules.ts";
 
-function isMissingError(error: unknown): boolean {
+export function isMissingError(error: unknown): boolean {
   const code: unknown = Reflect.get(Object(error), "code");
   return code === "ENOENT" || code === "ENOTDIR";
 }
@@ -67,6 +67,10 @@ export type ProfilePlanContext = {
   readonly brewfilePath: string;
 };
 
+export function brewfilePathForRepo(repoRoot: string): string {
+  return resolve(repoRoot, "config", "brew", "Brewfile");
+}
+
 export function loadProfilePlan(
   repoRoot: string,
   rawProfile: string | undefined,
@@ -74,7 +78,7 @@ export function loadProfilePlan(
 ): ProfilePlanContext {
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
-  const brewfilePath = join(repoRoot, "config", "brew", "Brewfile");
+  const brewfilePath = brewfilePathForRepo(repoRoot);
   return { profile, activeLinks, brewfilePath };
 }
 
@@ -219,4 +223,63 @@ export async function writeProfileState(
   const tempPath = `${filePath}.setup-tmp`;
   await writeFile(tempPath, `${profile}\n`, "utf8");
   await rename(tempPath, filePath);
+}
+
+const maxSymlinkHops = 40;
+
+function pushPathComponents(stack: string[], pathValue: string): void {
+  const parts = pathValue.split("/");
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (part !== undefined && part.length > 0) {
+      stack.push(part);
+    }
+  }
+}
+
+function stepPathComponent(
+  part: string,
+  resolvedParts: string[],
+  pending: string[],
+  hops: number,
+): number | null {
+  const candidate = `/${[...resolvedParts, part].join("/")}`;
+  try {
+    const stat = lstatSync(candidate);
+    if (!stat.isSymbolicLink()) {
+      resolvedParts.push(part);
+      return hops;
+    }
+    if (hops >= maxSymlinkHops) return null;
+    const target = readlinkSync(candidate);
+    if (target.startsWith("/")) resolvedParts.length = 0;
+    pushPathComponents(pending, target);
+    return hops + 1;
+  } catch (error) {
+    if (!isMissingError(error)) return null;
+    resolvedParts.push(part);
+    return hops;
+  }
+}
+
+export function resolvePathSafely(fullPath: string): string | null {
+  const absoluteStart = isAbsolute(fullPath) ? fullPath : resolve(fullPath);
+  const resolvedParts: string[] = [];
+  const pending: string[] = [];
+  pushPathComponents(pending, absoluteStart);
+  let hops = 0;
+
+  while (pending.length > 0) {
+    const part = pending.pop();
+    if (part === undefined || part === ".") continue;
+    if (part === "..") {
+      resolvedParts.pop();
+      continue;
+    }
+    const nextHops = stepPathComponent(part, resolvedParts, pending, hops);
+    if (nextHops === null) return null;
+    hops = nextHops;
+  }
+
+  return `/${resolvedParts.join("/")}`;
 }

@@ -6,12 +6,13 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
+import { createMigrationScanCommand } from "./migration/scan.ts";
 import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
 import { createMigrationCommand } from "./migration/split/migration.ts";
 import { createMigrationPlanCommand } from "./migration/split/plan.ts";
 import type { RevertProgressHook } from "./migration/split/reverter.ts";
-import { causes } from "./shared/causes.ts";
+import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
 const noInput = {
@@ -21,19 +22,6 @@ const noInput = {
   deadlineSupported: false,
   additionalArguments: false,
   additionalOptions: false,
-} as const;
-
-const noEffects = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
-
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
 } as const;
 
 const succeeded = "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses;
@@ -53,10 +41,29 @@ const standaloneStatus = command({
       {
         message: "The command-line tool runs.",
         data: { ready: true },
-        effects: noEffects,
+        effects: nothingChanged,
       },
     ),
 });
+
+type UnfinishedStatusEntry = {
+  readonly operationId: string;
+  readonly commandIdentity: string;
+  readonly effects: readonly string[];
+};
+
+function formatStatusMessage(
+  unfinished: readonly UnfinishedStatusEntry[],
+): string {
+  if (unfinished.length === 0) return "The command-line tool runs.";
+  const summary = unfinished
+    .map(
+      (entry) =>
+        `${entry.operationId} (${entry.commandIdentity}: ${entry.effects.join(", ")})`,
+    )
+    .join("; ");
+  return `Unfinished setup operations (${String(unfinished.length)}): ${summary}. Check affected tools, links, pointers, owned keys, and profile state, then run setup install again.`;
+}
 
 export const commands = [standaloneStatus] as const;
 
@@ -68,6 +75,8 @@ export type SetupCliOptions = {
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
+  readonly now?: () => Date;
+  readonly installToolsTimeoutMilliseconds?: number;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -126,7 +135,7 @@ export function setupCli(options: SetupCliOptions) {
           {
             message: `The setup state is ${report.reason}.`,
             data: null,
-            effects: noEffects,
+            effects: nothingChanged,
           },
         );
       }
@@ -143,9 +152,9 @@ export function setupCli(options: SetupCliOptions) {
           causeCode: succeeded,
         },
         {
-          message: "The command-line tool runs.",
+          message: formatStatusMessage(unfinished),
           data: { ready: true, unfinished },
-          effects: noEffects,
+          effects: nothingChanged,
         },
       );
     },
@@ -166,6 +175,9 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
     state,
     validatePath,
+    ...(options.installToolsTimeoutMilliseconds === undefined
+      ? {}
+      : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
   });
 
   const check = createCheckCommand({
@@ -203,9 +215,18 @@ export function setupCli(options: SetupCliOptions) {
       : { onBeforeTransaction: options.onMigrationBeforeTransaction }),
   });
 
+  const migrationScan = createMigrationScanCommand({
+    repoRoot: options.repoRoot,
+    home: options.home,
+    stateRoot: options.stateRoot,
+    state,
+    validatePath,
+    now: options.now ?? (() => new Date()),
+  });
+
   const contract = contractFor({
     cli: "setup",
-    commands: [status, install, check, plan, migrationPlan, migration],
+    commands: [status, install, check, plan, migrationPlan, migration, migrationScan],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

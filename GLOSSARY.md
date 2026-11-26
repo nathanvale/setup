@@ -1,5 +1,9 @@
 # Glossary
 
+## Archive gate
+
+The seven-day prerequisite enforced by `setup migration scan --archive-gate` before renaming the old checkout to the graveyard or archiving `dotfiles-private`. It passes only when the current scan is clean, each of the seven Australia/Melbourne calendar days ending today has at least one entry in the scan log, and every logged scan in that window is clean.
+
 ## Boundary
 
 One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
@@ -15,6 +19,10 @@ A test snapshot of every entry under a root directory used to prove that read-on
 ## Gate
 
 A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
+
+## Graveyard
+
+The post-gate local rename target for the retired checkout at `$HOME/code/dotfiles-graveyard`. `setup migration scan` treats the graveyard path as an old-checkout root so nothing can silently depend on it after rename.
 
 ## Harness
 
@@ -50,7 +58,7 @@ The gated, ledgered command group (`setup migration plan|apply|revert|scan`) tha
 
 ## Old checkout
 
-The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps.
+The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps. `setup migration scan` checks symlinks, ledgers, startup files, harness configs, `PATH`, crontab, and route files for any remaining references into either path.
 
 ## Owned hook
 
@@ -63,6 +71,14 @@ A single JSON Pointer path declared in an `owned-key/*.json` file whose exact va
 ## Profile
 
 The machine target selected by `--profile` (`desktop`, `server`, or `shell`) that determines which tools and link-map entries `setup install`, `setup check`, and `setup plan` apply. Defaults to `desktop` on macOS and `shell` on Linux; `server` targets the Mac Mini.
+
+## Route file
+
+A startup Markdown file listed in `migration.json` (such as `$HOME/code/wiki-personal/startup.md` or `$HOME/code/agent-home/startup.md`) whose backticked `$HOME/...` and `~/...` routes must resolve on disk and must not point into the old checkout or graveyard.
+
+## Scan log
+
+The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode `0600`) written by `setup migration scan`. Each run appends one `{ date, clean, findings }` line dated by the Australia/Melbourne calendar day.
 
 ## Shell layer
 

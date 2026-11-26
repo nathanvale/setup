@@ -20,8 +20,45 @@ const refusalWithDataRow = {
   carriesData: true,
 } as const;
 
+export const stationWords = {
+  retryDelayPolicy: { kind: "none" },
+  reachability: "required",
+  unreachableRationale: null,
+} as const;
+
+export const nothingChanged = {
+  completed: [],
+  remaining: [],
+  uncertain: [],
+  inventoryComplete: true,
+} as const;
+
+const statusStep = {
+  kind: "command",
+  command: "setup.status",
+  args: [],
+} as const;
+
+export function handoffGuidance(reason: string) {
+  return {
+    handoff: {
+      owner: "human",
+      reason,
+      inspect: [statusStep],
+    },
+  } as const;
+}
+
 export const causes = {
   ...commonCauses,
+  SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS: {
+    outcome: "success",
+    transactionState: "completed",
+    failureClass: null,
+    exitCode: 0,
+    retryable: false,
+    guidance: "next",
+  },
   DOMAIN_SETUP_OLD_CHECKOUT_PRESENT: refusalWithDataRow,
   DOMAIN_SETUP_HARNESS_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_OWNED_KEY_INVALID: refusalWithDataRow,
@@ -29,6 +66,25 @@ export const causes = {
   DOMAIN_SETUP_CHECK_DRIFT: refusalWithDataRow,
   DOMAIN_SETUP_INSTALL_CONFLICT: refusalWithDataRow,
   DOMAIN_SETUP_INSTALL_TOOL_MISSING: refusalWithDataRow,
+  DOMAIN_SETUP_SCAN_LOG_UNSAFE: refusalWithDataRow,
+  DOMAIN_SETUP_SCAN_HELD: handoffRow,
+  DOMAIN_SETUP_SCAN_UNRESOLVED: handoffRow,
+  DOMAIN_SETUP_SCAN_UNAVAILABLE: handoffRow,
+  DOMAIN_SETUP_SCAN_UNCONFIRMED: {
+    ...handoffRow,
+    outcome: "failed",
+    transactionState: "unknown",
+  },
+  DOMAIN_SETUP_SCAN_FINDINGS: {
+    ...handoffRow,
+    outcome: "failed",
+    transactionState: "completed",
+  },
+  DOMAIN_SETUP_ARCHIVE_GATE_DECLINED: {
+    ...handoffRow,
+    outcome: "failed",
+    transactionState: "completed",
+  },
   DOMAIN_SETUP_INSTALL_HELD: handoffRow,
   DOMAIN_SETUP_INSTALL_UNRESOLVED: handoffRow,
   DOMAIN_SETUP_INSTALL_UNAVAILABLE: handoffRow,

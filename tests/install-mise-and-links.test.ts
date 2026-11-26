@@ -116,15 +116,15 @@ describe("mise check, config binding, and dangling links", () => {
 
       const miseStub = `#!/bin/sh
 case "$*" in
-  *install*)
-    exit 0
-    ;;
   *--json*)
     printf '{"bun":[{"version":"1.4.4","requested_version":"1.4.4","installed":false,"active":false}]}\\n'
     exit 0
     ;;
-  *ls*)
+  *" ls"*)
     printf 'bun 1.4.4 (missing)\\n'
+    exit 0
+    ;;
+  *" install"*)
     exit 0
     ;;
 esac

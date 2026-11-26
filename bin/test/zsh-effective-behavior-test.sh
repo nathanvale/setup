@@ -581,21 +581,26 @@ for mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin in
     "$mode: ordinary wildcard excludes hidden files against hostile option state"
 done
 
-# Mise-first PATH order and Linux (no-Homebrew) startup contract.
+# Mise-first PATH order, fail-closed bootstrap gate, and Linux (no-Homebrew)
+# startup contract.
 #
-# Proves that Mise's active install directories and shims come ahead of Homebrew
-# across interactive login, non-interactive login, and non-interactive shells,
-# that interactive shells activate Mise without requiring DOTFILES_MISE_ACTIVE,
-# that Homebrew remains on PATH when present, that Linux fixtures with no
-# Homebrew directory add no missing prefix and stay silent, and that
-# sanitize-path still drops unsafe entries.
+# Proves that when the toolchain bootstrap is active (DOTFILES_MISE_ACTIVE=1),
+# Mise's active install directories and verified shims come ahead of Homebrew
+# across all four startup modes on macOS and Linux; that Linux fixtures with no
+# Homebrew directory add no missing prefix and stay silent; that when the
+# bootstrap is inactive (missing or invalid current), no shims entry survives on
+# PATH (even if inherited), mise activate is not run, and Homebrew resolves; and
+# that sanitize-path still drops unsafe entries.
 test_root_canonical="$(CDPATH='' cd -P "$TEST_ROOT" && pwd)"
 mise_home="$test_root_canonical/mise-home"
 fake_brew="$test_root_canonical/fake-homebrew"
+mise_calls_file="$test_root_canonical/mise-calls.log"
 mise_shims="$mise_home/.local/share/mise/shims"
 mise_node_bin="$mise_home/.local/share/mise/installs/node/26.9.0/bin"
 mise_bun_bin="$mise_home/.local/share/mise/installs/bun/1.4.4/bin"
-mkdir -p "$mise_home/.config/mise" "$fake_brew/bin" "$mise_shims" "$mise_node_bin" "$mise_bun_bin"
+mise_python_bin="$mise_home/.local/share/mise/installs/python/3.11.9/bin"
+mkdir -p "$mise_home/.config/mise" "$fake_brew/bin" "$mise_shims" \
+  "$mise_node_bin" "$mise_bun_bin" "$mise_python_bin"
 cp "$REPO_ROOT/config/mise/bootstrap.sh" "$mise_home/.config/mise/bootstrap.sh"
 for owner in .zshenv .zprofile .zshrc; do
   sed "s#/opt/homebrew#${fake_brew}#g" "$REPO_ROOT/$owner" >"$mise_home/$owner"
@@ -603,17 +608,18 @@ done
 
 cat >"$fake_brew/bin/mise" <<STUB
 #!/bin/sh
+printf '%s\n' "\$*" >>"$mise_calls_file"
 if [ "\${1:-}" = activate ] && [ "\${2:-}" = zsh ]; then
   printf 'export MISE_SHELL=zsh\n'
-  printf 'export PATH="%s:%s:\$PATH"\n' "$mise_node_bin" "$mise_bun_bin"
+  printf 'export PATH="%s:%s:%s:\$PATH"\n' "$mise_node_bin" "$mise_bun_bin" "$mise_python_bin"
 fi
 STUB
 chmod 755 "$fake_brew/bin/mise"
 
 for tool_path in \
-  "$fake_brew/bin/node" "$fake_brew/bin/bun" \
-  "$mise_shims/node" "$mise_shims/bun" \
-  "$mise_node_bin/node" "$mise_bun_bin/bun"; do
+  "$fake_brew/bin/node" "$fake_brew/bin/bun" "$fake_brew/bin/python3" \
+  "$mise_shims/node" "$mise_shims/bun" "$mise_shims/python3" \
+  "$mise_node_bin/node" "$mise_bun_bin/bun" "$mise_python_bin/python3"; do
   printf '#!/bin/sh\nexit 0\n' >"$tool_path"
   chmod 755 "$tool_path"
 done
@@ -621,6 +627,7 @@ done
 mise_shims_canonical="$mise_shims"
 mise_node_bin_canonical="$mise_node_bin"
 mise_bun_bin_canonical="$mise_bun_bin"
+mise_python_bin_canonical="$mise_python_bin"
 fake_brew_bin_canonical="$fake_brew/bin"
 
 run_fixture_mode() {
@@ -656,6 +663,8 @@ run_fixture_mode() {
 mise_order_probe='
   print -r -- "node=$(command -v node 2>/dev/null || print missing)"
   print -r -- "bun=$(command -v bun 2>/dev/null || print missing)"
+  print -r -- "python3=$(command -v python3 2>/dev/null || print missing)"
+  print -r -- "mise_active=${DOTFILES_MISE_ACTIVE:-unset}"
   print -r -- "mise_shell=${MISE_SHELL:-unset}"
   print -r -- "path=$PATH"
   for entry in $path; do
@@ -675,39 +684,89 @@ path_index_of() {
   printf '%d\n' '-1'
 }
 
+assert_bootstrap_inactive_fails_closed() {
+  local label_prefix="$1"
+  local mode shims_idx brew_idx
+  local inherited_shims_path="$mise_shims_canonical:/usr/bin:/bin"
+
+  for mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin interactive-login; do
+    rm -f "$mise_calls_file"
+    run_fixture_mode "$mise_home" "$mode" "$inherited_shims_path" "$mise_order_probe"
+    assert_equals "$probe_status" '0' "$label_prefix $mode: exits zero"
+    assert_equals "$probe_err" '' "$label_prefix $mode: stderr is empty"
+    assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=unset' \
+      "$label_prefix $mode: bootstrap stays inactive"
+    assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=unset' \
+      "$label_prefix $mode: mise activate is not run"
+    if [[ -e "$mise_calls_file" ]]; then
+      fail "$label_prefix $mode: invoked mise while bootstrap was inactive"
+    fi
+    pass "$label_prefix $mode: makes no mise invocation"
+    shims_idx="$(path_index_of "$mise_shims_canonical" "$probe_out")"
+    assert_equals "$shims_idx" '-1' \
+      "$label_prefix $mode: no Mise shims entry survives on PATH"
+    brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
+    [[ "$brew_idx" -ge 0 ]] || fail "$label_prefix $mode: Homebrew missing from PATH"
+    pass "$label_prefix $mode: Homebrew stays on PATH"
+    assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
+      "$label_prefix $mode: Homebrew node resolves"
+    assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
+      "$label_prefix $mode: Homebrew bun resolves"
+    if [[ "$(grep '^python3=' <<<"$probe_out")" == "python3=$mise_shims_canonical/python3" ]]; then
+      fail "$label_prefix $mode: python3 resolved to Mise shim while bootstrap was inactive"
+    fi
+    pass "$label_prefix $mode: python3 does not resolve to Mise shim"
+  done
+}
+
 assert_mise_before_brew() {
   local label_prefix="$1"
-  run_fixture_mode "$mise_home" interactive-login '/usr/bin:/bin' "$mise_order_probe"
-  assert_equals "$probe_status" '0' "$label_prefix interactive-login: exits zero"
-  assert_equals "$probe_err" '' "$label_prefix interactive-login: stderr is empty"
-  assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=zsh' \
-    "$label_prefix interactive-login: activates mise"
-  assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_node_bin_canonical/node" \
-    "$label_prefix interactive-login: node resolves to Mise install ahead of Homebrew"
-  assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$mise_bun_bin_canonical/bun" \
-    "$label_prefix interactive-login: bun resolves to Mise install ahead of Homebrew"
+  local int_mode nonint_mode node_idx shims_idx brew_idx
 
-  local node_idx shims_idx brew_idx
-  node_idx="$(path_index_of "$mise_node_bin_canonical" "$probe_out")"
-  shims_idx="$(path_index_of "$mise_shims_canonical" "$probe_out")"
-  brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
-  [[ "$brew_idx" -ge 0 ]] || fail "$label_prefix interactive-login: Homebrew was removed from PATH"
-  pass "$label_prefix interactive-login: Homebrew remains on PATH"
-  [[ "$node_idx" -ge 0 && "$node_idx" -lt "$brew_idx" ]] ||
-    fail "$label_prefix interactive-login: Mise install dir ($node_idx) must precede Homebrew ($brew_idx)"
-  pass "$label_prefix interactive-login: Mise install dir precedes Homebrew"
-  [[ "$shims_idx" -ge 0 && "$shims_idx" -lt "$brew_idx" ]] ||
-    fail "$label_prefix interactive-login: Mise shims ($shims_idx) must precede Homebrew ($brew_idx)"
-  pass "$label_prefix interactive-login: Mise shims precede Homebrew"
+  for int_mode in interactive-login interactive-nonlogin; do
+    rm -f "$mise_calls_file"
+    run_fixture_mode "$mise_home" "$int_mode" '/usr/bin:/bin' "$mise_order_probe"
+    assert_equals "$probe_status" '0' "$label_prefix $int_mode: exits zero"
+    assert_equals "$probe_err" '' "$label_prefix $int_mode: stderr is empty"
+    assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+      "$label_prefix $int_mode: bootstrap is active"
+    assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=zsh' \
+      "$label_prefix $int_mode: activates mise"
+    assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_node_bin_canonical/node" \
+      "$label_prefix $int_mode: node resolves to Mise install ahead of Homebrew"
+    assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$mise_bun_bin_canonical/bun" \
+      "$label_prefix $int_mode: bun resolves to Mise install ahead of Homebrew"
+    assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$mise_python_bin_canonical/python3" \
+      "$label_prefix $int_mode: python3 resolves to Mise install ahead of Homebrew"
+
+    node_idx="$(path_index_of "$mise_node_bin_canonical" "$probe_out")"
+    shims_idx="$(path_index_of "$mise_shims_canonical" "$probe_out")"
+    brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
+    [[ "$brew_idx" -ge 0 ]] || fail "$label_prefix $int_mode: Homebrew was removed from PATH"
+    pass "$label_prefix $int_mode: Homebrew remains on PATH"
+    [[ "$node_idx" -ge 0 && "$node_idx" -lt "$brew_idx" ]] ||
+      fail "$label_prefix $int_mode: Mise install dir ($node_idx) must precede Homebrew ($brew_idx)"
+    pass "$label_prefix $int_mode: Mise install dir precedes Homebrew"
+    [[ "$shims_idx" -ge 0 && "$shims_idx" -lt "$brew_idx" ]] ||
+      fail "$label_prefix $int_mode: Mise shims ($shims_idx) must precede Homebrew ($brew_idx)"
+    pass "$label_prefix $int_mode: Mise shims precede Homebrew"
+  done
 
   for nonint_mode in noninteractive-login noninteractive-nonlogin; do
+    rm -f "$mise_calls_file"
     run_fixture_mode "$mise_home" "$nonint_mode" '/usr/bin:/bin' "$mise_order_probe"
     assert_equals "$probe_status" '0' "$label_prefix $nonint_mode: exits zero"
     assert_equals "$probe_err" '' "$label_prefix $nonint_mode: stderr is empty"
+    assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+      "$label_prefix $nonint_mode: bootstrap is active"
+    assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=unset' \
+      "$label_prefix $nonint_mode: does not run interactive mise activate"
     assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_shims_canonical/node" \
       "$label_prefix $nonint_mode: node resolves to Mise shim ahead of Homebrew"
     assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$mise_shims_canonical/bun" \
       "$label_prefix $nonint_mode: bun resolves to Mise shim ahead of Homebrew"
+    assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$mise_shims_canonical/python3" \
+      "$label_prefix $nonint_mode: python3 resolves to Mise shim ahead of Homebrew"
     shims_idx="$(path_index_of "$mise_shims_canonical" "$probe_out")"
     brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
     [[ "$shims_idx" -ge 0 && "$brew_idx" -ge 0 && "$shims_idx" -lt "$brew_idx" ]] ||
@@ -716,13 +775,19 @@ assert_mise_before_brew() {
   done
 }
 
-# Without .dotfiles_state/toolchain/current (DOTFILES_MISE_ACTIVE unset).
-assert_mise_before_brew 'mise-unbootstrapped'
+# Bootstrap inactive: missing .dotfiles_state/toolchain/current.
+assert_bootstrap_inactive_fails_closed 'mise-missing-current'
+
+# Bootstrap inactive: invalid current symlink target.
+mkdir -p "$mise_home/.dotfiles_state/toolchain/revisions"
+ln -s 'revisions/invalid' "$mise_home/.dotfiles_state/toolchain/current"
+assert_bootstrap_inactive_fails_closed 'mise-invalid-current'
+rm -rf "$mise_home/.dotfiles_state"
 
 # With valid applied toolchain state (DOTFILES_MISE_ACTIVE=1).
 mise_rev='bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 mkdir -p "$mise_home/.dotfiles_state/toolchain/revisions/$mise_rev"
-printf '[tools]\nnode = "26.9.0"\nbun = "1.4.4"\n' \
+printf '[tools]\nnode = "26.9.0"\nbun = "1.4.4"\npython = "3.11.9"\n' \
   >"$mise_home/.dotfiles_state/toolchain/revisions/$mise_rev/config.toml"
 ln -s "revisions/$mise_rev" "$mise_home/.dotfiles_state/toolchain/current"
 assert_mise_before_brew 'mise-applied'
@@ -743,13 +808,20 @@ assert_equals "$mise_hazard_unsafe" '0' 'mise+hazard interactive-login: unsafe P
 assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_node_bin_canonical/node" \
   'mise+hazard interactive-login: Mise node still wins after sanitize-path'
 
-# Linux shape: no /opt/homebrew folder exists.
+# Linux shape: verified toolchain, no /opt/homebrew folder exists.
 linux_home="$test_root_canonical/linux-home"
 absent_brew="$test_root_canonical/absent-homebrew"
 linux_shims="$linux_home/.local/share/mise/shims"
 linux_node_bin="$linux_home/.local/share/mise/installs/node/26.9.0/bin"
 linux_bun_bin="$linux_home/.local/share/mise/installs/bun/1.4.4/bin"
-mkdir -p "$linux_home/.local/bin" "$linux_shims" "$linux_node_bin" "$linux_bun_bin"
+linux_python_bin="$linux_home/.local/share/mise/installs/python/3.11.9/bin"
+mkdir -p "$linux_home/.config/mise" "$linux_home/.local/bin" \
+  "$linux_shims" "$linux_node_bin" "$linux_bun_bin" "$linux_python_bin" \
+  "$linux_home/.dotfiles_state/toolchain/revisions/$mise_rev"
+cp "$REPO_ROOT/config/mise/bootstrap.sh" "$linux_home/.config/mise/bootstrap.sh"
+printf '[tools]\nnode = "26.9.0"\nbun = "1.4.4"\npython = "3.11.9"\n' \
+  >"$linux_home/.dotfiles_state/toolchain/revisions/$mise_rev/config.toml"
+ln -s "revisions/$mise_rev" "$linux_home/.dotfiles_state/toolchain/current"
 for owner in .zshenv .zprofile .zshrc; do
   sed "s#/opt/homebrew#${absent_brew}#g" "$REPO_ROOT/$owner" >"$linux_home/$owner"
 done
@@ -757,13 +829,13 @@ cat >"$linux_home/.local/bin/mise" <<STUB
 #!/bin/sh
 if [ "\${1:-}" = activate ] && [ "\${2:-}" = zsh ]; then
   printf 'export MISE_SHELL=zsh\n'
-  printf 'export PATH="%s:%s:\$PATH"\n' "$linux_node_bin" "$linux_bun_bin"
+  printf 'export PATH="%s:%s:%s:\$PATH"\n' "$linux_node_bin" "$linux_bun_bin" "$linux_python_bin"
 fi
 STUB
 chmod 755 "$linux_home/.local/bin/mise"
 for tool_path in \
-  "$linux_shims/node" "$linux_shims/bun" \
-  "$linux_node_bin/node" "$linux_bun_bin/bun"; do
+  "$linux_shims/node" "$linux_shims/bun" "$linux_shims/python3" \
+  "$linux_node_bin/node" "$linux_bun_bin/bun" "$linux_python_bin/python3"; do
   printf '#!/bin/sh\nexit 0\n' >"$tool_path"
   chmod 755 "$tool_path"
 done
@@ -771,6 +843,7 @@ done
 linux_shims_canonical="$linux_shims"
 linux_node_bin_canonical="$linux_node_bin"
 linux_bun_bin_canonical="$linux_bun_bin"
+linux_python_bin_canonical="$linux_python_bin"
 
 for linux_mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin interactive-login; do
   run_fixture_mode "$linux_home" "$linux_mode" '/usr/bin:/bin' 'print -r -- silent_ok'
@@ -780,6 +853,8 @@ for linux_mode in noninteractive-nonlogin noninteractive-login interactive-nonlo
 
   run_fixture_mode "$linux_home" "$linux_mode" '/usr/bin:/bin' "$mise_order_probe"
   assert_equals "$probe_status" '0' "linux $linux_mode: probe exits zero"
+  assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+    "linux $linux_mode: bootstrap is active"
   linux_brew_idx="$(path_index_of "$absent_brew/bin" "$probe_out")"
   assert_equals "$linux_brew_idx" '-1' "linux $linux_mode: missing Homebrew prefix is not added to PATH"
   if [[ "$linux_mode" == interactive-* ]]; then
@@ -789,11 +864,17 @@ for linux_mode in noninteractive-nonlogin noninteractive-login interactive-nonlo
       "linux $linux_mode: node resolves to Mise install"
     assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$linux_bun_bin_canonical/bun" \
       "linux $linux_mode: bun resolves to Mise install"
+    assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$linux_python_bin_canonical/python3" \
+      "linux $linux_mode: python3 resolves to Mise install"
   else
+    assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=unset' \
+      "linux $linux_mode: does not run interactive mise activate"
     assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$linux_shims_canonical/node" \
       "linux $linux_mode: node resolves to Mise shim"
     assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$linux_shims_canonical/bun" \
       "linux $linux_mode: bun resolves to Mise shim"
+    assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$linux_shims_canonical/python3" \
+      "linux $linux_mode: python3 resolves to Mise shim"
   fi
 done
 

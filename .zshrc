@@ -987,16 +987,14 @@ export PATH="$PATH:$HOME/.lmstudio/bin"
 # End of LM Studio CLI section
 
 # Interactive shells activate Mise only after every other startup owner has
-# changed PATH, keeping Mise's active install directories and shims ahead of
-# Homebrew. Login and noninteractive shells use shims from .zshenv/.zprofile
-# without evaluating an interactive hook.
-if [[ -o interactive ]] && command -v mise >/dev/null 2>&1; then
-  mise_shims_dir="${MISE_SHIMS_DIR:-$HOME/.local/share/mise/shims}"
-  if [[ -d "$mise_shims_dir" ]]; then
-    path=("$mise_shims_dir" "${path[@]}")
+# changed PATH, keeping Mise's verified shims and active install directories
+# ahead of Homebrew. Login and noninteractive shells use shims from
+# config/mise/bootstrap.sh without evaluating an interactive hook.
+if [[ -o interactive ]] && [[ "${DOTFILES_MISE_ACTIVE:-0}" == 1 ]] && command -v mise >/dev/null 2>&1; then
+  if [[ -n "${MISE_SHIMS_DIR:-}" && -d "$MISE_SHIMS_DIR" ]]; then
+    path=("$MISE_SHIMS_DIR" "${path[@]}")
     export PATH
   fi
-  unset mise_shims_dir
   eval "$(mise activate zsh)"
   sanitize-path
 fi

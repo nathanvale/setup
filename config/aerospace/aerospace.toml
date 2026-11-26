@@ -16,7 +16,6 @@ after-login-command = []
 # after-startup-command = ["exec-and-forget open_all_my_apps.sh"]
 
 # Notify Sketchybar about workspace change
-exec-on-workspace-change = ['/bin/bash', '-c', 'app-launcher.sh']
 
 # Start AeroSpace at login
 start-at-login = true

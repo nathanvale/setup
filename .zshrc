@@ -604,7 +604,6 @@ fi
 # ----------------------------------------------------------------------------
 # Bun Completions
 # ----------------------------------------------------------------------------
-[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # ============================================================================
 # DEVELOPER PRODUCTIVITY ENHANCEMENTS
@@ -981,7 +980,6 @@ dotfiles-work-profile-load
 command -v direnv >/dev/null 2>&1 && eval "$(direnv hook zsh)"
 
 # bun completions
-[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # Added by LM Studio CLI (lms)
 export PATH="$PATH:$HOME/.lmstudio/bin"

@@ -133,6 +133,9 @@ export function createInstallCommand(options: InstallCommandOptions) {
         brewExitCode: null,
         miseExitCode: null,
         timedOutTool: null,
+        brewLogPath: null,
+        brewLogError: null,
+        failedBrewEntries: [],
       };
       const appliedItems: InstallItemResult[] = [];
       const appliedSeeds: SeedInstallResult[] = [];
@@ -156,6 +159,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 recorded,
                 profile,
                 repoRoot: options.repoRoot,
+                stateRoot: options.stateRoot,
                 brewPath,
                 misePath,
                 brewfilePath,

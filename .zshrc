@@ -1,7 +1,7 @@
 # ----------------------------------------------------------------------------
 # PATH Setup (consolidated - order matters: later entries take priority)
 # ----------------------------------------------------------------------------
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 export PNPM_HOME="$HOME/.local/share/pnpm"
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$PNPM_HOME/bin:$PATH"
@@ -21,8 +21,9 @@ export PATH="$HOME/bin:$PATH"
 export PATH="$HOME/bin/tmux:$PATH"
 export PATH="$HOME/bin/env:$PATH"
 
-# Homebrew takes priority (must be last)
-export PATH="/opt/homebrew/bin:$PATH"
+# Homebrew takes priority over system tools when present; Mise takes priority
+# over Homebrew after interactive activation at the end of this file.
+[[ -d /opt/homebrew/bin ]] && export PATH="/opt/homebrew/bin:$PATH"
 
 # Drop every command-lookup location an agent cannot trust, preserving order.
 #
@@ -985,10 +986,31 @@ command -v direnv >/dev/null 2>&1 && eval "$(direnv hook zsh)"
 export PATH="$PATH:$HOME/.lmstudio/bin"
 # End of LM Studio CLI section
 
-# Interactive shells add Mise's directory-change hook only after every other
-# startup owner has changed PATH. Login and noninteractive shells use shims from
+# Interactive shells activate Mise only after every other startup owner has
+# changed PATH, keeping Mise's verified shims and active install directories
+# ahead of Homebrew. Login and noninteractive shells use shims from
 # config/mise/bootstrap.sh without evaluating an interactive hook.
 if [[ -o interactive ]] && [[ "${DOTFILES_MISE_ACTIVE:-0}" == 1 ]] && command -v mise >/dev/null 2>&1; then
+  if [[ -n "${MISE_SHIMS_DIR:-}" && -d "$MISE_SHIMS_DIR" ]]; then
+    path=("$MISE_SHIMS_DIR" "${path[@]}")
+    export PATH
+  fi
+  # Drop inherited Mise install folders before activation so `mise activate zsh`
+  # re-adds the active ones ahead of Homebrew instead of leaving existing
+  # entries behind `/opt/homebrew/bin`.
+  dotfiles_mise_installs_dir="${MISE_INSTALLS_DIR:-${MISE_DATA_DIR:+$MISE_DATA_DIR/installs}}"
+  dotfiles_mise_installs_dir="${dotfiles_mise_installs_dir%/}"
+  if [[ -n "$dotfiles_mise_installs_dir" ]]; then
+    dotfiles_mise_filtered_path=()
+    for dotfiles_mise_entry in "${path[@]}"; do
+      [[ "$dotfiles_mise_entry" == "$dotfiles_mise_installs_dir" || "$dotfiles_mise_entry" == "$dotfiles_mise_installs_dir"/* ]] && continue
+      dotfiles_mise_filtered_path+=("$dotfiles_mise_entry")
+    done
+    path=("${dotfiles_mise_filtered_path[@]}")
+    export PATH
+    unset dotfiles_mise_filtered_path dotfiles_mise_entry
+  fi
+  unset dotfiles_mise_installs_dir
   eval "$(mise activate zsh)"
   sanitize-path
 fi

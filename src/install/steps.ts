@@ -18,6 +18,7 @@ import {
 } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import {
+  installToolsOutputLimitBytes,
   installToolsTimeoutMilliseconds,
   isConfirmedProgramResult,
   programTimedOut,
@@ -28,6 +29,7 @@ import {
   inspectSeedEntries,
   type SeedBeforePublishHook,
 } from "../shared/seeds.ts";
+import { collectBrewFailure, formatBrewFailureDetails } from "./brew-log.ts";
 import type {
   CheckItemResult,
   InstallItemStatus,
@@ -61,6 +63,9 @@ export type ToolsStepOutcome = {
   readonly brewExitCode: number | null;
   readonly miseExitCode: number | null;
   readonly timedOutTool: "brew bundle" | "mise install" | null;
+  readonly brewLogPath: string | null;
+  readonly brewLogError: string | null;
+  readonly failedBrewEntries: readonly string[];
 };
 
 export async function runToolsStep<Effect extends string>(params: {
@@ -68,6 +73,7 @@ export async function runToolsStep<Effect extends string>(params: {
   readonly recorded: RecordedEffect<Effect>;
   readonly profile: Profile;
   readonly repoRoot: string;
+  readonly stateRoot: string;
   readonly brewPath: string | null;
   readonly misePath: string | null;
   readonly brewfilePath: string;
@@ -88,6 +94,7 @@ export async function runToolsStep<Effect extends string>(params: {
       { HOMEBREW_DOTFILES_PROFILE: params.profile },
       params.validatePath,
       timeoutMilliseconds,
+      installToolsOutputLimitBytes,
     );
     brewExitCode = brewResult.exitCode;
     const confirmed = isConfirmedProgramResult(
@@ -96,7 +103,18 @@ export async function runToolsStep<Effect extends string>(params: {
     );
     const timedOutTool = programTimedOut(brewResult) ? "brew bundle" : null;
     if (!confirmed || brewExitCode !== 0) {
-      return { confirmed, brewExitCode, miseExitCode, timedOutTool };
+      const failure = await collectBrewFailure(
+        params.stateRoot,
+        brewResult.stdout,
+        brewResult.stderr,
+      );
+      return {
+        confirmed,
+        brewExitCode,
+        miseExitCode,
+        timedOutTool,
+        ...failure,
+      };
     }
   }
   if (params.misePath !== null) {
@@ -115,9 +133,25 @@ export async function runToolsStep<Effect extends string>(params: {
       params.signal.aborted,
     );
     const timedOutTool = programTimedOut(miseResult) ? "mise install" : null;
-    return { confirmed, brewExitCode, miseExitCode, timedOutTool };
+    return {
+      confirmed,
+      brewExitCode,
+      miseExitCode,
+      timedOutTool,
+      brewLogPath: null,
+      brewLogError: null,
+      failedBrewEntries: [],
+    };
   }
-  return { confirmed: true, brewExitCode, miseExitCode, timedOutTool: null };
+  return {
+    confirmed: true,
+    brewExitCode,
+    miseExitCode,
+    timedOutTool: null,
+    brewLogPath: null,
+    brewLogError: null,
+    failedBrewEntries: [],
+  };
 }
 
 export async function applyLinksStep(
@@ -260,7 +294,7 @@ export function toolFailureMessage(
   tools: ToolsStepOutcome,
 ): string {
   if (tools.brewExitCode !== null && tools.brewExitCode !== 0) {
-    return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).`;
+    return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).${formatBrewFailureDetails(tools)}`;
   }
   if (tools.miseExitCode !== null && tools.miseExitCode !== 0) {
     return `Install step mise install failed for ${profile} (exit ${String(tools.miseExitCode)}).`;
@@ -273,9 +307,9 @@ export function unconfirmedInstallMessage(
   tools: ToolsStepOutcome,
 ): string {
   if (tools.timedOutTool !== null) {
-    return `Install step ${tools.timedOutTool} timed out for ${profile}.`;
+    return `Install step ${tools.timedOutTool} timed out for ${profile}.${formatBrewFailureDetails(tools)}`;
   }
-  return `Install for ${profile} was not confirmed.`;
+  return `Install for ${profile} was not confirmed.${formatBrewFailureDetails(tools)}`;
 }
 
 export async function findSupersededIncompleteTools(

@@ -2,6 +2,7 @@ import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { OwnedKeyFileSpec } from "../install/rules.ts";
 import type { CodexConfigEdit } from "./codex-app-server.ts";
 import { writeCodexAppServerConfig } from "./codex-app-server.ts";
+import { describeVerificationError } from "./codex-path-confinement.ts";
 import {
   readCodexStateInSnapshot,
   withCodexReadOnlySnapshot,
@@ -397,14 +398,22 @@ export async function confirmCodexReadBack(
   const codexPath = params.codexPath;
   const spec = params.spec;
   const plan = params.plan;
-  const read = await withCodexReadOnlySnapshot(plan.codexHome, (snapshot) =>
-    readCodexStateInSnapshot({
-      programs: params.programs,
-      codexPath,
-      snapshot,
-      validatePath: params.validatePath,
-    }),
-  );
+  let read: Awaited<ReturnType<typeof readCodexStateInSnapshot>>;
+  try {
+    read = await withCodexReadOnlySnapshot(plan.codexHome, (snapshot) =>
+      readCodexStateInSnapshot({
+        programs: params.programs,
+        codexPath,
+        snapshot,
+        validatePath: params.validatePath,
+      }),
+    );
+  } catch (error) {
+    return {
+      confirmed: false,
+      error: `Codex read-back snapshot failed: ${describeVerificationError(error)}`,
+    };
+  }
   if (!read.ok) {
     return { confirmed: false, error: `Codex read-back failed: ${read.error}` };
   }

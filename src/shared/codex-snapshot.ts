@@ -41,6 +41,12 @@ function copyRegularFileSafely(sourcePath: string, targetPath: string): void {
   copyFileIgnoringErrors(sourcePath, targetPath);
 }
 
+function copyRequiredConfigFile(sourcePath: string, targetPath: string): void {
+  const stat = safeLstat(sourcePath);
+  if (stat === null || stat.isSymbolicLink() || !stat.isFile()) return;
+  copyFileSync(sourcePath, targetPath);
+}
+
 function copyDirectoryEntrySafely(srcChild: string, dstChild: string): void {
   const childStat = safeLstat(srcChild);
   if (childStat === null || childStat.isSymbolicLink()) return;
@@ -81,7 +87,7 @@ function copyCodexHomeSnapshot(
   ) {
     return;
   }
-  copyRegularFileSafely(
+  copyRequiredConfigFile(
     join(liveCodexHome, "config.toml"),
     join(scratchCodexHome, "config.toml"),
   );
@@ -103,6 +109,18 @@ function copyCodexHomeSnapshot(
   }
 }
 
+function remapUnderRoot(
+  fromRoot: string,
+  toRoot: string,
+  targetPath: string,
+): string {
+  const rel = relative(fromRoot, targetPath);
+  if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) {
+    return join(toRoot, rel);
+  }
+  return targetPath;
+}
+
 export function remapScratchPathToLive(
   targetPath: string,
   snapshot: CodexReadOnlySnapshot,
@@ -110,11 +128,11 @@ export function remapScratchPathToLive(
   if (!isAbsolute(targetPath) || targetPath.split(sep).includes("..")) {
     return targetPath;
   }
-  const rel = relative(snapshot.scratchCodexHome, targetPath);
-  if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) {
-    return join(snapshot.liveCodexHome, rel);
-  }
-  return targetPath;
+  return remapUnderRoot(
+    snapshot.scratchCodexHome,
+    snapshot.liveCodexHome,
+    targetPath,
+  );
 }
 
 export function remapLivePathToScratch(
@@ -123,28 +141,27 @@ export function remapLivePathToScratch(
 ): string {
   try {
     const realLiveHome = realpathSync.native(snapshot.liveCodexHome);
-    const rel = relative(realLiveHome, liveRealPath);
-    if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) {
-      return join(snapshot.scratchCodexHome, rel);
-    }
+    return remapUnderRoot(
+      realLiveHome,
+      snapshot.scratchCodexHome,
+      liveRealPath,
+    );
   } catch {
     return liveRealPath;
   }
-  return liveRealPath;
 }
 
 export async function withCodexReadOnlySnapshot<T>(
   liveCodexHome: string,
   run: (snapshot: CodexReadOnlySnapshot) => Promise<T>,
 ): Promise<T> {
-  const scratchCodexHome = realpathSync.native(
-    mkdtempSync(join(tmpdir(), "setup-codex-check-")),
-  );
+  const rawScratch = mkdtempSync(join(tmpdir(), "setup-codex-check-"));
   try {
+    const scratchCodexHome = realpathSync.native(rawScratch);
     copyCodexHomeSnapshot(liveCodexHome, scratchCodexHome);
     return await run({ liveCodexHome, scratchCodexHome });
   } finally {
-    rmSync(scratchCodexHome, { recursive: true, force: true });
+    rmSync(rawScratch, { recursive: true, force: true });
   }
 }
 

@@ -161,9 +161,24 @@ function appendLog(entry) {
   writeFileSync(logFile, existing + JSON.stringify(entry) + "\\n", "utf8");
 }
 
+function remapFixturePath(targetPath) {
+  const fromRoot = fixture.rewritePathsFromCodexHome;
+  if (typeof fromRoot !== "string" || fromRoot.length === 0 || typeof targetPath !== "string") {
+    return targetPath;
+  }
+  const rel = relative(fromRoot, targetPath);
+  if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) {
+    return join(codexHome, rel);
+  }
+  return targetPath;
+}
+
 function listedMarketplaces(fixture) {
   if (Array.isArray(fixture.marketplaces)) {
-    return fixture.marketplaces;
+    return fixture.marketplaces.map((market) => ({
+      name: market.name,
+      path: remapFixturePath(market.path),
+    }));
   }
   const byName = new Map();
   for (const entry of Object.values(fixture.plugins || {})) {
@@ -175,7 +190,7 @@ function listedMarketplaces(fixture) {
     ) {
       byName.set(entry.marketplaceName, {
         name: entry.marketplaceName,
-        path: entry.marketplacePath,
+        path: remapFixturePath(entry.marketplacePath),
       });
     }
   }
@@ -259,7 +274,7 @@ function handleLine(line) {
               : "modified";
         return {
           key: hook.key,
-          sourcePath: hook.sourcePath,
+          sourcePath: remapFixturePath(hook.sourcePath),
           enabled: hook.enabled,
           currentHash: hook.currentHash,
           trustStatus,
@@ -334,7 +349,7 @@ function handleLine(line) {
             version: null,
             localVersion: null,
             name: pluginName,
-            source: { type: entry.sourceType, path: entry.sourcePath },
+            source: { type: entry.sourceType, path: remapFixturePath(entry.sourcePath) },
             installed: true,
             installedAt: null,
             enabled: true,

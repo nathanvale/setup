@@ -61,6 +61,7 @@ export type CodexStubConfig = {
   readonly hangOnMethod?: string;
   readonly exitEarlyOnMethod?: string;
   readonly simulateCodexHomeWrites?: boolean;
+  readonly rewritePathsFromCodexHome?: string;
 };
 
 export function makeLocalPluginFixture(

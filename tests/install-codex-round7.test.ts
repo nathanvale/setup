@@ -117,6 +117,7 @@ describe("Codex round 7 fixes", () => {
       const fx = createRound7Fixture(root);
       const { codexLogFile, env } = makeRound7Harness(root, fx, {
         simulateCodexHomeWrites: true,
+        rewritePathsFromCodexHome: fx.codexHome,
       });
 
       const installed = runSetupCli(

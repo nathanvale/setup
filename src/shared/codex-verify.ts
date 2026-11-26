@@ -267,21 +267,10 @@ async function verifyGitCloneCommit(params: {
   return { ok: true, commit: actualCommit };
 }
 
-function remapIfSnapshot(
-  targetPath: string,
-  snapshot: CodexReadOnlySnapshot | undefined,
-): string {
-  return snapshot === undefined
-    ? targetPath
-    : remapScratchPathToLive(targetPath, snapshot);
-}
-
 async function resolveMarketplaceManifest(params: {
   readonly programs: ProgramsCapability;
   readonly codexPath: string;
-  readonly codexHome: string;
-  readonly rpcCodexHome: string;
-  readonly snapshot?: CodexReadOnlySnapshot;
+  readonly snapshot: CodexReadOnlySnapshot;
   readonly marketplaceName: string;
   readonly marketplacesRoot: string;
   readonly validatePath: PathValidator;
@@ -292,7 +281,7 @@ async function resolveMarketplaceManifest(params: {
   const listed = await listCodexMarketplaces({
     programs: params.programs,
     codexPath: params.codexPath,
-    codexHome: params.rpcCodexHome,
+    codexHome: params.snapshot.scratchCodexHome,
     validatePath: params.validatePath,
   });
   if (!listed.ok) return { ok: false, reason: listed.error };
@@ -312,19 +301,19 @@ async function resolveMarketplaceManifest(params: {
     };
   }
   const rawManifestPath = matching[0].path;
-  const liveManifestCandidate = remapIfSnapshot(
+  const liveManifestCandidate = remapScratchPathToLive(
     rawManifestPath,
     params.snapshot,
   );
   const manifestCheck = verifyConfinedFile({
-    codexHome: params.codexHome,
+    codexHome: params.snapshot.liveCodexHome,
     rootDir: join(params.marketplacesRoot, params.marketplaceName),
     targetPath: liveManifestCandidate,
     label: "marketplace manifest",
   });
   if (!manifestCheck.ok) return { ok: false, reason: manifestCheck.reason };
   const rpcManifestPath =
-    params.snapshot !== undefined && liveManifestCandidate !== rawManifestPath
+    liveManifestCandidate !== rawManifestPath
       ? remapLivePathToScratch(manifestCheck.realPath, params.snapshot)
       : manifestCheck.realPath;
   return { ok: true, rpcManifestPath };
@@ -333,8 +322,7 @@ async function resolveMarketplaceManifest(params: {
 async function verifyReviewedPlugin(params: {
   readonly programs: ProgramsCapability;
   readonly codexPath: string;
-  readonly codexHome: string;
-  readonly snapshot?: CodexReadOnlySnapshot;
+  readonly snapshot: CodexReadOnlySnapshot;
   readonly pluginKey: string;
   readonly expectedCommit: string;
   readonly validatePath: PathValidator;
@@ -347,14 +335,12 @@ async function verifyReviewedPlugin(params: {
         reason: `Invalid reviewed plugin key: ${params.pluginKey}`,
       };
     }
-    const rpcCodexHome = params.snapshot?.scratchCodexHome ?? params.codexHome;
-    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
+    const { liveCodexHome, scratchCodexHome } = params.snapshot;
+    const marketplacesRoot = join(liveCodexHome, ".tmp", "marketplaces");
     const manifest = await resolveMarketplaceManifest({
       programs: params.programs,
       codexPath: params.codexPath,
-      codexHome: params.codexHome,
-      rpcCodexHome,
-      ...(params.snapshot === undefined ? {} : { snapshot: params.snapshot }),
+      snapshot: params.snapshot,
       marketplaceName,
       marketplacesRoot,
       validatePath: params.validatePath,
@@ -363,7 +349,7 @@ async function verifyReviewedPlugin(params: {
     const pluginRead = await readCodexPlugin({
       programs: params.programs,
       codexPath: params.codexPath,
-      codexHome: rpcCodexHome,
+      codexHome: scratchCodexHome,
       pluginName,
       marketplacePath: manifest.rpcManifestPath,
       validatePath: params.validatePath,
@@ -378,9 +364,12 @@ async function verifyReviewedPlugin(params: {
       };
     }
     const pathCheck = verifyConfinedDirectory({
-      codexHome: params.codexHome,
+      codexHome: liveCodexHome,
       rootDir: marketplacesRoot,
-      targetPath: remapIfSnapshot(pluginRead.sourcePath, params.snapshot),
+      targetPath: remapScratchPathToLive(
+        pluginRead.sourcePath,
+        params.snapshot,
+      ),
       label: "marketplace clone",
     });
     if (!pathCheck.ok) {
@@ -401,9 +390,9 @@ async function verifyReviewedPlugin(params: {
 
     const installedPath =
       pluginRead.installedPath !== undefined
-        ? remapIfSnapshot(pluginRead.installedPath, params.snapshot)
+        ? remapScratchPathToLive(pluginRead.installedPath, params.snapshot)
         : join(
-            params.codexHome,
+            liveCodexHome,
             "plugins",
             "cache",
             marketplaceName,
@@ -413,7 +402,7 @@ async function verifyReviewedPlugin(params: {
     return await verifyInstalledPluginCopy({
       programs: params.programs,
       gitPath,
-      codexHome: params.codexHome,
+      codexHome: liveCodexHome,
       realClonePath: pathCheck.realPath,
       installedPath,
       expectedCommit: params.expectedCommit,
@@ -442,33 +431,47 @@ export async function inspectCodexSnapshotWithVerifications(params: {
     }
   | { readonly ok: false; readonly error: string }
 > {
-  return await withCodexReadOnlySnapshot(params.codexHome, async (snapshot) => {
-    const read = await readCodexStateInSnapshot({
-      programs: params.programs,
-      codexPath: params.codexPath,
-      snapshot,
-      validatePath: params.validatePath,
-    });
-    if (!read.ok) return read;
-    const verifications = new Map<string, PluginVerification>();
-    for (const hook of read.hooks) {
-      const pluginKey = matchReviewedPluginKey(hook.key, params.pins);
-      if (pluginKey === null || verifications.has(pluginKey)) continue;
-      const expectedCommit = params.pins[pluginKey];
-      if (expectedCommit === undefined) continue;
-      verifications.set(
-        pluginKey,
-        await verifyReviewedPlugin({
+  try {
+    return await withCodexReadOnlySnapshot(
+      params.codexHome,
+      async (snapshot) => {
+        const read = await readCodexStateInSnapshot({
           programs: params.programs,
           codexPath: params.codexPath,
-          codexHome: params.codexHome,
           snapshot,
-          pluginKey,
-          expectedCommit,
           validatePath: params.validatePath,
-        }),
-      );
-    }
-    return { ok: true, config: read.config, hooks: read.hooks, verifications };
-  });
+        });
+        if (!read.ok) return read;
+        const verifications = new Map<string, PluginVerification>();
+        for (const hook of read.hooks) {
+          const pluginKey = matchReviewedPluginKey(hook.key, params.pins);
+          if (pluginKey === null || verifications.has(pluginKey)) continue;
+          const expectedCommit = params.pins[pluginKey];
+          if (expectedCommit === undefined) continue;
+          verifications.set(
+            pluginKey,
+            await verifyReviewedPlugin({
+              programs: params.programs,
+              codexPath: params.codexPath,
+              snapshot,
+              pluginKey,
+              expectedCommit,
+              validatePath: params.validatePath,
+            }),
+          );
+        }
+        return {
+          ok: true,
+          config: read.config,
+          hooks: read.hooks,
+          verifications,
+        };
+      },
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Failed to read Codex snapshot: ${describeVerificationError(error)}`,
+    };
+  }
 }

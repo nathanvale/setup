@@ -267,23 +267,25 @@ export function evaluateHooksForInstall(
 }
 
 export function mergeHookInstallResults(
-  first: readonly CodexHookInstallResult[],
-  second: readonly CodexHookInstallResult[],
-  secondExpectedKeys: ReadonlySet<string>,
+  initialResults: readonly CodexHookInstallResult[],
+  postEnableResults: readonly CodexHookInstallResult[],
+  postEnableTrustKeys: ReadonlySet<string>,
 ): readonly CodexHookInstallResult[] {
-  const firstByKey = new Map(first.map((entry) => [entry.key, entry]));
+  const initialByKey = new Map(
+    initialResults.map((entry) => [entry.key, entry]),
+  );
   const merged: CodexHookInstallResult[] = [];
   const seen = new Set<string>();
-  for (const entry of second) {
+  for (const entry of postEnableResults) {
     seen.add(entry.key);
-    const earlier = firstByKey.get(entry.key);
+    const earlier = initialByKey.get(entry.key);
     merged.push(
-      earlier !== undefined && !secondExpectedKeys.has(entry.key)
+      earlier !== undefined && !postEnableTrustKeys.has(entry.key)
         ? earlier
         : entry,
     );
   }
-  for (const entry of first) {
+  for (const entry of initialResults) {
     if (!seen.has(entry.key)) merged.push(entry);
   }
   return merged;

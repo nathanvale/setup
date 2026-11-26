@@ -108,7 +108,13 @@ describe("harness instruction pointers (AC-04)", () => {
           commandIdentity: "setup.plan",
           causeCode: "SUCCESS_UNCHANGED",
           data: {
-            steps: ["brew bundle", "mise install", "link-map", "pointers"],
+            steps: [
+              "brew bundle",
+              "mise install",
+              "link-map",
+              "pointers",
+              "owned-keys",
+            ],
             pointers: expectedPointers.map((entry) => ({
               harness: entry.harness,
               destination: entry.destination,

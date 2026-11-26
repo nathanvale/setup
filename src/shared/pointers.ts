@@ -39,7 +39,7 @@ function lstatOrNull(filePath: string) {
   }
 }
 
-function findLinkedPathInHome(
+export function findLinkedPathInHome(
   destination: string,
   home: string,
 ): string | null {
@@ -82,7 +82,7 @@ function isConflictingSegment(
   return valid ? "continue" : "conflict";
 }
 
-function isConflictingPointerDestination(
+export function isConflictingFileDestination(
   destination: string,
   home: string,
 ): boolean {
@@ -106,7 +106,7 @@ export function findConflictingPointerPaths(
   const conflicts: string[] = [];
   for (const entry of entries) {
     const destination = expandHomePath(entry.destination, home);
-    if (isConflictingPointerDestination(destination, home)) {
+    if (isConflictingFileDestination(destination, home)) {
       conflicts.push(destination);
     }
   }
@@ -146,6 +146,21 @@ export function inspectPointerEntries(
   });
 }
 
+export async function writeAtomicFile(
+  destination: string,
+  content: Buffer | string,
+): Promise<void> {
+  await mkdir(dirname(destination), { recursive: true });
+  const tempPath = `${destination}.setup-tmp`;
+  try {
+    await unlink(tempPath);
+  } catch (error) {
+    if (!isMissingError(error)) throw error;
+  }
+  await writeFile(tempPath, content);
+  await rename(tempPath, destination);
+}
+
 export async function applyAtomicPointerFile(
   entry: PointerEntry,
   home: string,
@@ -170,15 +185,7 @@ export async function applyAtomicPointerFile(
     };
   }
   const sourceBytes = readFileSync(source);
-  await mkdir(dirname(destination), { recursive: true });
-  const tempPath = `${destination}.setup-tmp`;
-  try {
-    await unlink(tempPath);
-  } catch (error) {
-    if (!isMissingError(error)) throw error;
-  }
-  await writeFile(tempPath, sourceBytes);
-  await rename(tempPath, destination);
+  await writeAtomicFile(destination, sourceBytes);
   return {
     harness: entry.harness,
     destination: entry.destination,

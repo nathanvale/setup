@@ -155,6 +155,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         failedBrewEntries: [],
       };
       let backupResult: BackupRunResult | null = null;
+      let backupConfirmed = false;
       const appliedItems: InstallItemResult[] = [];
       const appliedSeeds: SeedInstallResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
@@ -210,11 +211,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
                       : { onBackupProgress: options.onBackupProgress }),
                   })
                 : Promise.resolve(null),
-            (result) =>
-              Promise.resolve(
-                result === null || allBackupRowsDone(result.ledgerPath),
-              ),
+            (result) => {
+              backupConfirmed =
+                result === null || allBackupRowsDone(result.ledgerPath);
+              return Promise.resolve(backupConfirmed);
+            },
           );
+          if (!backupConfirmed) return;
 
           await transaction.record(
             "missing-seeds.apply",

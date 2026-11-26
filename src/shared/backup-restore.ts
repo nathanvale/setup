@@ -3,12 +3,11 @@ import { dirname, join, resolve } from "node:path";
 import {
   type BackupFileSummary,
   type BackupLedgerRow,
-  listBackupRunDirsDescending,
   moveRegularFileDurable,
   readBackupLedgerFile,
-  resolveBackupsRoot,
   writeBackupLedgerRows,
 } from "./backup.ts";
+import { resolveSafeBackupsRoot } from "./backup-root.ts";
 import {
   inspectRegularFileStatus,
   isMissingFsError,
@@ -42,11 +41,13 @@ export type ValidatedBackupRestore = {
 export type BackupRestoreValidationFailure = {
   readonly ok: false;
   readonly causeCode:
+    | "DOMAIN_SETUP_BACKUP_LINKED"
     | "DOMAIN_SETUP_RESTORE_NO_BACKUP"
     | "DOMAIN_SETUP_RESTORE_INVALID"
     | "DOMAIN_SETUP_RESTORE_CONFLICT";
   readonly message: string;
   readonly data:
+    | { readonly linkedPath: string; readonly reason: string }
     | { readonly backupsRoot: string }
     | { readonly runDir: string; readonly reason: string }
     | {
@@ -171,8 +172,16 @@ export function validateLatestBackupRestore(
   home: string,
   xdgDataHome?: string,
 ): BackupRestoreValidation {
-  const backupsRoot = resolveBackupsRoot(home, xdgDataHome);
-  const runDirs = listBackupRunDirsDescending(backupsRoot);
+  const resolved = resolveSafeBackupsRoot(home, xdgDataHome);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_BACKUP_LINKED",
+      message: `Refused: backup path ${resolved.linkedPath} is unsafe (${resolved.reason})`,
+      data: { linkedPath: resolved.linkedPath, reason: resolved.reason },
+    };
+  }
+  const { backupsRoot, runDirs } = resolved;
   const latestUnrestored = runDirs.find(
     (dir) => !existsSync(join(dir, "restored.json")),
   );

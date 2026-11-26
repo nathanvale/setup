@@ -51,6 +51,22 @@ function restoreStations() {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.restore",
+      causeCode: "DOMAIN_SETUP_BACKUP_LINKED",
+      trigger:
+        "A backup folder component or backup run folder between HOME and the backups root is a symlink or not a real directory.",
+      repairAction:
+        "Remove or replace each symlinked backup folder component or run folder before running setup restore again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Remove or replace each symlinked backup folder component or run folder, then run setup restore again.",
+        },
+      },
+      independentObservable: "setup.restore:backup-linked",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.restore",
       causeCode: "DOMAIN_SETUP_RESTORE_NO_BACKUP",
       trigger: "No unrestored backup run exists under the backups folder.",
       repairAction:

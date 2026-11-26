@@ -4,6 +4,7 @@ import {
   type BackupCandidate,
   findBackupableLinkConflicts,
 } from "../shared/backup.ts";
+import { resolveSafeBackupsRoot } from "../shared/backup-root.ts";
 import {
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
@@ -59,6 +60,7 @@ export type InstallPreflightRefusal =
         | "DOMAIN_SETUP_OWNED_KEY_INVALID"
         | "DOMAIN_SETUP_HARNESS_LINKED"
         | "DOMAIN_SETUP_SEED_LINKED"
+        | "DOMAIN_SETUP_BACKUP_LINKED"
         | "DOMAIN_SETUP_INSTALL_CONFLICT"
         | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
         | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
@@ -162,6 +164,20 @@ export function runInstallPreflight(params: {
       causeCode: "DOMAIN_SETUP_SEED_LINKED",
       message: `Refused: ${String(linkedSeeds.length)} seed destination(s) or ancestor(s) are symlinks.`,
       data: { profile, linkedSeeds },
+    };
+  }
+
+  const backupRoot = resolveSafeBackupsRoot(home, xdgDataHome);
+  if (!backupRoot.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_BACKUP_LINKED",
+      message: `Refused: backup path ${backupRoot.linkedPath} is unsafe (${backupRoot.reason})`,
+      data: {
+        profile,
+        linkedPath: backupRoot.linkedPath,
+        reason: backupRoot.reason,
+      },
     };
   }
 

@@ -7,14 +7,14 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
   renameSync,
   unlinkSync,
   utimesSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { expandHomePath, type LinkEntry } from "../install/rules.ts";
+import { backupDirPrefix, resolveSafeBackupsRoot } from "./backup-root.ts";
 import {
   defaultLedgerFs,
   type EntryState,
@@ -40,7 +40,7 @@ export type BackupCandidate = {
   readonly homeRelativePath: string;
 };
 
-export type BackupProgressStage = "after-planned" | "after-move";
+export type BackupProgressStage = "after-planned" | "after-move" | "after-done";
 
 export type BackupProgressEvent = {
   readonly stage: BackupProgressStage;
@@ -72,26 +72,6 @@ export type BackupRunResult = {
   readonly ledgerPath: string;
   readonly files: readonly BackupFileSummary[];
 };
-
-const backupDirPrefix = "backup-";
-
-export function resolveBackupsRoot(home: string, xdgDataHome?: string): string {
-  const resolvedHome = resolve(home);
-  if (xdgDataHome !== undefined && isAbsolute(xdgDataHome)) {
-    const resolvedXdg = resolve(xdgDataHome);
-    if (isStrictlyInside(resolvedXdg, resolvedHome)) {
-      return join(resolvedXdg, "my-agent-dojo", "setup", "backups");
-    }
-  }
-  return join(
-    resolvedHome,
-    ".local",
-    "share",
-    "my-agent-dojo",
-    "setup",
-    "backups",
-  );
-}
 
 export function findBackupableLinkConflicts(
   entries: readonly LinkEntry[],
@@ -156,27 +136,12 @@ export function writeBackupLedgerRows(
   writeFileDurable0600(ledgerPath, content);
 }
 
-export function listBackupRunDirsDescending(
-  backupsRoot: string,
-): readonly string[] {
-  try {
-    return readdirSync(backupsRoot)
-      .filter((name) => name.startsWith(backupDirPrefix))
-      .sort()
-      .reverse()
-      .map((name) => join(backupsRoot, name));
-  } catch (error) {
-    if (isMissingFsError(error)) return [];
-    throw error;
-  }
-}
-
-function findUnfinishedBackupRun(backupsRoot: string): {
+function findUnfinishedBackupRun(runDirs: readonly string[]): {
   readonly runDir: string;
   readonly ledgerPath: string;
   readonly rows: BackupLedgerRow[];
 } | null {
-  for (const runDir of listBackupRunDirsDescending(backupsRoot)) {
+  for (const runDir of runDirs) {
     if (existsSync(join(runDir, "restored.json"))) continue;
     const ledgerPath = join(runDir, "ledger.jsonl");
     const rows = readBackupLedgerFile(ledgerPath);
@@ -192,9 +157,13 @@ export function hasUnfinishedBackupRun(
   home: string,
   xdgDataHome?: string,
 ): boolean {
-  return (
-    findUnfinishedBackupRun(resolveBackupsRoot(home, xdgDataHome)) !== null
-  );
+  const resolved = resolveSafeBackupsRoot(home, xdgDataHome);
+  if (!resolved.ok) {
+    throw new Error(
+      `Refused: backup path ${resolved.linkedPath} is unsafe (${resolved.reason})`,
+    );
+  }
+  return findUnfinishedBackupRun(resolved.runDirs) !== null;
 }
 
 export function allBackupRowsDone(ledgerPath: string): boolean {
@@ -371,6 +340,12 @@ async function processBackupRow(params: {
   });
   params.rows[params.index] = { ...row, state: "done" };
   writeBackupLedgerRows(params.ledgerPath, params.rows);
+  await params.onBackupProgress?.({
+    stage: "after-done",
+    runDir: params.runDir,
+    destination: row.destination,
+    backupPath,
+  });
   return { destination: row.destination, backupPath };
 }
 
@@ -380,8 +355,14 @@ export async function applyBackupRun(params: {
   readonly xdgDataHome?: string;
   readonly onBackupProgress?: BackupProgressHook;
 }): Promise<BackupRunResult | null> {
-  const backupsRoot = resolveBackupsRoot(params.home, params.xdgDataHome);
-  const unfinished = findUnfinishedBackupRun(backupsRoot);
+  const resolved = resolveSafeBackupsRoot(params.home, params.xdgDataHome);
+  if (!resolved.ok) {
+    throw new Error(
+      `Refused: backup path ${resolved.linkedPath} is unsafe (${resolved.reason})`,
+    );
+  }
+  const { backupsRoot, runDirs } = resolved;
+  const unfinished = findUnfinishedBackupRun(runDirs);
   if (unfinished === null && params.candidates.length === 0) {
     return null;
   }

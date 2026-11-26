@@ -62,6 +62,7 @@ export const causes = {
   DOMAIN_SETUP_OLD_CHECKOUT_PRESENT: refusalWithDataRow,
   DOMAIN_SETUP_HARNESS_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_SEED_LINKED: refusalWithDataRow,
+  DOMAIN_SETUP_BACKUP_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_OWNED_KEY_INVALID: refusalWithDataRow,
   DOMAIN_SETUP_SETTINGS_INVALID_JSON: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_DRIFT: refusalWithDataRow,

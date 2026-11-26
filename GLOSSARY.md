@@ -36,6 +36,14 @@ The machine-configuration portion of `nathanvale/setup`: shell startup files, Gi
 
 The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps.
 
+## Owned hook
+
+A harness hook entry declared in an `owned-key/*.json` file by its event name and command string, plus an optional `replaces` list of superseded commands. `setup install` keeps the owned hook present exactly once while leaving every other tool's hooks untouched; only `harness-cutover` acts on `replaces`.
+
+## Owned key
+
+A single JSON Pointer path declared in an `owned-key/*.json` file whose exact value `setup` manages in a harness settings file (such as an entry under `/extraKnownMarketplaces` or `/enabledPlugins`). Every unowned key—including `model`, which an owned-keys file may never name at any depth—is left untouched.
+
 ## Profile
 
 The machine target selected by `--profile` (`desktop`, `server`, or `shell`) that determines which tools and link-map entries `setup install`, `setup check`, and `setup plan` apply. Defaults to `desktop` on macOS and `shell` on Linux; `server` targets the Mac Mini.

@@ -261,7 +261,13 @@ describe("setup install, check, and plan (AC-02)", () => {
           causeCode: "SUCCESS_UNCHANGED",
           data: {
             profile: "desktop",
-            steps: ["brew bundle", "mise install", "link-map", "pointers"],
+            steps: [
+              "brew bundle",
+              "mise install",
+              "link-map",
+              "pointers",
+              "owned-keys",
+            ],
           },
         },
       });

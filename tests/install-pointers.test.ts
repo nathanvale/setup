@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   appendFileSync,
+  chmodSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -108,7 +109,13 @@ describe("harness instruction pointers (AC-04)", () => {
           commandIdentity: "setup.plan",
           causeCode: "SUCCESS_UNCHANGED",
           data: {
-            steps: ["brew bundle", "mise install", "link-map", "pointers"],
+            steps: [
+              "brew bundle",
+              "mise install",
+              "link-map",
+              "pointers",
+              "owned-keys",
+            ],
             pointers: expectedPointers.map((entry) => ({
               harness: entry.harness,
               destination: entry.destination,
@@ -398,6 +405,31 @@ describe("harness instruction pointers (AC-04)", () => {
         },
       });
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps mode 0600 when install replaces a drifted ~/.codex/AGENTS.md pointer under umask 0022", () => {
+    const root = testFolder("pointers-mode-");
+    const previousUmask = process.umask(0o022);
+    try {
+      const { home, env } = makeFixtureEnv(root);
+      const codexPointerPath = join(home, ".codex", "AGENTS.md");
+      mkdirSync(join(home, ".codex"), { recursive: true });
+      writeFileSync(codexPointerPath, "# drifted codex pointer\n");
+      chmodSync(codexPointerPath, 0o600);
+
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({
+        exitCode: installed.exitCode,
+        stderr: installed.stderr,
+      }).toEqual({ exitCode: 0, stderr: "" });
+      expect(lstatSync(codexPointerPath).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previousUmask);
       rmSync(root, { recursive: true, force: true });
     }
   });

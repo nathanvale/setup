@@ -43,6 +43,53 @@ export type PointerInstallResult = {
   readonly changed: boolean;
 };
 
+export type OwnedKeyManifestEntry = {
+  readonly harness: HarnessName;
+  readonly source: string;
+};
+
+export type OwnedHookSpec = {
+  readonly event: string;
+  readonly command: string;
+  readonly replaces: readonly string[];
+};
+
+export type OwnedKeyFileSpec = {
+  readonly harness: HarnessName;
+  readonly source: string;
+  readonly file: string;
+  readonly keys: Readonly<Record<string, unknown>>;
+  readonly hooks: readonly OwnedHookSpec[];
+};
+
+export type OwnedKeyCheckResult = {
+  readonly harness: HarnessName;
+  readonly destination: string;
+  readonly source: string;
+  readonly status: CheckItemStatus;
+  readonly driftedKeys: readonly string[];
+  readonly driftedHooks: readonly string[];
+};
+
+export type OwnedKeyInstallResult = {
+  readonly harness: HarnessName;
+  readonly destination: string;
+  readonly source: string;
+  readonly status: InstallItemStatus;
+  readonly changed: boolean;
+};
+
+const ownedKeyManifests: readonly OwnedKeyManifestEntry[] = [
+  {
+    harness: "claude",
+    source: "owned-key/claude-settings.json",
+  },
+  {
+    harness: "codex",
+    source: "owned-key/codex-hooks.json",
+  },
+];
+
 const instructionPointers: readonly PointerEntry[] = [
   {
     harness: "claude",
@@ -119,11 +166,17 @@ export function resolveProfile(
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
     ? ["mise install", "link-map"]
-    : ["brew bundle", "mise install", "link-map", "pointers"];
+    : ["brew bundle", "mise install", "link-map", "pointers", "owned-keys"];
 }
 
 export function pointersForProfile(profile: Profile): readonly PointerEntry[] {
   return profile === "shell" ? [] : instructionPointers;
+}
+
+export function ownedKeyManifestsForProfile(
+  profile: Profile,
+): readonly OwnedKeyManifestEntry[] {
+  return profile === "shell" ? [] : ownedKeyManifests;
 }
 
 function parseLinkProfiles(rawProfiles: unknown): readonly Profile[] {

@@ -1,0 +1,35 @@
+{
+  "file": "~/.claude/settings.json",
+  "keys": {
+    "/extraKnownMarketplaces/nathanvale": {
+      "source": {
+        "source": "github",
+        "repo": "nathanvale/skills"
+      }
+    },
+    "/extraKnownMarketplaces/nathanvale-private": {
+      "source": {
+        "source": "git",
+        "url": "git@github.com:nathanvale/skills-private.git"
+      }
+    },
+    "/extraKnownMarketplaces/mattpocock": {
+      "source": {
+        "source": "github",
+        "repo": "mattpocock/skills"
+      }
+    },
+    "/enabledPlugins/nathanvale-skills@nathanvale": true,
+    "/enabledPlugins/nathanvale-skills-private@nathanvale-private": true,
+    "/enabledPlugins/mattpocock-skills@mattpocock": true
+  },
+  "hooks": [
+    {
+      "event": "SessionStart",
+      "command": "bash \"$HOME/code/setup/bin/system/disk_hygiene.sh\" --hook",
+      "replaces": [
+        "bash \"$HOME/code/dotfiles/bin/system/disk_hygiene.sh\" --hook"
+      ]
+    }
+  ]
+}

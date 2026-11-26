@@ -110,10 +110,13 @@ async function readTrackedTree(params: {
 }
 
 function collectExpectedDirectories(
-  trackedBlobs: ReadonlyMap<string, string>,
+  trackedTree: TrackedTree,
 ): ReadonlySet<string> {
   const dirs = new Set<string>();
-  for (const relPath of trackedBlobs.keys()) {
+  for (const relPath of [
+    ...trackedTree.blobs.keys(),
+    ...trackedTree.symlinks,
+  ]) {
     const parts = relPath.split("/");
     for (let index = 1; index < parts.length; index += 1) {
       dirs.add(parts.slice(0, index).join("/"));
@@ -344,7 +347,7 @@ export async function verifyInstalledPluginCopy(params: {
     if (symlinkError !== null) return { ok: false, reason: symlinkError };
   }
 
-  const expectedDirs = collectExpectedDirectories(tracked.tree.blobs);
+  const expectedDirs = collectExpectedDirectories(tracked.tree);
   const installedFiles: string[] = [];
   const walkError = walkInstalledDirectory(
     confined.realPath,

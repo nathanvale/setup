@@ -208,6 +208,7 @@ function copyRegularTreeWithoutSymlinks(
     const stat = lstatSync(srcPath);
     if (stat.isSymbolicLink()) continue;
     if (stat.isDirectory()) {
+      mkdirSync(destPath, { recursive: true });
       copyRegularTreeWithoutSymlinks(srcPath, destPath);
       continue;
     }

@@ -10,11 +10,16 @@ export type ExecutablePath = ProgramRequest["executable"];
 export type PathValidator = (value: string) => ExecutablePath;
 
 const defaultTimeoutMilliseconds = 300_000;
+export const installToolsTimeoutMilliseconds = 7_200_000;
 const defaultOutputLimitBytes = 65_536;
 const defaultShutdownMilliseconds = 2_000;
 
 export function resolveExecutable(name: string): string | null {
   return Bun.which(name, { PATH: process.env.PATH ?? "" });
+}
+
+export function programTimedOut(result: ProgramResult): boolean {
+  return programDetails(result)?.timedOut === true;
 }
 
 export function isConfirmedProgramResult(
@@ -84,6 +89,7 @@ export function runDomainProgram<Effect extends string>(
   args: readonly string[],
   envOverrides?: Readonly<Record<string, string>>,
   validatePath?: PathValidator,
+  timeoutMilliseconds: number = defaultTimeoutMilliseconds,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
     executable,
@@ -94,7 +100,7 @@ export function runDomainProgram<Effect extends string>(
   return programs.domain(recorded).start({
     executable: resolved.executable,
     args: resolved.args,
-    timeoutMilliseconds: defaultTimeoutMilliseconds,
+    timeoutMilliseconds,
     outputLimitBytes: defaultOutputLimitBytes,
     shutdownMilliseconds: defaultShutdownMilliseconds,
   });

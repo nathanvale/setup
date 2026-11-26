@@ -191,9 +191,18 @@ describe("setup install recovery and status reporting", () => {
       expect(healed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
-          causeCode: "SUCCESS_COMPLETED",
+          outcome: "success",
+          transactionState: "completed",
+          causeCode: "SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS",
+          superseded: [entry.operationId],
+          next: {
+            kind: "instruction",
+          },
         },
       });
+      expect(healed.stdout).toContain(entry.operationId);
+      expect(healed.stdout).toContain("brew bundle check --verbose");
+      expect(healed.stdout).toContain("reinstall");
 
       const statusAfter = runSetupCli(["status", "--json"], env);
       expect(statusAfter.parsed).toMatchObject({
@@ -214,10 +223,71 @@ describe("setup install recovery and status reporting", () => {
         result: {
           commandIdentity: "setup.install",
           causeCode: "SUCCESS_COMPLETED",
+          next: { kind: "done" },
           data: { changedCount: 0 },
         },
       });
+      expect(second.stdout).not.toContain("brew bundle check --verbose");
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an install that supersedes an unresolved case whose install.tools step had completed emits no tools warning", () => {
+    const root = testFolder("install-supersede-after-tools-");
+    const home = join(root, "home");
+    const profileDir = join(home, ".dotfiles_state");
+    try {
+      const stateHome = join(root, "state");
+      mkdirSync(profileDir, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      chmodSync(profileDir, 0o555);
+      const { binDir } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+
+      const interrupted = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(interrupted.exitCode).toBe(3);
+      expect(interrupted.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+          transactionState: "unknown",
+        },
+      });
+
+      const statusJson = runSetupCli(["status", "--json"], env);
+      const entry = readUnfinishedEntry(statusJson.parsed);
+
+      chmodSync(profileDir, 0o755);
+      const healed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({ exitCode: healed.exitCode, stderr: healed.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(healed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "success",
+          transactionState: "completed",
+          causeCode: "SUCCESS_COMPLETED",
+          superseded: [entry.operationId],
+          next: { kind: "done" },
+        },
+      });
+      expect(healed.stdout).not.toContain("brew bundle check --verbose");
+    } finally {
+      chmodSync(profileDir, 0o755);
       rmSync(root, { recursive: true, force: true });
     }
   });

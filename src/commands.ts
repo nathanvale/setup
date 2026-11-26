@@ -79,6 +79,7 @@ export type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly platform: string;
+  readonly installToolsTimeoutMilliseconds?: number;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -177,6 +178,9 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
     state,
     validatePath,
+    ...(options.installToolsTimeoutMilliseconds === undefined
+      ? {}
+      : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
   });
 
   const check = createCheckCommand({

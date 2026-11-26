@@ -48,6 +48,9 @@ export NODE_DISABLE_COMPILE_CACHE=1
 
 # Keep Projects report helpers on local links without starting Tailscale Serve.
 export HERDR_PROJECTS_LINKS=local
+
+# The Mise-pinned Greptile CLI sends no usage telemetry from zsh launch contexts.
+export GREPTILE_TELEMETRY_DISABLED=1
 #
 # Non-interactive SSH commands do not read .zshrc. Keep the package-manager
 # prefix available so remote tools resolve installed executables before

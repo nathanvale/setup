@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
+import type { BackupRunResult } from "../shared/backup.ts";
 import {
   applyAtomicSymlink,
   brewfilePathForRepo,
@@ -360,6 +361,7 @@ export function buildInstallSuccessPayload(params: {
   readonly profile: Profile;
   readonly tools: ToolsStepOutcome;
   readonly misePath: string | null;
+  readonly backup: BackupRunResult | null;
   readonly appliedItems: readonly InstallItemResult[];
   readonly appliedSeeds: readonly SeedInstallResult[];
   readonly appliedPointers: readonly PointerInstallResult[];
@@ -389,6 +391,7 @@ export function buildInstallSuccessPayload(params: {
       status: params.misePath === null ? "skipped" : "completed",
       exitCode: params.tools.miseExitCode,
     },
+    backup: params.backup,
     items: params.appliedItems,
     seeds: params.appliedSeeds,
     pointers: params.appliedPointers,

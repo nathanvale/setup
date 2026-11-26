@@ -14,6 +14,7 @@ import type {
   SeedInstallResult,
 } from "../install/rules.ts";
 import { parseSeedMap } from "../install/rules.ts";
+import { isStrictlyInside } from "./ledger-io.ts";
 import { findLinkedPathInHome } from "./pointers.ts";
 import {
   type SeedBeforePublishHook,
@@ -45,17 +46,6 @@ function lstatOrNull(filePath: string) {
     if (isMissingError(error)) return null;
     throw error;
   }
-}
-
-function isStrictlyInside(candidate: string, root: string): boolean {
-  const rel = relative(root, candidate);
-  return (
-    rel.length > 0 &&
-    rel !== "." &&
-    rel !== ".." &&
-    !rel.startsWith(`..${sep}`) &&
-    !isAbsolute(rel)
-  );
 }
 
 const xdgDataHomePrefix = "$XDG_DATA_HOME/";

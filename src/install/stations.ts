@@ -112,14 +112,30 @@ export function installStations(repoRoot: string) {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.install",
-      causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
-      trigger: "A destination holds a conflicting file or directory type.",
+      causeCode: "DOMAIN_SETUP_BACKUP_LINKED",
+      trigger:
+        "A backup folder component or backup run folder between HOME and the backups root is a symlink or not a real directory.",
       repairAction:
-        "Move or back up each conflicting destination, then run setup install again.",
+        "Remove or replace each symlinked backup folder component or run folder before running setup install again.",
       guidance: {
         next: {
           kind: "instruction",
-          text: "Resolve each conflicting real path, then run setup install again.",
+          text: "Remove or replace each symlinked backup folder component or run folder, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:backup-linked",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
+      causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+      trigger: "A destination holds a conflicting file or directory type.",
+      repairAction:
+        "Run setup install --backup to back up conflicting regular files before linking, or move conflicting directories aside, then run setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Run setup install --backup to back up conflicting regular files before linking, or move conflicting directories aside, then run setup install again.",
         },
       },
       independentObservable: "setup.install:conflict",

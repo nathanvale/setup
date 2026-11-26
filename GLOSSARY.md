@@ -4,6 +4,10 @@
 
 The seven-day prerequisite enforced by `setup migration scan --archive-gate` before renaming the old checkout to the graveyard or archiving `dotfiles-private`. It passes only when the current scan is clean, each of the seven Australia/Melbourne calendar days ending today has at least one entry in the scan log, and every logged scan in that window is clean.
 
+## Backup run
+
+A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setup/backups/<run>/` (defaulting to `~/.local/share/my-agent-dojo/setup/backups/<run>/` when `XDG_DATA_HOME` is unset, relative, or outside `HOME`) by `setup install --backup`. It stores each backed-up regular file from a conflicting link-map destination under its home-relative path alongside a `ledger.jsonl` (mode `0600`) in the Ledger shape. `setup restore` finds the latest unrestored backup run, checks that every `done` destination still holds the symlink `setup` created, moves each original file back byte for byte with its mode, and writes `restored.json` (mode `0600`).
+
 ## Boundary
 
 One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.

@@ -7,6 +7,8 @@ import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
 import { createRestoreCommand } from "./install/restore.ts";
+import type { DeviceIdReader } from "./migration/harness/gates.ts";
+import type { HarnessRevertStepHook } from "./migration/harness/reverter.ts";
 import { createMigrationScanCommand } from "./migration/scan.ts";
 import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
@@ -78,6 +80,8 @@ export type SetupCliOptions = {
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
+  readonly onHarnessRevertStep?: HarnessRevertStepHook;
+  readonly getMigrationDeviceId?: DeviceIdReader;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
   readonly onBeforeSeedPublish?: SeedBeforePublishHook;
   readonly onBackupProgress?: BackupProgressHook;
@@ -220,22 +224,33 @@ export function setupCli(options: SetupCliOptions) {
   });
 
   const migrationPlan = createMigrationPlanCommand({
+    repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
     validatePath,
+    ...(options.getMigrationDeviceId === undefined
+      ? {}
+      : { getDeviceId: options.getMigrationDeviceId }),
   });
 
   const migration = createMigrationCommand({
+    repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
     state,
     validatePath,
+    ...(options.getMigrationDeviceId === undefined
+      ? {}
+      : { getDeviceId: options.getMigrationDeviceId }),
     ...(options.onMigrationApplyProgress === undefined
       ? {}
       : { onProgress: options.onMigrationApplyProgress }),
     ...(options.onMigrationRevertProgress === undefined
       ? {}
       : { onRevertProgress: options.onMigrationRevertProgress }),
+    ...(options.onHarnessRevertStep === undefined
+      ? {}
+      : { onHarnessRevertStep: options.onHarnessRevertStep }),
     ...(options.onMigrationBeforeTransaction === undefined
       ? {}
       : { onBeforeTransaction: options.onMigrationBeforeTransaction }),

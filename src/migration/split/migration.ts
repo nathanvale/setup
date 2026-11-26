@@ -3,29 +3,36 @@ import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
+import { runHarnessCutoverApply } from "../harness/apply.ts";
+import type { DeviceIdReader } from "../harness/gates.ts";
+import { runHarnessCutoverRevert } from "../harness/revert.ts";
+import type { HarnessRevertStepHook } from "../harness/reverter.ts";
 import { type BeforeTransactionHook, runMigrationApply } from "./apply.ts";
 import {
-  configSplitGateStations,
-  configSplitStepArgument,
+  migrationGateStations,
   migrationHandoffGuidance,
   migrationStationWords,
+  migrationStepArgument,
 } from "./command-shared.ts";
 import type { ApplyProgressHook } from "./executor.ts";
 import { runMigrationRevert } from "./revert.ts";
 import type { RevertProgressHook } from "./reverter.ts";
 
 const unresolvedRepair =
-  "Run status to inspect unfinished setup operations, then run setup migration revert config-split to restore the prior state.";
+  "Run status to inspect unfinished setup operations, then run setup migration revert for this step to restore the prior state.";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
 export type MigrationCommandOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
+  readonly getDeviceId?: DeviceIdReader;
   readonly onProgress?: ApplyProgressHook;
   readonly onRevertProgress?: RevertProgressHook;
+  readonly onHarnessRevertStep?: HarnessRevertStepHook;
   readonly onBeforeTransaction?: BeforeTransactionHook;
 };
 
@@ -48,7 +55,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
     route: ["migration"],
     summary: "Apply or revert a gated migration step with a durable ledger.",
     input: {
-      arguments: [migrationActionArgument, configSplitStepArgument],
+      arguments: [migrationActionArgument, migrationStepArgument],
       options: [],
       constraints: [],
       deadlineSupported: false,
@@ -57,7 +64,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
     },
     capabilities: { programs: true },
     effectClass: "external",
-    effects: ["migration.config-split"],
+    effects: ["migration.config-split", "migration.harness-cutover"],
     ifNoResult: options.state.descriptor.ifNoResult,
     heldLockCause: "DOMAIN_MIGRATION_HELD",
     unresolvedCaseCause: "DOMAIN_MIGRATION_UNRESOLVED",
@@ -71,7 +78,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
         guidance: { next: { kind: "done" } },
         independentObservable: "setup.migration:completed",
       }),
-      ...configSplitGateStations("setup.migration"),
+      ...migrationGateStations("setup.migration"),
       station(causes, {
         ...migrationStationWords,
         commandIdentity: "setup.migration",
@@ -193,12 +200,24 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
     ],
     run: async (input, context) => {
       const outcome =
-        input.action === "apply"
-          ? await runMigrationApply(input.step, options, {
-              programs: context.programs,
-              state: context.state,
-            })
-          : await runMigrationRevert(input.step, options, context.state);
+        input.step === "harness-cutover"
+          ? input.action === "apply"
+            ? await runHarnessCutoverApply(
+                "harness-cutover",
+                options,
+                context.state,
+              )
+            : await runHarnessCutoverRevert(
+                "harness-cutover",
+                options,
+                context.state,
+              )
+          : input.action === "apply"
+            ? await runMigrationApply(input.step, options, {
+                programs: context.programs,
+                state: context.state,
+              })
+            : await runMigrationRevert(input.step, options, context.state);
       return context.result(
         {
           commandIdentity: "setup.migration",

@@ -124,6 +124,23 @@ export type ApplyProgressEvent = {
 
 export type ApplyProgressHook = (event: ApplyProgressEvent) => void;
 
+export function markApplyRowStarted(
+  handle: LedgerHandle,
+  rows: LedgerRow[],
+  index: number,
+  current: LedgerRow,
+  onProgress?: ApplyProgressHook,
+): void {
+  rows[index] = { ...current, state: "started" };
+  writeLedgerRows(handle, rows);
+  onProgress?.({
+    phase: "row-started",
+    rowIndex: index,
+    action: current.action,
+    destination: current.destination,
+  });
+}
+
 export function executeConfigSplitApply(
   preflight: ConfigSplitPreflight,
   plan: PlannedConfigSplit,
@@ -145,14 +162,7 @@ export function executeConfigSplitApply(
   for (let index = 0; index < rows.length; index += 1) {
     const current = rows[index];
     if (current === undefined) continue;
-    rows[index] = { ...current, state: "started" };
-    writeLedgerRows(handle, rows);
-    onProgress?.({
-      phase: "row-started",
-      rowIndex: index,
-      action: current.action,
-      destination: current.destination,
-    });
+    markApplyRowStarted(handle, rows, index, current, onProgress);
     try {
       rows[index] =
         current.action === "real-folder"

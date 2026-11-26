@@ -67,7 +67,7 @@ const runtimeFiles: readonly RuntimeFileSpec[] = [
   { rel: "herdr-core/run/state", mode: 0o644 },
 ];
 
-function writeFixtureFile(
+export function writeFixtureFile(
   fullPath: string,
   content: string,
   mode?: number,
@@ -133,14 +133,21 @@ export function runMigration(
   );
 }
 
-export function findConfigSplitLedgerDir(stateHome: string): string | null {
+export function findStepLedgerDir(
+  stateHome: string,
+  stepPrefix: string,
+): string | null {
   const migrationDir = join(stateHome, "setup", "migration");
   if (!existsSync(migrationDir)) return null;
   const dirs = readdirSync(migrationDir)
-    .filter((name) => name.startsWith("config-split-"))
+    .filter((name) => name.startsWith(stepPrefix))
     .sort();
   const first = dirs[0];
   return first === undefined ? null : join(migrationDir, first);
+}
+
+export function findConfigSplitLedgerDir(stateHome: string): string | null {
+  return findStepLedgerDir(stateHome, "config-split-");
 }
 
 export function readLedgerRows(ledgerDir: string): Record<string, unknown>[] {

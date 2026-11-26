@@ -1,17 +1,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type {
-  commonCauses,
-  ProgramsCapability,
-  StateCapability,
-} from "agent-cli-kernel";
+import type { ProgramsCapability, StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import type { PathValidator } from "../../shared/programs.ts";
 import {
   gateFailureFacts,
-  nonCompletedTransactionResult,
+  type MigrationEffect,
   prepareConfigSplit,
 } from "./command-shared.ts";
+import { finalizeMigrationApplyOutcome } from "./transaction-shared.ts";
 import {
   type ApplyExecutionResult,
   type ApplyProgressHook,
@@ -38,7 +35,7 @@ export async function runMigrationApply(
   options: MigrationApplyRunOptions,
   capabilities: {
     readonly programs: ProgramsCapability;
-    readonly state: StateCapability<"migration.config-split">;
+    readonly state: StateCapability<MigrationEffect>;
   },
 ) {
   const prepared = await prepareConfigSplit(options, capabilities.programs);
@@ -91,6 +88,11 @@ export async function runMigrationApply(
         (result) =>
           Promise.resolve(existsSync(join(result.ledgerDir, "ledger.jsonl"))),
       );
+      await transaction.record(
+        "migration.harness-cutover",
+        () => Promise.resolve(null),
+        () => Promise.resolve(true),
+      );
     },
   );
 
@@ -101,49 +103,22 @@ export async function runMigrationApply(
     };
   }
 
-  const nonCompleted = nonCompletedTransactionResult("apply", step, outcome);
-  if (nonCompleted !== null) return nonCompleted;
-
-  const execution = executionBox.value;
   const plan = planBox.value;
-  if (
-    outcome.kind !== "ran" ||
-    outcome.proof.transactionState !== "completed" ||
-    execution === null ||
-    plan === null
-  ) {
-    return {
-      causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
-      facts: {
-        message: `Migration apply for ${step} was not confirmed.`,
-        data: null,
-        ...(outcome.kind === "ran" ? { transaction: outcome.proof } : {}),
-      },
-    };
-  }
-
-  if (!execution.ok) {
-    return {
-      causeCode: "DOMAIN_MIGRATION_APPLY_FAILED" as const,
-      facts: {
-        message: `Migration apply failed at ${execution.failedDestination} (${execution.errorCode}): ${execution.errorMessage}`,
-        data: null,
-        transaction: outcome.proof,
-      },
-    };
-  }
-
-  return {
-    causeCode: "SUCCESS_COMPLETED" as const satisfies keyof typeof commonCauses,
-    facts: {
+  return finalizeMigrationApplyOutcome({
+    step,
+    outcome,
+    execution: executionBox.value,
+    hasPlan: plan !== null,
+    formatSuccess: (
+      execution: Extract<ApplyExecutionResult, { readonly ok: true }>,
+    ) => ({
       message: `Applied ${step} (${String(execution.rows.length)} rows).`,
       data: {
         step,
         ledgerDir: execution.ledgerDir,
-        counts: plan.counts,
+        counts: plan?.counts ?? {},
         rowCount: execution.rows.length,
       },
-      transaction: outcome.proof,
-    },
-  };
+    }),
+  });
 }

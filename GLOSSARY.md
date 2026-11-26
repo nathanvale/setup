@@ -10,7 +10,7 @@ A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setu
 
 ## Boundary
 
-One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
+One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything. For `file`: a prior link has apply-side boundaries `link`, `link + tmp`, and `new file`, plus revert-side boundary `new file + tmp`; a prior real file has apply-side boundaries `file`, `file + backup`, `file + backup + tmp`, and `new file + backup`, with no extra revert-side boundaries.
 
 ## Config split
 
@@ -31,6 +31,10 @@ The post-gate local rename target for the retired checkout at `$HOME/code/dotfil
 ## Harness
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
+
+## Harness cutover
+
+The second migration step (`setup migration plan|apply|revert harness-cutover`). After passing its six gates—including rejecting route issues (`DOMAIN_MIGRATION_ROUTES_OLD`) and linked harness destinations pointing outside the old checkout or graveyard (`DOMAIN_MIGRATION_LINK_FOREIGN`)—it replaces each linked instruction pointer with a real copy of `setup`'s `pointer/<harness>/` file, converts each linked owned-key file into a real file, and swaps each owned hook command listed in `replaces` to the owned command once while preserving every other hook and key.
 
 ## Harness destination
 

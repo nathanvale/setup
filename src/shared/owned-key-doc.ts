@@ -145,7 +145,11 @@ function countGroupHookMatches(group: unknown, command: string): number {
   return Reflect.get(group, "command") === command ? 1 : 0;
 }
 
-export function countHookMatches(doc: object, hook: OwnedHookSpec): number {
+function countHookMatchesForCommand(
+  doc: object,
+  event: string,
+  command: string,
+): number {
   const hooksObj: unknown = Object.hasOwn(doc, "hooks")
     ? Reflect.get(doc, "hooks")
     : undefined;
@@ -156,15 +160,88 @@ export function countHookMatches(doc: object, hook: OwnedHookSpec): number {
   ) {
     return 0;
   }
-  const groups: unknown = Object.hasOwn(hooksObj, hook.event)
-    ? Reflect.get(hooksObj, hook.event)
+  const groups: unknown = Object.hasOwn(hooksObj, event)
+    ? Reflect.get(hooksObj, event)
     : undefined;
   if (!Array.isArray(groups)) return 0;
   let total = 0;
   for (const group of groups) {
-    total += countGroupHookMatches(group, hook.command);
+    total += countGroupHookMatches(group, command);
   }
   return total;
+}
+
+export function countHookMatches(doc: object, hook: OwnedHookSpec): number {
+  return countHookMatchesForCommand(doc, hook.event, hook.command);
+}
+
+function hasSupersededHook(doc: object, hook: OwnedHookSpec): boolean {
+  return hook.replaces.some(
+    (command) => countHookMatchesForCommand(doc, hook.event, command) > 0,
+  );
+}
+
+function replaceCommandInGroup(
+  group: unknown,
+  replacedSet: ReadonlySet<string>,
+  targetCommand: string,
+): unknown {
+  if (typeof group !== "object" || group === null || Array.isArray(group)) {
+    return group;
+  }
+  const entries: unknown = Reflect.get(group, "hooks");
+  if (Array.isArray(entries)) {
+    const updated: unknown[] = entries.map((entry: unknown): unknown => {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        return entry;
+      }
+      const cmd: unknown = Reflect.get(entry, "command");
+      return typeof cmd === "string" && replacedSet.has(cmd)
+        ? { ...entry, command: targetCommand }
+        : entry;
+    });
+    return { ...group, hooks: updated };
+  }
+  const cmd: unknown = Reflect.get(group, "command");
+  if (typeof cmd === "string" && replacedSet.has(cmd)) {
+    return { ...group, command: targetCommand };
+  }
+  return group;
+}
+
+export function replaceSupersededHooksInDoc(
+  doc: object,
+  spec: OwnedKeyFileSpec,
+): boolean {
+  let changed = false;
+  for (const hook of spec.hooks) {
+    if (hook.replaces.length === 0 || !hasSupersededHook(doc, hook)) continue;
+    const hooksObj: unknown = Object.hasOwn(doc, "hooks")
+      ? Reflect.get(doc, "hooks")
+      : undefined;
+    if (
+      typeof hooksObj !== "object" ||
+      hooksObj === null ||
+      Array.isArray(hooksObj)
+    ) {
+      continue;
+    }
+    const groups: unknown = Object.hasOwn(hooksObj, hook.event)
+      ? Reflect.get(hooksObj, hook.event)
+      : undefined;
+    if (!Array.isArray(groups)) continue;
+    const replacedSet = new Set<string>(hook.replaces);
+    const swapped = groups.map((group) =>
+      replaceCommandInGroup(group, replacedSet, hook.command),
+    );
+    Reflect.set(
+      hooksObj,
+      hook.event,
+      deduplicateHookEntries(swapped, hook.command),
+    );
+    changed = true;
+  }
+  return changed;
 }
 
 function hasCompatibleHooksShape(doc: object, hook: OwnedHookSpec): boolean {

@@ -9,6 +9,26 @@ import {
 } from "./gates.ts";
 import { buildConfigSplitPlan, type PlannedConfigSplit } from "./planner.ts";
 
+export type MigrationEffect =
+  | "migration.config-split"
+  | "migration.harness-cutover";
+
+export function formatMigrationPlanData(
+  step: string,
+  counts: Readonly<Record<string, number>>,
+  rows: readonly { readonly action: string; readonly destination: string }[],
+) {
+  return {
+    step,
+    counts,
+    rowCount: rows.length,
+    rows: rows.map((row) => ({
+      action: row.action,
+      destination: row.destination,
+    })),
+  };
+}
+
 export type PreparedConfigSplit =
   | {
       readonly ok: true;
@@ -19,7 +39,7 @@ export type PreparedConfigSplit =
 
 export function gateFailureFacts(
   step: string,
-  failure: ConfigSplitGateFailure,
+  failure: { readonly message: string; readonly detail: string },
 ) {
   return {
     message: failure.message,
@@ -101,7 +121,9 @@ export const migrationNothingChanged = {
   inventoryComplete: true,
 } as const;
 
-export const configSplitStepArgument = {
+const supportedMigrationSteps = ["config-split", "harness-cutover"] as const;
+
+export const migrationStepArgument = {
   name: "step",
   summary: "Migration step name.",
   required: true,
@@ -109,7 +131,7 @@ export const configSplitStepArgument = {
     kind: "string",
     minLength: 1,
     maxLength: 32,
-    choices: ["config-split"],
+    choices: supportedMigrationSteps,
     pattern: null,
   },
 } as const;
@@ -130,9 +152,7 @@ export function migrationHandoffGuidance(reason: string) {
   } as const;
 }
 
-export function configSplitGateStations<Id extends string>(
-  commandIdentity: Id,
-) {
+export function migrationGateStations<Id extends string>(commandIdentity: Id) {
   return [
     station(causes, {
       ...migrationStationWords,
@@ -168,14 +188,79 @@ export function configSplitGateStations<Id extends string>(
     station(causes, {
       ...migrationStationWords,
       commandIdentity,
-      causeCode: "DOMAIN_MIGRATION_CROSS_DEVICE",
-      trigger: "HOME and ~/code/dotfiles/config are on different devices.",
+      causeCode: "DOMAIN_MIGRATION_ROUTES_OLD",
+      trigger:
+        "A migration.json route file is missing, unreadable, unresolved, or points into the old checkout or graveyard.",
       repairAction:
-        "Keep HOME and ~/code/dotfiles on the same filesystem so runtime entries move by rename.",
+        "Update the reported route file so every route resolves outside the old checkout and graveyard, then retry.",
       guidance: {
         next: {
           kind: "instruction",
-          text: "Move ~/code/dotfiles onto the same filesystem as HOME, then retry.",
+          text: "Resolve every route issue in the migration.json route files, then run the command again.",
+        },
+      },
+      independentObservable: `${commandIdentity}:routes-old`,
+    }),
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
+      trigger:
+        "An ancestor folder between HOME and a harness destination is a symlink.",
+      repairAction:
+        "Replace the symlinked ancestor folder with a real folder before running harness-cutover.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Replace the symlinked harness ancestor folder with a real directory, then retry.",
+        },
+      },
+      independentObservable: `${commandIdentity}:harness-linked`,
+    }),
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_MIGRATION_LINK_FOREIGN",
+      trigger:
+        "A linked harness destination points outside the old checkout and graveyard.",
+      repairAction:
+        "Inspect the reported symlink and move or remove it by hand before running harness-cutover.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Inspect the foreign symlink at the reported destination before retrying.",
+        },
+      },
+      independentObservable: `${commandIdentity}:link-foreign`,
+    }),
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
+      trigger:
+        "An owned-key settings target is missing, unreadable, not a JSON object, or has a malformed hooks structure.",
+      repairAction:
+        "Repair the reported harness settings file so it is valid JSON with a compatible hooks structure, then retry.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Repair the reported harness settings JSON file, then run the command again.",
+        },
+      },
+      independentObservable: `${commandIdentity}:settings-invalid-json`,
+    }),
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_MIGRATION_CROSS_DEVICE",
+      trigger:
+        "The migration ledger ancestor or HOME and a migration target are on different devices.",
+      repairAction:
+        "Keep HOME, the migration state folder, and ~/code/dotfiles on the same filesystem, then retry.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Keep the migration state folder and targets on the same filesystem, then retry.",
         },
       },
       independentObservable: `${commandIdentity}:cross-device`,

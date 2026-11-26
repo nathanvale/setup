@@ -17,12 +17,18 @@ function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
+type TrackedTree = {
+  readonly blobs: ReadonlyMap<string, string>;
+  readonly symlinks: readonly string[];
+};
+
 function parseLsTreeEntries(
   stdout: string,
 ):
-  | { readonly ok: true; readonly blobs: ReadonlyMap<string, string> }
+  | { readonly ok: true; readonly tree: TrackedTree }
   | { readonly ok: false; readonly reason: string } {
   const blobs = new Map<string, string>();
+  const symlinks: string[] = [];
   const records = stdout.split("\0").filter((entry) => entry.length > 0);
   for (const record of records) {
     const tabIndex = record.indexOf("\t");
@@ -37,29 +43,36 @@ function parseLsTreeEntries(
     const mode = meta[0];
     const type = meta[1];
     const sha = meta[2];
-    if (
-      mode === undefined ||
-      type !== "blob" ||
-      mode === "120000" ||
-      sha === undefined
-    ) {
+    if (mode === undefined || type === undefined || sha === undefined) {
       return {
         ok: false,
-        reason: `Refused pinned plugin tree: non-regular entry (${relPath}).`,
+        reason: `Malformed git ls-tree output: ${record}`,
       };
     }
-    blobs.set(relPath, sha);
+    if ((mode === "100644" || mode === "100755") && type === "blob") {
+      blobs.set(relPath, sha);
+      continue;
+    }
+    if (mode === "120000" && type === "blob") {
+      symlinks.push(relPath);
+      continue;
+    }
+    return {
+      ok: false,
+      reason: `Refused pinned plugin tree: unsupported entry mode ${mode} (${relPath}).`,
+    };
   }
-  return { ok: true, blobs };
+  symlinks.sort(compareStrings);
+  return { ok: true, tree: { blobs, symlinks } };
 }
 
-async function readTrackedBlobs(params: {
+async function readTrackedTree(params: {
   readonly programs: ProgramsCapability;
   readonly gitPath: string;
   readonly realClonePath: string;
   readonly validatePath: PathValidator;
 }): Promise<
-  | { readonly ok: true; readonly blobs: ReadonlyMap<string, string> }
+  | { readonly ok: true; readonly tree: TrackedTree }
   | { readonly ok: false; readonly reason: string }
 > {
   let listed: Awaited<ReturnType<typeof runInspectProgram>>;
@@ -96,9 +109,51 @@ async function readTrackedBlobs(params: {
   return parseLsTreeEntries(listed.stdout);
 }
 
+function collectExpectedDirectories(
+  trackedBlobs: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const dirs = new Set<string>();
+  for (const relPath of trackedBlobs.keys()) {
+    const parts = relPath.split("/");
+    for (let index = 1; index < parts.length; index += 1) {
+      dirs.add(parts.slice(0, index).join("/"));
+    }
+  }
+  return dirs;
+}
+
+function checkTrackedSymlinkAbsent(
+  rootDir: string,
+  relPath: string,
+): string | null {
+  const parts = relPath.split("/");
+  let currentPath = rootDir;
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    const part = parts[index];
+    if (part === undefined) continue;
+    currentPath = join(currentPath, part);
+    const ancestorStat = lstatSafely(currentPath, "installed plugin copy");
+    if (!ancestorStat.ok) return ancestorStat.reason;
+    if (ancestorStat.stat === null) return null;
+    if (ancestorStat.stat.isSymbolicLink()) {
+      const ancestorRel = parts.slice(0, index + 1).join("/");
+      return `Refused installed plugin copy: symlink detected (${ancestorRel}).`;
+    }
+    if (!ancestorStat.stat.isDirectory()) return null;
+  }
+  const targetPath = join(rootDir, ...parts);
+  const targetStat = lstatSafely(targetPath, "installed plugin copy");
+  if (!targetStat.ok) return targetStat.reason;
+  if (targetStat.stat !== null) {
+    return `Refused installed plugin copy: tracked symlink must be absent (${relPath}).`;
+  }
+  return null;
+}
+
 function inspectInstalledEntry(
   rootDir: string,
   fullPath: string,
+  expectedDirs: ReadonlySet<string>,
   files: string[],
 ): string | null {
   const relPath = relative(rootDir, fullPath).split(sep).join("/");
@@ -108,11 +163,23 @@ function inspectInstalledEntry(
   if (stat === null) {
     return `Refused installed plugin copy: unreadable entry (${relPath}).`;
   }
+  if (relPath === ".git") {
+    if (stat.isSymbolicLink()) {
+      return "Refused installed plugin copy: symlink detected (.git).";
+    }
+    if (!stat.isDirectory()) {
+      return "Refused installed plugin copy: unexpected entry (.git).";
+    }
+    return null;
+  }
   if (stat.isSymbolicLink()) {
     return `Refused installed plugin copy: symlink detected (${relPath}).`;
   }
   if (stat.isDirectory()) {
-    return walkInstalledDirectory(rootDir, fullPath, files);
+    if (!expectedDirs.has(relPath)) {
+      return `Refused installed plugin copy: unexpected directory (${relPath}).`;
+    }
+    return walkInstalledDirectory(rootDir, fullPath, expectedDirs, files);
   }
   if (!stat.isFile()) {
     return `Refused installed plugin copy: unsupported file type (${relPath}).`;
@@ -124,6 +191,7 @@ function inspectInstalledEntry(
 function walkInstalledDirectory(
   rootDir: string,
   currentDir: string,
+  expectedDirs: ReadonlySet<string>,
   files: string[],
 ): string | null {
   let entries: string[];
@@ -140,6 +208,7 @@ function walkInstalledDirectory(
     const entryError = inspectInstalledEntry(
       rootDir,
       join(currentDir, name),
+      expectedDirs,
       files,
     );
     if (entryError !== null) return entryError;
@@ -259,7 +328,7 @@ export async function verifyInstalledPluginCopy(params: {
   });
   if (!confined.ok) return confined;
 
-  const tracked = await readTrackedBlobs({
+  const tracked = await readTrackedTree({
     programs: params.programs,
     gitPath: params.gitPath,
     realClonePath: params.realClonePath,
@@ -267,15 +336,25 @@ export async function verifyInstalledPluginCopy(params: {
   });
   if (!tracked.ok) return tracked;
 
+  for (const symlinkPath of tracked.tree.symlinks) {
+    const symlinkError = checkTrackedSymlinkAbsent(
+      confined.realPath,
+      symlinkPath,
+    );
+    if (symlinkError !== null) return { ok: false, reason: symlinkError };
+  }
+
+  const expectedDirs = collectExpectedDirectories(tracked.tree.blobs);
   const installedFiles: string[] = [];
   const walkError = walkInstalledDirectory(
     confined.realPath,
     confined.realPath,
+    expectedDirs,
     installedFiles,
   );
   if (walkError !== null) return { ok: false, reason: walkError };
 
-  const listMismatch = findFileListMismatch(tracked.blobs, installedFiles);
+  const listMismatch = findFileListMismatch(tracked.tree.blobs, installedFiles);
   if (listMismatch !== null) return { ok: false, reason: listMismatch };
 
   const sortedFiles = [...installedFiles].sort(compareStrings);
@@ -290,7 +369,7 @@ export async function verifyInstalledPluginCopy(params: {
   if (!hashed.ok) return hashed;
 
   for (const relPath of sortedFiles) {
-    const expectedBlob = tracked.blobs.get(relPath);
+    const expectedBlob = tracked.tree.blobs.get(relPath);
     const actualBlob = hashed.hashes.get(relPath);
     if (expectedBlob !== actualBlob) {
       return {

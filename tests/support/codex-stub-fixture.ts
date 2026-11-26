@@ -1,13 +1,17 @@
 import {
   chmodSync,
+  copyFileSync,
   cpSync,
+  existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { stubServerScript } from "./codex-stub-server-script.ts";
 
 export type StubHookFixture = {
@@ -125,10 +129,15 @@ export function readCodexRequests(
   });
 }
 
+const defaultFixtureTrackedSymlinks: Readonly<Record<string, string>> = {
+  ".claude/skills/agent-cli-kernel": "../../.agents/skills/agent-cli-kernel",
+};
+
 export function createCodexMarketplaceClone(
   marketplaceDir: string,
   files: Readonly<Record<string, string>> = { "README.md": "# skills\n" },
   manifestRelPath = ".claude-plugin/marketplace.json",
+  symlinks: Readonly<Record<string, string>> = defaultFixtureTrackedSymlinks,
 ): {
   readonly commit: string;
   readonly manifestPath: string;
@@ -138,11 +147,16 @@ export function createCodexMarketplaceClone(
     [manifestRelPath]: '{"name":"nathanvale"}\n',
     ...files,
   };
-  const fileNames = Object.keys(allFiles);
+  const trackedPaths = [...Object.keys(allFiles), ...Object.keys(symlinks)];
   for (const [relPath, content] of Object.entries(allFiles)) {
     const fullPath = join(marketplaceDir, relPath);
     mkdirSync(join(fullPath, ".."), { recursive: true });
     writeFileSync(fullPath, content);
+  }
+  for (const [relPath, target] of Object.entries(symlinks)) {
+    const fullPath = join(marketplaceDir, relPath);
+    mkdirSync(join(fullPath, ".."), { recursive: true });
+    symlinkSync(target, fullPath);
   }
   const gitEnv = {
     ...process.env,
@@ -155,7 +169,7 @@ export function createCodexMarketplaceClone(
   };
   for (const args of [
     ["init", "--quiet", "--initial-branch=main"],
-    ["add", ...fileNames],
+    ["add", ...trackedPaths],
     ["commit", "--quiet", "-m", "initial"],
   ]) {
     const res = Bun.spawnSync(["git", ...args], {
@@ -183,6 +197,27 @@ export function createCodexMarketplaceClone(
   };
 }
 
+function copyRegularTreeWithoutSymlinks(
+  sourceDir: string,
+  targetDir: string,
+): void {
+  for (const entry of readdirSync(sourceDir)) {
+    if (entry === ".git") continue;
+    const srcPath = join(sourceDir, entry);
+    const destPath = join(targetDir, entry);
+    const stat = lstatSync(srcPath);
+    if (stat.isSymbolicLink()) continue;
+    if (stat.isDirectory()) {
+      copyRegularTreeWithoutSymlinks(srcPath, destPath);
+      continue;
+    }
+    if (stat.isFile()) {
+      mkdirSync(dirname(destPath), { recursive: true });
+      copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
 export function populateInstalledPluginCopy(
   codexHome: string,
   marketplaceName: string,
@@ -198,12 +233,11 @@ export function populateInstalledPluginCopy(
     "local",
   );
   mkdirSync(installedDir, { recursive: true });
-  for (const entry of readdirSync(sourceDir)) {
-    if (entry === ".git") continue;
-    cpSync(join(sourceDir, entry), join(installedDir, entry), {
-      recursive: true,
-    });
+  const sourceGitDir = join(sourceDir, ".git");
+  if (existsSync(sourceGitDir)) {
+    cpSync(sourceGitDir, join(installedDir, ".git"), { recursive: true });
   }
+  copyRegularTreeWithoutSymlinks(sourceDir, installedDir);
   return installedDir;
 }
 

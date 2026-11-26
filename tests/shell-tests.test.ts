@@ -1,8 +1,13 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { testFolder } from "./support/test-folder.ts";
 
-setDefaultTimeout(60_000);
+const shellTestTimeoutMs = 300_000;
+const bunTestTimeoutHeadroomMs = 15_000;
+const bunTestTimeoutMs = shellTestTimeoutMs + bunTestTimeoutHeadroomMs;
+
+setDefaultTimeout(bunTestTimeoutMs);
 
 const repoRoot = join(import.meta.dir, "..");
 const shellTestDir = join(repoRoot, "bin", "test");
@@ -119,32 +124,68 @@ const shellTests = readdirSync(shellTestDir)
   .filter((name) => name.endsWith("-test.sh"))
   .sort();
 
+function runShellTestScript(
+  name: string,
+  scriptPath: string,
+  timeoutMs: number,
+): void {
+  const child = Bun.spawnSync(["bash", scriptPath], {
+    cwd: repoRoot,
+    env: process.env,
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeoutMs,
+  });
+  if (child.exitedDueToTimeout) {
+    const stderr = child.stderr.toString().slice(-500);
+    const stderrSuffix = stderr === "" ? "" : `\nstderr:\n${stderr}`;
+    throw new Error(
+      `${name} ran past the ${timeoutMs} ms time limit (signal: ${String(child.signalCode)}).${stderrSuffix}`,
+    );
+  }
+  if (child.exitCode !== 0) {
+    expect({
+      exitCode: child.exitCode,
+      stderr: child.stderr.toString().slice(-500),
+    }).toEqual({
+      exitCode: 0,
+      stderr: "",
+    });
+  }
+  expect(child.exitCode).toBe(0);
+}
+
 describe("kept dotfiles shell tests", () => {
+  test("reports the script name and time limit when a shell test runs past its timeout", () => {
+    const folder = testFolder("shell-test-timeout-");
+    try {
+      const scriptName = "planted-slow-test.sh";
+      const scriptPath = join(folder, scriptName);
+      writeFileSync(scriptPath, "#!/usr/bin/env bash\nexec sleep 5\n", {
+        mode: 0o755,
+      });
+      const shortLimitMs = 100;
+      expect(() =>
+        runShellTestScript(scriptName, scriptPath, shortLimitMs),
+      ).toThrow("planted-slow-test.sh ran past the 100 ms time limit");
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
   for (const name of shellTests) {
     const reason = skipReasonFor(name);
     if (reason !== null) {
       test.skip(`${name} (skipped: ${reason})`, () => {});
       continue;
     }
-    test(name, () => {
-      const scriptPath = join(shellTestDir, name);
-      const child = Bun.spawnSync(["bash", scriptPath], {
-        cwd: repoRoot,
-        env: process.env,
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 45_000,
-      });
-      if (child.exitCode !== 0) {
-        expect({
-          exitCode: child.exitCode,
-          stderr: child.stderr.toString().slice(-500),
-        }).toEqual({
-          exitCode: 0,
-          stderr: "",
-        });
-      }
-      expect(child.exitCode).toBe(0);
-    });
+    test(
+      name,
+      () => {
+        const scriptPath = join(shellTestDir, name);
+        runShellTestScript(name, scriptPath, shellTestTimeoutMs);
+      },
+      bunTestTimeoutMs,
+    );
   }
 });

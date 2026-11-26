@@ -53,6 +53,25 @@ const standaloneStatus = command({
     ),
 });
 
+type UnfinishedStatusEntry = {
+  readonly operationId: string;
+  readonly commandIdentity: string;
+  readonly effects: readonly string[];
+};
+
+function formatStatusMessage(
+  unfinished: readonly UnfinishedStatusEntry[],
+): string {
+  if (unfinished.length === 0) return "The command-line tool runs.";
+  const summary = unfinished
+    .map(
+      (entry) =>
+        `${entry.operationId} (${entry.commandIdentity}: ${entry.effects.join(", ")})`,
+    )
+    .join("; ");
+  return `Unfinished setup operations (${String(unfinished.length)}): ${summary}. Check affected tools, links, pointers, owned keys, and profile state, then run setup install again.`;
+}
+
 export const commands = [standaloneStatus] as const;
 
 export type SetupCliOptions = {
@@ -60,6 +79,7 @@ export type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly platform: string;
+  readonly installToolsTimeoutMilliseconds?: number;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -135,7 +155,7 @@ export function setupCli(options: SetupCliOptions) {
           causeCode: succeeded,
         },
         {
-          message: "The command-line tool runs.",
+          message: formatStatusMessage(unfinished),
           data: { ready: true, unfinished },
           effects: noEffects,
         },
@@ -158,6 +178,9 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
     state,
     validatePath,
+    ...(options.installToolsTimeoutMilliseconds === undefined
+      ? {}
+      : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
   });
 
   const check = createCheckCommand({

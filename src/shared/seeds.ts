@@ -5,8 +5,8 @@ import {
   readlinkSync,
   realpathSync,
 } from "node:fs";
-import { chmod, copyFile, mkdir, rename, rm, symlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { chmod, copyFile, mkdir, symlink } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   SeedCheckResult,
   SeedCheckStatus,
@@ -15,6 +15,13 @@ import type {
 } from "../install/rules.ts";
 import { expandHomePath, parseSeedMap } from "../install/rules.ts";
 import { collectLinkedDestinations, findLinkedPathInHome } from "./pointers.ts";
+import {
+  incompleteSeedMarkerName,
+  type SeedBeforePublishHook,
+  stageAndPublishSeed,
+} from "./seed-publish.ts";
+
+export type { SeedBeforePublishHook } from "./seed-publish.ts";
 
 export type LinkedSeedDestination = {
   readonly destination: string;
@@ -202,7 +209,15 @@ function inspectSeedStatus(destination: string, home: string): SeedCheckStatus {
   if (findLinkedPathInHome(destination, home) !== null) {
     return "linked";
   }
-  return lstatOrNull(destination) === null ? "missing" : "present";
+  const stat = lstatOrNull(destination);
+  if (stat === null) return "missing";
+  if (
+    stat.isDirectory() &&
+    lstatOrNull(join(destination, incompleteSeedMarkerName)) !== null
+  ) {
+    return "missing";
+  }
+  return "present";
 }
 
 export function inspectSeedEntries(
@@ -255,6 +270,7 @@ export async function applySeedEntry(
   entry: SeedEntry,
   home: string,
   repoRoot: string,
+  onBeforePublish?: SeedBeforePublishHook,
 ): Promise<SeedInstallResult> {
   const destination = resolveSeedDestination(entry.destination, home);
   if (destination === null) {
@@ -282,11 +298,21 @@ export async function applySeedEntry(
       changed: false,
     };
   }
-  await mkdir(dirname(destination), { recursive: true });
-  const tempPath = `${destination}.setup-tmp`;
-  await rm(tempPath, { recursive: true, force: true });
-  await copyPathPreservingMode(source, tempPath);
-  await rename(tempPath, destination);
+  const outcome = await stageAndPublishSeed({
+    destination,
+    home,
+    stagePayload: (stagedPayloadPath) =>
+      copyPathPreservingMode(source, stagedPayloadPath),
+    ...(onBeforePublish === undefined ? {} : { onBeforePublish }),
+  });
+  if (outcome === "exists") {
+    return {
+      destination: entry.destination,
+      source: entry.source,
+      status: "present",
+      changed: false,
+    };
+  }
   return {
     destination: entry.destination,
     source: entry.source,

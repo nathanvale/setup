@@ -14,6 +14,7 @@ import { createMigrationPlanCommand } from "./migration/split/plan.ts";
 import type { RevertProgressHook } from "./migration/split/reverter.ts";
 import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
+import type { SeedBeforePublishHook } from "./shared/seeds.ts";
 
 const noInput = {
   arguments: [],
@@ -75,6 +76,7 @@ export type SetupCliOptions = {
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
   readonly now?: () => Date;
   readonly installToolsTimeoutMilliseconds?: number;
 };
@@ -178,6 +180,9 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.installToolsTimeoutMilliseconds === undefined
       ? {}
       : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
+    ...(options.onBeforeSeedPublish === undefined
+      ? {}
+      : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
   });
 
   const check = createCheckCommand({

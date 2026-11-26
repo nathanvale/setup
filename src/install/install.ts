@@ -10,7 +10,10 @@ import {
 import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
 import { allPointersInPlace } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
-import { allSeedsPresent } from "../shared/seeds.ts";
+import {
+  allSeedsPresent,
+  type SeedBeforePublishHook,
+} from "../shared/seeds.ts";
 import { runInstallPreflight } from "./preflight.ts";
 import type {
   OwnedKeyInstallResult,
@@ -46,6 +49,7 @@ export type InstallCommandOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly toolsTimeoutMilliseconds?: number;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
 };
 
 export function createInstallCommand(options: InstallCommandOptions) {
@@ -192,6 +196,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 options.home,
                 options.repoRoot,
                 appliedSeeds,
+                options.onBeforeSeedPublish,
               ),
             () => Promise.resolve(allSeedsPresent(activeSeeds, options.home)),
           );

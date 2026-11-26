@@ -23,7 +23,11 @@ import {
   programTimedOut,
   runDomainProgram,
 } from "../shared/programs.ts";
-import { applySeedEntry, inspectSeedEntries } from "../shared/seeds.ts";
+import {
+  applySeedEntry,
+  inspectSeedEntries,
+  type SeedBeforePublishHook,
+} from "../shared/seeds.ts";
 import type {
   CheckItemResult,
   InstallItemStatus,
@@ -151,9 +155,12 @@ export async function applySeedsStep(
   home: string,
   repoRoot: string,
   appliedSeeds: SeedInstallResult[],
+  onBeforeSeedPublish?: SeedBeforePublishHook,
 ): Promise<void> {
   for (const entry of activeSeeds) {
-    appliedSeeds.push(await applySeedEntry(entry, home, repoRoot));
+    appliedSeeds.push(
+      await applySeedEntry(entry, home, repoRoot, onBeforeSeedPublish),
+    );
   }
 }
 

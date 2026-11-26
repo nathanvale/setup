@@ -22,6 +22,12 @@ export function makeInstallStubBin(root: string): {
 
   const brewStub = `#!/bin/sh
 printf 'brew %s\\n' "$*" >> "${logFile}"
+if [ -n "\${STUB_BREW_STDOUT:-}" ]; then
+  printf '%s\\n' "$STUB_BREW_STDOUT"
+fi
+if [ -n "\${STUB_BREW_STDERR:-}" ]; then
+  printf '%s\\n' "$STUB_BREW_STDERR" >&2
+fi
 if [ -n "\${STUB_BREW_FAIL:-}" ]; then
   exit 1
 fi

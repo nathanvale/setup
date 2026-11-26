@@ -12,6 +12,7 @@ export type PathValidator = (value: string) => ExecutablePath;
 const defaultTimeoutMilliseconds = 300_000;
 export const installToolsTimeoutMilliseconds = 7_200_000;
 const defaultOutputLimitBytes = 65_536;
+export const installToolsOutputLimitBytes = 8_388_608;
 const defaultShutdownMilliseconds = 2_000;
 
 export function resolveExecutable(name: string): string | null {
@@ -90,6 +91,7 @@ export function runDomainProgram<Effect extends string>(
   envOverrides?: Readonly<Record<string, string>>,
   validatePath?: PathValidator,
   timeoutMilliseconds: number = defaultTimeoutMilliseconds,
+  outputLimitBytes: number = defaultOutputLimitBytes,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
     executable,
@@ -101,7 +103,7 @@ export function runDomainProgram<Effect extends string>(
     executable: resolved.executable,
     args: resolved.args,
     timeoutMilliseconds,
-    outputLimitBytes: defaultOutputLimitBytes,
+    outputLimitBytes,
     shutdownMilliseconds: defaultShutdownMilliseconds,
   });
 }

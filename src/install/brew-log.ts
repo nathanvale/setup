@@ -1,0 +1,115 @@
+import type { FileHandle } from "node:fs/promises";
+import { chmod, mkdir, open } from "node:fs/promises";
+import { join } from "node:path";
+
+const maxReportedEntries = 10;
+const ansiEscapePattern = new RegExp(
+  `${String.fromCharCode(27)}\\[[0-9;]*[A-Za-z]`,
+  "g",
+);
+const installingFailedPattern = /^Installing\s+(.+?)\s+has failed!?$/;
+const failedToInstallPattern = /^(?:Error:\s+)?(.+?)\s+failed to install[.!]?$/;
+
+function matchFailedEntry(line: string): string | null {
+  const cleaned = line.replace(ansiEscapePattern, "").trim();
+  if (cleaned.length === 0) return null;
+  const installingMatch = installingFailedPattern.exec(cleaned);
+  if (installingMatch?.[1] !== undefined) {
+    return installingMatch[1].trim();
+  }
+  const failedMatch = failedToInstallPattern.exec(cleaned);
+  if (failedMatch?.[1] !== undefined) {
+    return failedMatch[1].trim();
+  }
+  return null;
+}
+
+export function parseFailedBrewEntries(output: string): readonly string[] {
+  const entries: string[] = [];
+  const seen = new Set<string>();
+  for (const line of output.split(/\r?\n/)) {
+    const entry = matchFailedEntry(line);
+    if (entry !== null && entry.length > 0 && !seen.has(entry)) {
+      seen.add(entry);
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
+function formatFailedBrewEntries(entries: readonly string[]): string | null {
+  if (entries.length === 0) return null;
+  if (entries.length <= maxReportedEntries) {
+    return entries.join(", ");
+  }
+  const shown = entries.slice(0, maxReportedEntries).join(", ");
+  const remaining = entries.length - maxReportedEntries;
+  return `${shown} (and ${String(remaining)} more)`;
+}
+
+export function formatBrewFailureDetails(details: {
+  readonly brewLogPath: string | null;
+  readonly failedBrewEntries: readonly string[];
+}): string {
+  const parts: string[] = [];
+  const entriesText = formatFailedBrewEntries(details.failedBrewEntries);
+  if (entriesText !== null) {
+    parts.push(`Failed Brewfile entries: ${entriesText}.`);
+  }
+  if (details.brewLogPath !== null) {
+    parts.push(`Output saved to ${details.brewLogPath}.`);
+  }
+  return parts.length === 0 ? "" : ` ${parts.join(" ")}`;
+}
+
+function formatBrewBundleLogContent(stdout: string, stderr: string): string {
+  const sections: string[] = [];
+  if (stdout.length > 0) {
+    const body = stdout.endsWith("\n") ? stdout : `${stdout}\n`;
+    sections.push(`=== stdout ===\n${body}`);
+  }
+  if (stderr.length > 0) {
+    const body = stderr.endsWith("\n") ? stderr : `${stderr}\n`;
+    sections.push(`=== stderr ===\n${body}`);
+  }
+  return sections.join("");
+}
+
+async function openUniqueLogFile(
+  logsDir: string,
+  stamp: string,
+): Promise<{ readonly path: string; readonly handle: FileHandle }> {
+  const baseName = `brew-bundle-${stamp}`;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const suffix = attempt === 0 ? "" : `-${String(attempt)}`;
+    const filePath = join(logsDir, `${baseName}${suffix}.log`);
+    try {
+      const handle = await open(filePath, "wx", 0o600);
+      return { path: filePath, handle };
+    } catch (error) {
+      if (Reflect.get(Object(error), "code") === "EEXIST") continue;
+      throw error;
+    }
+  }
+  throw new Error(`Could not allocate brew bundle log file in ${logsDir}.`);
+}
+
+export async function writeBrewBundleFailureLog(
+  stateRoot: string,
+  stdout: string,
+  stderr: string,
+  now?: Date,
+): Promise<string> {
+  const logsDir = join(stateRoot, "logs");
+  await mkdir(logsDir, { recursive: true, mode: 0o700 });
+  await chmod(logsDir, 0o700);
+  const stamp = (now ?? new Date()).toISOString().replace(/[:.]/g, "-");
+  const { path: logPath, handle } = await openUniqueLogFile(logsDir, stamp);
+  try {
+    await handle.writeFile(formatBrewBundleLogContent(stdout, stderr), "utf8");
+    await handle.chmod(0o600);
+  } finally {
+    await handle.close();
+  }
+  return logPath;
+}

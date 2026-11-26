@@ -72,6 +72,7 @@ node|26.9.0|26.9.1|26.9.2|26.9.3|26.9.4|26.9.5|26.9.6|26.9.7|26.9.0|26.9.1
 bun|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4
 python|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9
 bd|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.2.2|1.3.0
+greptile|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0
 npm|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.0
 EOF
 # Independent oracle: these lock bodies are test-owned TOML in the
@@ -224,13 +225,30 @@ printf '%s|%s|%s\n' "${MISE_DATA_DIR:-unset}" "${MISE_INSTALLS_DIR:-unset}" "${M
 printf '%s|%s\n' "${MISE_PYTHON_GITHUB_ATTESTATIONS:-unset}" "$*" >>"$TOOLCHAIN_MISE_PYTHON_ATTESTATION_LEDGER"
 if [[ -n "${MISE_GLOBAL_CONFIG_FILE:-}" ]]; then
   printf '%s|%s|%s|%s|%s\n' "$PWD" "${MISE_CEILING_PATHS:-unset}" "$MISE_GLOBAL_CONFIG_FILE" "${MISE_NODE_VERSION-unset},${MISE_BUN_VERSION-unset},${MISE_PYTHON_VERSION-unset},${MISE_NPM_VERSION-unset},${MISE_CONFIG_FILE-unset},${MISE_CONFIG_DIR-unset},${MISE_DEFAULT_CONFIG_FILENAME-unset}" "$*" >>"$TOOLCHAIN_MISE_CONTEXT_LEDGER"
-  if [[ "$PWD" == "$TOOLCHAIN_ADVERSARIAL_PROJECT" ]]; then
-    : >"$TOOLCHAIN_PROJECT_SIDE_EFFECT"
-  fi
-  if [[ -r "$PWD/mise.toml" ]]; then
-    : >"$TOOLCHAIN_STATE_SIDE_EFFECT"
+fi
+# Real Mise reads every mise.toml from its working folder upward, whatever the
+# environment says. Only the tool's private capsule, with the ceiling set to
+# that capsule, stops the walk; otherwise any mise.toml at or above the
+# working folder (up to the fixture root) counts as a config read.
+config_dir="$(pwd -P)"
+config_ceiling=''
+capsule_suffix="${config_dir#"$TOOLCHAIN_EXPECTED_STATE/.mise-operation-"}"
+if [[ "$capsule_suffix" != "$config_dir" && -n "$capsule_suffix" && "$capsule_suffix" != */* && "${MISE_CEILING_PATHS:-}" == "$PWD" ]]; then
+  config_ceiling="$config_dir"
+fi
+while [[ "$config_dir" == "$TOOLCHAIN_FIXTURE_ROOT" || "$config_dir" == "$TOOLCHAIN_FIXTURE_ROOT/"* ]]; do
+  if [[ -e "$config_dir/mise.toml" ]]; then
+    if [[ "$config_dir" == "$TOOLCHAIN_ADVERSARIAL_PROJECT" ]]; then
+      : >"$TOOLCHAIN_PROJECT_SIDE_EFFECT"
+    else
+      : >"$TOOLCHAIN_STATE_SIDE_EFFECT"
+    fi
     exit 96
   fi
+  [[ "$config_dir" != "$config_ceiling" ]] || break
+  config_dir="${config_dir%/*}"
+done
+if [[ -n "${MISE_GLOBAL_CONFIG_FILE:-}" ]]; then
   [[ "$PWD" == "$TOOLCHAIN_EXPECTED_STATE/.mise-operation-"* ]] || exit 96
   [[ "${MISE_CEILING_PATHS:-}" == "$PWD" ]] || exit 96
   [[ "$MISE_GLOBAL_CONFIG_FILE" == "$TOOLCHAIN_EXPECTED_STATE/revisions/"*"/config.toml" ]] || exit 96
@@ -290,7 +308,7 @@ case "$1" in
   [[ -z "${MISE_TEST_POST_INSTALL_LOCK_MARKER:-}" ]] || printf '%s\n' "$MISE_GLOBAL_CONFIG_FILE" >"$MISE_TEST_POST_INSTALL_LOCK_MARKER"
   ;;
  which)
-  case "$2" in node|bun|python|bd) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
+  case "$2" in node|bun|python|bd|greptile) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
  ;;
  exec)
   # Independent oracle: every answer comes from the test-owned table, never
@@ -309,7 +327,7 @@ case "$1" in
   elif [[ "$tool" == node && "${MISE_TEST_VERIFY_FAILURE_MODE:-}" == always ]]; then
     version='0.0.0'
   fi
-  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; bd) printf 'bd version %s (fixture)\n' "$version";; *) exit 97;; esac
+  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; bd) printf 'bd version %s (fixture)\n' "$version";; greptile) [[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96; printf '%s\n' "$version";; *) exit 97;; esac
   ;;
  *) exit 97;;
 esac
@@ -437,10 +455,11 @@ export MISE_DATA_DIR="$TEST_ROOT/hostile-mise-data"
 export MISE_INSTALLS_DIR="$TEST_ROOT/hostile-mise-installs"
 export MISE_SHIMS_DIR="$TEST_ROOT/hostile-mise-shims"
 TOOLCHAIN_EXPECTED_STATE="${CANONICAL_MISE_DATA%/.local/share/mise}/.dotfiles_state/toolchain"
-TOOLCHAIN_ADVERSARIAL_PROJECT="$TEST_ROOT/adversarial-project"
+TOOLCHAIN_FIXTURE_ROOT="$(CDPATH='' cd -P "$TEST_ROOT" && pwd)"
+TOOLCHAIN_ADVERSARIAL_PROJECT="$TOOLCHAIN_FIXTURE_ROOT/adversarial-project"
 TOOLCHAIN_PROJECT_SIDE_EFFECT="$TEST_ROOT/project-config-ran"
 TOOLCHAIN_STATE_SIDE_EFFECT="$TEST_ROOT/state-config-ran"
-export TOOLCHAIN_EXPECTED_STATE TOOLCHAIN_ADVERSARIAL_PROJECT TOOLCHAIN_PROJECT_SIDE_EFFECT TOOLCHAIN_STATE_SIDE_EFFECT
+export TOOLCHAIN_EXPECTED_STATE TOOLCHAIN_FIXTURE_ROOT TOOLCHAIN_ADVERSARIAL_PROJECT TOOLCHAIN_PROJECT_SIDE_EFFECT TOOLCHAIN_STATE_SIDE_EFFECT
 mkdir -p "$TOOLCHAIN_ADVERSARIAL_PROJECT"
 printf '%s\n' '[tools]' 'node = "0.0.1"' 'bun = "0.0.2"' 'python = "0.0.3"' \
   '[hooks]' 'enter = "touch project-config-ran"' >"$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
@@ -490,6 +509,8 @@ remove_fixture_revision() {
  rm -rf "$state/revisions/$1"
 }
 
+reset_config_side_effects() { rm -f "$TOOLCHAIN_PROJECT_SIDE_EFFECT" "$TOOLCHAIN_STATE_SIDE_EFFECT"; }
+
 run_cli() {
  local out status
  set +e
@@ -525,11 +546,14 @@ export MISE_NODE_VERSION='0.0.5' MISE_BUN_VERSION='0.0.6' \
 export MISE_CONFIG_FILE="$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
 export MISE_CONFIG_DIR="$TOOLCHAIN_ADVERSARIAL_PROJECT"
 export MISE_DEFAULT_CONFIG_FILENAME='hostile.toml'
+export MISE_GLOBAL_CONFIG_FILE="$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
+export MISE_CEILING_PATHS="$TEST_ROOT/hostile-ceiling"
 export MISE_PYTHON_GITHUB_ATTESTATIONS=true
 export MISE_TEST_NOISY=true
 export MISE_TEST_MUTATE_LOCK_ON_INSTALL=true
 export MISE_TEST_VERIFY_FAILURE_MODE=once MISE_TEST_VERIFY_FAILURE_MARKER="$verification_failure_marker"
 : >"$LOCK_OUTPUT_LEDGER"
+reset_config_side_effects
 first="$(run_cli_from "$TOOLCHAIN_ADVERSARIAL_PROJECT" update --apply --json)"
 unset MISE_TEST_VERIFY_FAILURE_MODE MISE_TEST_VERIFY_FAILURE_MARKER
 unset MISE_TEST_NOISY
@@ -554,6 +578,8 @@ assert_file "$state/revisions/$revision/mise.lock" 'apply publishes a generated 
 assert_file "$state/revisions/$revision/receipt.json" 'apply publishes a bounded receipt'
 assert_file "$state/revisions/$revision/manifest.tsv" 'apply publishes the snapshotted manifest'
 assert_equals 'bd|1.3.0|mise|source_declared|-' "$(grep '^bd|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Beads 1.3.0 under Mise'
+assert_equals 'greptile|3.8.0|mise|source_declared|-' "$(grep '^greptile|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Greptile 3.8.0 under Mise'
+assert_equals '1' "$(grep -Fxc '"npm:greptile" = "3.8.0"' "$state/revisions/$revision/config.toml" || true)" 'published config requests Greptile 3.8.0 from the npm backend'
 assert_file "$state/revisions/$revision/contract.txt" 'apply publishes the application contract'
 assert_file "$lock_mutation_marker" 'first install mutates the generated lock'
 assert_equals '1' "$(grep -Fxc "version = \"$BEADS_LOCK_VERSION\"" "$state/revisions/$revision/mise.lock" || true)" 'published post-install lock retains Beads 1.3.0'
@@ -674,7 +700,7 @@ source_refusal() {
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 }
 { cat "$TEST_ROOT/source.beads-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 13: unterminated string' 'malformed Mise source TOML'
+source_refusal 'mise_source_toml_invalid: line 15: unterminated string' 'malformed Mise source TOML'
 awk '{ print } /^"github:gastownhall\/beads" = "1.3.0"$/ { print }' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
 source_refusal 'mise_source_toml_invalid: line 7: duplicate key' 'duplicate Beads request key'
 grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
@@ -728,7 +754,7 @@ export MISE_TEST_ORACLE_COLUMN=2
 : >"$LEDGER"
 : >"$MISE_CONTEXT_LEDGER"
 stale_seed_apply="$(run_cli update --apply --json)"
-assert_equals 'node bun python bd' "$(awk -F '|' -v config="$state/revisions/$stale_seed_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified 1.2.2 current revision verifies every managed tool before the lock-seeding refusal'
+assert_equals 'node bun python bd greptile' "$(awk -F '|' -v config="$state/revisions/$stale_seed_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified 1.2.2 current revision verifies every managed tool before the lock-seeding refusal'
 assert_equals '70' "$(sed -n '1p' <<<"$stale_seed_apply")" 'verified 1.2.2 current lock cannot seed a 1.3.0 apply'
 stale_seed_json="$(sed -n '2,$p' <<<"$stale_seed_apply")"
 assert_contains "$(jq -r '.error.message' <<<"$stale_seed_json")" 'beads_lock_entry_missing' 'mismatched current seed falls through to fail-closed empty-lock validation'
@@ -789,6 +815,38 @@ run_fresh_lock_apply 'v4-fresh-lock' "$LOCK_V4_FRESH_ORACLE"
 assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published 1.3.0 revision'
 remove_fixture_revision "$stale_seed_id"
 register_oracle_column "$revision" 2
+
+# A revision published before the Greptile pin has no greptile row. It must
+# still verify, so rollback to it and lock seeding from it keep working.
+pre_pin_dir="$TEST_ROOT/pre-greptile-revision"
+mkdir "$pre_pin_dir"
+grep -v '^"npm:greptile" = ' "$state/revisions/$revision/config.toml" >"$pre_pin_dir/config.toml"
+grep -v '^greptile|' "$state/revisions/$revision/manifest.tsv" >"$pre_pin_dir/manifest.tsv"
+cp "$state/revisions/$revision/mise.lock" "$pre_pin_dir/mise.lock"
+pre_pin_id="$(seal_fixture_revision "$pre_pin_dir")"
+: >"$MISE_CONTEXT_LEDGER"
+pre_pin_recovery="$(run_cli recover --revision "$pre_pin_id" --json)"
+assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_recovery")" 'a revision published before the Greptile pin still verifies and recovers'
+assert_equals "revisions/$pre_pin_id" "$(readlink "$state/current")" 'pre-pin recovery selects the sealed revision'
+assert_equals 'node bun python bd' "$(awk -F '|' -v config="$state/revisions/$pre_pin_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-pin verification probes no Greptile executable'
+: >"$LEDGER"
+pre_pin_apply="$(run_cli update --apply --json)"
+assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_apply")" 'apply from a pre-pin current revision publishes the Greptile pin'
+assert_equals '1' "$(grep -Fxc 'greptile|3.8.0|mise|source_declared|-' "$state/$(readlink "$state/current")/manifest.tsv" || true)" 'the selected revision after a pre-pin apply pins Greptile 3.8.0'
+run_cli recover --revision "$revision" --json >/dev/null
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published Greptile revision'
+remove_fixture_revision "$pre_pin_id"
+half_pin_dir="$TEST_ROOT/half-greptile-revision"
+mkdir "$half_pin_dir"
+cp "$state/revisions/$revision/config.toml" "$half_pin_dir/config.toml"
+grep -v '^greptile|' "$state/revisions/$revision/manifest.tsv" >"$half_pin_dir/manifest.tsv"
+cp "$state/revisions/$revision/mise.lock" "$half_pin_dir/mise.lock"
+half_pin_id="$(seal_fixture_revision "$half_pin_dir")"
+half_pin_recovery="$(run_cli recover --revision "$half_pin_id" --json)"
+assert_equals '65' "$(sed -n '1p' <<<"$half_pin_recovery")" 'a revision that declares Greptile without a manifest row is refused'
+assert_equals 'revision_unverified' "$(jq -r '.error.code' <<<"$(sed -n '2,$p' <<<"$half_pin_recovery")")" 'the half-pinned revision names its verification failure'
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'the refused half-pinned revision is never selected'
+remove_fixture_revision "$half_pin_id"
 
 # A verification predicate that is wrong once after install must be retried
 # within the same apply. Repeated failure below proves the retry bound and

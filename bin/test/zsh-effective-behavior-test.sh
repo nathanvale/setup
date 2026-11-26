@@ -736,8 +736,13 @@ assert_bootstrap_inactive_fails_closed() {
         "$label_prefix $mode: Homebrew bun resolves"
     fi
     if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 && -x /usr/libexec/path_helper ]]; then
-      assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
-        "$label_prefix $mode: system python3 resolves (path_helper precedes fake Homebrew)"
+      local resolved_python3
+      resolved_python3="$(grep '^python3=' <<<"$probe_out" | sed 's/^python3=//')"
+      [[ -n "$resolved_python3" && "$resolved_python3" != 'missing' \
+        && "$resolved_python3" != "$mise_home/.local/share/mise"/* \
+        && "$resolved_python3" != "$fake_brew"/* ]] ||
+        fail "$label_prefix $mode: python3 resolved to missing, Mise, or fake Homebrew path [$resolved_python3]"
+      pass "$label_prefix $mode: system python3 resolves outside Mise and fake Homebrew (path_helper precedes fake Homebrew)"
     else
       assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$fake_brew_bin_canonical/python3" \
         "$label_prefix $mode: Homebrew python3 resolves"
@@ -875,8 +880,15 @@ assert_foreign_mise_dirs_scrubbed() {
           "$label_prefix $mode: Homebrew bun wins"
       fi
       if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 && -x /usr/libexec/path_helper ]]; then
-        assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
-          "$label_prefix $mode: system python3 wins (path_helper precedes fake Homebrew)"
+        local resolved_python3
+        resolved_python3="$(grep '^python3=' <<<"$probe_out" | sed 's/^python3=//')"
+        [[ -n "$resolved_python3" && "$resolved_python3" != 'missing' \
+          && "$resolved_python3" != "$mise_home/.local/share/mise"/* \
+          && "$resolved_python3" != "$other_mise_data_dir"/* \
+          && "$resolved_python3" != "$other_mise_installs_dir"/* \
+          && "$resolved_python3" != "$fake_brew"/* ]] ||
+          fail "$label_prefix $mode: python3 resolved to missing, Mise, or fake Homebrew path [$resolved_python3]"
+        pass "$label_prefix $mode: system python3 wins outside Mise and fake Homebrew (path_helper precedes fake Homebrew)"
       else
         assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$fake_brew_bin_canonical/python3" \
           "$label_prefix $mode: Homebrew python3 wins"

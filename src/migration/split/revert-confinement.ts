@@ -113,28 +113,107 @@ export function validateChildRowConfinement(
       row.destination,
     );
   }
+  const rel = relative(expectedHomeConfig, row.destination);
+  const expectedSource = join(expectedCheckoutConfig, rel);
   const sourcePath = row.before.sourcePath;
-  if (
-    sourcePath !== undefined &&
-    sourcePath !== null &&
-    !isStrictlyInside(sourcePath, expectedCheckoutConfig)
-  ) {
+  if (sourcePath !== expectedSource) {
     return revertValidationFail(
       "DOMAIN_MIGRATION_LEDGER_INVALID",
-      `Ledger sourcePath escapes ~/code/dotfiles/config: ${sourcePath}`,
-      sourcePath,
+      `Ledger sourcePath does not match expected checkout path: ${String(sourcePath ?? "")}`,
+      String(sourcePath ?? ""),
     );
   }
   if (
     row.action === "link" &&
     row.after.linkTarget !== null &&
-    !isStrictlyInside(row.after.linkTarget, expectedCheckoutConfig)
+    row.after.linkTarget !== expectedSource
   ) {
     return revertValidationFail(
       "DOMAIN_MIGRATION_LEDGER_INVALID",
-      `Ledger link target escapes ~/code/dotfiles/config: ${row.after.linkTarget}`,
+      `Ledger link target does not match expected checkout path: ${row.after.linkTarget}`,
       row.after.linkTarget,
     );
+  }
+  return null;
+}
+
+function validateRealAncestorsUnder(
+  rootDir: string,
+  relPath: string,
+  allowMissing: boolean,
+  label: string,
+): RevertValidationFailure | null {
+  const rootKind = statEntryState(rootDir).kind;
+  if (rootKind === "missing") {
+    return allowMissing
+      ? null
+      : revertValidationFail(
+          "DOMAIN_MIGRATION_REVERT_CONFLICT",
+          `${label} root is missing: ${rootDir}`,
+          rootDir,
+        );
+  }
+  if (rootKind !== "directory") {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_REVERT_CONFLICT",
+      `${label} root is not a real folder: ${rootDir}`,
+      rootDir,
+    );
+  }
+  const parts = relPath.split("/").slice(0, -1);
+  let current = rootDir;
+  for (const part of parts) {
+    current = join(current, part);
+    const kind = statEntryState(current).kind;
+    if (kind === "missing") {
+      if (allowMissing) return null;
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_REVERT_CONFLICT",
+        `${label} ancestor folder is missing: ${current}`,
+        current,
+      );
+    }
+    if (kind !== "directory") {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_REVERT_CONFLICT",
+        `${label} ancestor is not a real folder: ${current}`,
+        current,
+      );
+    }
+  }
+  return null;
+}
+
+export function validateChildRowAncestors(
+  childRows: readonly LedgerRow[],
+  homeConfig: string,
+  childRoot: string,
+  checkoutConfig: string,
+  allowMissingDestAncestors: boolean,
+): RevertValidationFailure | null {
+  if (!isRealDirectoryPath(checkoutConfig)) {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_REVERT_CONFLICT",
+      "Checkout config folder is not a real folder.",
+      checkoutConfig,
+    );
+  }
+  for (const row of childRows) {
+    const rel = relative(homeConfig, row.destination);
+    const checkoutErr = validateRealAncestorsUnder(
+      checkoutConfig,
+      rel,
+      false,
+      "Checkout",
+    );
+    if (checkoutErr !== null) return checkoutErr;
+    const destErr = validateRealAncestorsUnder(
+      childRoot,
+      rel,
+      allowMissingDestAncestors,
+      "Destination",
+    );
+    if (destErr !== null) return destErr;
   }
   return null;
 }

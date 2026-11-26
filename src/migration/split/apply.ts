@@ -17,8 +17,12 @@ import {
   type ApplyProgressHook,
   executeConfigSplitApply,
 } from "./executor.ts";
+import type { ConfigSplitGateFailure } from "./gates.ts";
+import type { PlannedConfigSplit } from "./planner.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
+
+export type BeforeTransactionHook = () => void | Promise<void>;
 
 export type MigrationApplyRunOptions = {
   readonly home: string;
@@ -26,6 +30,7 @@ export type MigrationApplyRunOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly onProgress?: ApplyProgressHook;
+  readonly onBeforeTransaction?: BeforeTransactionHook;
 };
 
 export async function runMigrationApply(
@@ -44,7 +49,11 @@ export async function runMigrationApply(
     };
   }
 
-  const { gates, plan } = prepared;
+  await options.onBeforeTransaction?.();
+  const gateFailureBox: { value: ConfigSplitGateFailure | null } = {
+    value: null,
+  };
+  const planBox: { value: PlannedConfigSplit | null } = { value: null };
   const executionBox: { value: ApplyExecutionResult | null } = {
     value: null,
   };
@@ -59,13 +68,22 @@ export async function runMigrationApply(
       facts: { action: "apply", step },
     },
     async (transaction) => {
+      const preparedInside = await prepareConfigSplit(
+        options,
+        capabilities.programs,
+      );
+      if (!preparedInside.ok) {
+        gateFailureBox.value = preparedInside;
+        return;
+      }
+      planBox.value = preparedInside.plan;
       executionBox.value = await transaction.record(
         "migration.config-split",
         () =>
           Promise.resolve(
             executeConfigSplitApply(
-              gates,
-              plan,
+              preparedInside.gates,
+              preparedInside.plan,
               options.stateRoot,
               options.onProgress,
             ),
@@ -76,14 +94,23 @@ export async function runMigrationApply(
     },
   );
 
+  if (gateFailureBox.value !== null) {
+    return {
+      causeCode: gateFailureBox.value.causeCode,
+      facts: gateFailureFacts(step, gateFailureBox.value),
+    };
+  }
+
   const nonCompleted = nonCompletedTransactionResult("apply", step, outcome);
   if (nonCompleted !== null) return nonCompleted;
 
   const execution = executionBox.value;
+  const plan = planBox.value;
   if (
     outcome.kind !== "ran" ||
     outcome.proof.transactionState !== "completed" ||
-    execution === null
+    execution === null ||
+    plan === null
   ) {
     return {
       causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,

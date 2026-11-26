@@ -6,6 +6,7 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
+import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
 import { createMigrationCommand } from "./migration/split/migration.ts";
 import { createMigrationPlanCommand } from "./migration/split/plan.ts";
@@ -64,6 +65,7 @@ export type SetupCliOptions = {
   readonly stateRoot: string;
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
+  readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -191,6 +193,9 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.onMigrationApplyProgress === undefined
       ? {}
       : { onProgress: options.onMigrationApplyProgress }),
+    ...(options.onMigrationBeforeTransaction === undefined
+      ? {}
+      : { onBeforeTransaction: options.onMigrationBeforeTransaction }),
   });
 
   const contract = contractFor({

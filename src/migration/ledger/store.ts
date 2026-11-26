@@ -3,6 +3,7 @@ import {
   chmodSync,
   closeSync,
   constants,
+  existsSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -18,6 +19,7 @@ import {
   type EntryKind,
   type EntryState,
   entryKinds,
+  fsErrorCode,
   isMissingFsError,
   type LedgerAction,
   type LedgerHandle,
@@ -135,13 +137,40 @@ export function findStepLedgerDirs(
   }
 }
 
+function ensureDirectoryDurable(
+  targetDir: string,
+  mode: number,
+  fs: LedgerFs,
+): void {
+  const missing: string[] = [];
+  let current = targetDir;
+  while (!existsSync(current)) {
+    missing.push(current);
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (let index = missing.length - 1; index >= 0; index -= 1) {
+    const dir = missing[index];
+    if (dir === undefined) continue;
+    try {
+      fs.mkdirSync(dir, { recursive: false, mode });
+    } catch (error) {
+      if (fsErrorCode(error) === "EEXIST") continue;
+      throw error;
+    }
+    fs.chmodSync(dir, mode);
+    fsyncDirectory(dirname(dir), fs);
+  }
+}
+
 export function createLedgerDir(
   stateRoot: string,
   step: MigrationStep,
   fs: LedgerFs = defaultLedgerFs,
 ): LedgerHandle {
   const parent = migrationStateDir(stateRoot);
-  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  ensureDirectoryDurable(parent, 0o700, fs);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const suffix = randomBytes(4).toString("hex");
   const dir = join(parent, `${step}-${stamp}-${suffix}`);

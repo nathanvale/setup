@@ -5,7 +5,7 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { PathValidator } from "../../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../../shared/programs.ts";
@@ -142,9 +142,24 @@ function checkWholeFolderLink(
       };
     }
     const rootTarget = readlinkSync(homeConfig);
-    const resolvedConfig = realpathSync(homeConfig);
-    const resolvedCheckout = realpathSync(checkoutConfig);
-    if (resolvedConfig !== resolvedCheckout) {
+    const expectedHomeConfig = resolve(homeConfig);
+    const expectedCheckoutConfig = resolve(checkoutConfig);
+    if (
+      resolve(dirname(expectedHomeConfig), rootTarget) !==
+      expectedCheckoutConfig
+    ) {
+      return {
+        ok: false,
+        causeCode: "DOMAIN_MIGRATION_CONFIG_NOT_LINKED",
+        message: "~/.config does not point directly to ~/code/dotfiles/config.",
+        detail: `${homeConfig} -> ${rootTarget}`,
+      };
+    }
+    const checkoutStat = lstatSync(expectedCheckoutConfig);
+    if (
+      !checkoutStat.isDirectory() ||
+      realpathSync(homeConfig) !== realpathSync(expectedCheckoutConfig)
+    ) {
       return {
         ok: false,
         causeCode: "DOMAIN_MIGRATION_CONFIG_NOT_LINKED",

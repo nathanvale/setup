@@ -1,11 +1,16 @@
 import { existsSync } from "node:fs";
 import type { commonCauses, StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
+import type { BeforeTransactionHook } from "./apply.ts";
 import {
   migrationNothingChanged,
   nonCompletedTransactionResult,
 } from "./command-shared.ts";
-import { validateConfigSplitRevert } from "./revert-validate.ts";
+import type { RevertValidationFailure } from "./revert-confinement.ts";
+import {
+  type ValidatedConfigSplitRevert,
+  validateConfigSplitRevert,
+} from "./revert-validate.ts";
 import { executeConfigSplitRevert } from "./reverter.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
@@ -14,6 +19,7 @@ export type MigrationRevertRunOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly state: SetupStateAddon;
+  readonly onBeforeTransaction?: BeforeTransactionHook;
 };
 
 export async function runMigrationRevert(
@@ -33,6 +39,14 @@ export async function runMigrationRevert(
     };
   }
 
+  await options.onBeforeTransaction?.();
+
+  const validationFailureBox: { value: RevertValidationFailure | null } = {
+    value: null,
+  };
+  const validatedBox: { value: ValidatedConfigSplitRevert | null } = {
+    value: null,
+  };
   const summaryBox: {
     value: {
       readonly rowsUndone: number;
@@ -51,22 +65,44 @@ export async function runMigrationRevert(
       supersedeUnresolved: true,
     },
     async (transaction) => {
+      const validatedInside = validateConfigSplitRevert(
+        options.home,
+        options.stateRoot,
+      );
+      if (!validatedInside.ok) {
+        validationFailureBox.value = validatedInside;
+        return;
+      }
+      validatedBox.value = validatedInside;
       summaryBox.value = await transaction.record(
         "migration.config-split",
-        () => Promise.resolve(executeConfigSplitRevert(validated)),
-        () => Promise.resolve(existsSync(validated.handle.revertedPath)),
+        () => Promise.resolve(executeConfigSplitRevert(validatedInside)),
+        () => Promise.resolve(existsSync(validatedInside.handle.revertedPath)),
       );
     },
   );
+
+  if (validationFailureBox.value !== null) {
+    return {
+      causeCode: validationFailureBox.value.causeCode,
+      facts: {
+        message: validationFailureBox.value.message,
+        data: { step, detail: validationFailureBox.value.detail },
+        effects: migrationNothingChanged,
+      },
+    };
+  }
 
   const nonCompleted = nonCompletedTransactionResult("revert", step, outcome);
   if (nonCompleted !== null) return nonCompleted;
 
   const completedSummary = summaryBox.value;
+  const validatedInside = validatedBox.value;
   if (
     outcome.kind !== "ran" ||
     outcome.proof.transactionState !== "completed" ||
-    completedSummary === null
+    completedSummary === null ||
+    validatedInside === null
   ) {
     return {
       causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
@@ -84,7 +120,7 @@ export async function runMigrationRevert(
       message: `Reverted ${step}: ${String(completedSummary.rowsUndone)} ledger rows undone, ${String(completedSummary.carriedBack)} post-apply entries carried back.`,
       data: {
         step,
-        ledgerDir: validated.handle.dir,
+        ledgerDir: validatedInside.handle.dir,
         rowsUndone: completedSummary.rowsUndone,
         carriedBack: completedSummary.carriedBack,
       },

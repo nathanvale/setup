@@ -3,7 +3,7 @@ import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
-import { runMigrationApply } from "./apply.ts";
+import { type BeforeTransactionHook, runMigrationApply } from "./apply.ts";
 import {
   configSplitGateStations,
   configSplitStepArgument,
@@ -24,6 +24,7 @@ export type MigrationCommandOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly onProgress?: ApplyProgressHook;
+  readonly onBeforeTransaction?: BeforeTransactionHook;
 };
 
 const migrationActionArgument = {

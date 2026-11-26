@@ -9,10 +9,12 @@ export const migrationApplyPauseWorkerPath = join(
 );
 
 if (import.meta.main) {
-  const targetAction = process.argv[2] ?? "";
+  const mode = process.argv[2] ?? "";
   const home = process.env.HOME ?? "";
   const stateHome = process.env.XDG_STATE_HOME ?? join(home, ".local", "state");
   const repoRoot = join(import.meta.dir, "../..");
+  const isBeforeTx = mode === "before-tx-apply" || mode === "before-tx-revert";
+  const action = mode === "before-tx-revert" ? "revert" : "apply";
 
   let paused = false;
 
@@ -21,21 +23,33 @@ if (import.meta.main) {
     home,
     stateRoot: join(stateHome, "setup"),
     platform: process.platform,
-    onMigrationApplyProgress: (event) => {
-      if (
-        !paused &&
-        event.phase === "row-started" &&
-        event.action === targetAction
-      ) {
-        paused = true;
-        process.stdout.write("READY\n");
-        readFileSync(0);
-      }
-    },
+    ...(isBeforeTx
+      ? {
+          onMigrationBeforeTransaction: () => {
+            if (!paused) {
+              paused = true;
+              process.stderr.write("READY\n");
+              readFileSync(0);
+            }
+          },
+        }
+      : {
+          onMigrationApplyProgress: (event) => {
+            if (
+              !paused &&
+              event.phase === "row-started" &&
+              event.action === mode
+            ) {
+              paused = true;
+              process.stdout.write("READY\n");
+              readFileSync(0);
+            }
+          },
+        }),
   });
 
   await runProcess(
     contract,
     setup,
-  )(["migration", "apply", "config-split", "--json"]);
+  )(["migration", action, "config-split", "--json"]);
 }

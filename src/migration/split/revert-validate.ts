@@ -11,6 +11,7 @@ import {
   loadValidatedLedger,
   type RevertValidationFailure,
   revertValidationFail,
+  validateChildRowAncestors,
   validateChildRowConfinement,
   validateRootRowConfinement,
   validateStagingEntries,
@@ -353,7 +354,16 @@ function validateChildRows(
   homeConfig: string,
   childRoot: string,
   checkoutConfig: string,
+  allowMissingDestAncestors: boolean,
 ): RevertValidationFailure | null {
+  const ancestorError = validateChildRowAncestors(
+    childRows,
+    homeConfig,
+    childRoot,
+    checkoutConfig,
+    allowMissingDestAncestors,
+  );
+  if (ancestorError !== null) return ancestorError;
   for (const row of childRows) {
     const err = validateSingleChildRow(
       row,
@@ -417,6 +427,7 @@ export function validateConfigSplitRevert(
     homeConfig,
     childRoot,
     checkoutConfig,
+    !childrenInHomeConfig,
   );
   if (childError !== null) return childError;
 

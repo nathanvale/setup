@@ -1,5 +1,5 @@
 import { lstatSync, readFileSync } from "node:fs";
-import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type {
   CheckItemStatus,
@@ -151,13 +151,16 @@ export async function writeAtomicFile(
   content: Buffer | string,
 ): Promise<void> {
   await mkdir(dirname(destination), { recursive: true });
+  const existing = lstatOrNull(destination);
+  const mode = existing?.isFile() ? existing.mode & 0o777 : 0o600;
   const tempPath = `${destination}.setup-tmp`;
   try {
     await unlink(tempPath);
   } catch (error) {
     if (!isMissingError(error)) throw error;
   }
-  await writeFile(tempPath, content);
+  await writeFile(tempPath, content, { mode });
+  await chmod(tempPath, mode);
   await rename(tempPath, destination);
 }
 

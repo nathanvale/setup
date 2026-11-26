@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -304,6 +305,58 @@ describe("owned settings keys and hooks (AC-05)", () => {
         },
       });
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  for (const expectedMode of [0o600, 0o640, 0o644] as const) {
+    test(`keeps existing settings.json permissions (${expectedMode.toString(8).padStart(4, "0")}) under umask 0022 when install changes an owned key`, () => {
+      const root = testFolder("owned-keys-mode-");
+      const previousUmask = process.umask(0o022);
+      try {
+        const { home, env } = makeOwnedKeyFixtureEnv(root);
+        const claudeSettingsPath = join(home, ".claude", "settings.json");
+        mkdirSync(join(home, ".claude"), { recursive: true });
+        writeFileSync(
+          claudeSettingsPath,
+          `${JSON.stringify({ env: { SECRET_TOKEN: "demo" } }, null, 2)}\n`,
+        );
+        chmodSync(claudeSettingsPath, expectedMode);
+
+        const installed = runSetupCli(
+          ["install", "--profile", "desktop", "--json"],
+          env,
+        );
+        expect({
+          exitCode: installed.exitCode,
+          stderr: installed.stderr,
+        }).toEqual({ exitCode: 0, stderr: "" });
+        expect(lstatSync(claudeSettingsPath).mode & 0o777).toBe(expectedMode);
+      } finally {
+        process.umask(previousUmask);
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test("creates missing settings.json with mode 0600 under umask 0022", () => {
+    const root = testFolder("owned-keys-create-mode-");
+    const previousUmask = process.umask(0o022);
+    try {
+      const { home, env } = makeOwnedKeyFixtureEnv(root);
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({
+        exitCode: installed.exitCode,
+        stderr: installed.stderr,
+      }).toEqual({ exitCode: 0, stderr: "" });
+
+      const claudeSettingsPath = join(home, ".claude", "settings.json");
+      expect(lstatSync(claudeSettingsPath).mode & 0o777).toBe(0o600);
+    } finally {
+      process.umask(previousUmask);
       rmSync(root, { recursive: true, force: true });
     }
   });

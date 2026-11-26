@@ -54,7 +54,7 @@ function statMetadata(
       : "other";
   const base: Record<string, unknown> = {
     kind,
-    linkTarget: kind === "symlink" ? null : null,
+    linkTarget: null,
     mode: Number(stat.mode & 0o7777n),
     owner: `${stat.uid}:${stat.gid}`,
     inode: stat.ino.toString(),
@@ -264,11 +264,43 @@ describe("migration harness-cutover boundaries and revert recovery (AC-03)", () 
   }
 
   test("interrupted revert after each revert step for prior link resumes and finishes on second revert", () => {
-    for (const step of ["after-link-tmp", "after-link-rename"] as const) {
+    for (const step of [
+      "after-tmp-unlink",
+      "after-link-tmp",
+      "after-link-rename",
+    ] as const) {
       const fx = createHarnessCutoverFixture(`setup-hc-int-link-${step}-`);
       cleanupPaths.push(fx.root);
       const before = captureFingerprint(fx.home);
-      expect(runHarnessMigration(fx, "apply").exitCode).toBe(0);
+      if (step === "after-tmp-unlink") {
+        const dest = join(fx.home, ".claude", "CLAUDE.md");
+        const origTarget = join(
+          fx.checkout,
+          "config",
+          "agents",
+          "claude",
+          "CLAUDE.md",
+        );
+        const ledgerDir = join(
+          fx.stateHome,
+          "setup",
+          "migration",
+          "harness-cutover-int-link-tmp",
+        );
+        writeFileSync(`${dest}.setup-tmp`, "# New pointer\n", { mode: 0o600 });
+        writeLedger(ledgerDir, [
+          {
+            step: "harness-cutover",
+            action: "file",
+            destination: dest,
+            before: { ...statMetadata(dest), linkTarget: origTarget },
+            after: missingMetadata(),
+            state: "started",
+          },
+        ]);
+      } else {
+        expect(runHarnessMigration(fx, "apply").exitCode).toBe(0);
+      }
 
       const crashed = runCrashRevertWorker(fx, `symlink:${step}`);
       expect(crashed.exitCode).toBe(99);
@@ -375,6 +407,7 @@ describe("migration harness-cutover boundaries and revert recovery (AC-03)", () 
     expect(ledgerDir).not.toBeNull();
     if (ledgerDir === null) throw new Error("Missing ledger dir.");
     const rows = readLedgerRows(ledgerDir);
+    expect(rows.length).toBe(5);
     expect(rows.every((row) => row.state === "done")).toBe(true);
   });
 

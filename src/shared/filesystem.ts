@@ -22,7 +22,7 @@ import {
   resolveProfile,
 } from "../install/rules.ts";
 
-function isMissingError(error: unknown): boolean {
+export function isMissingError(error: unknown): boolean {
   const code: unknown = Reflect.get(Object(error), "code");
   return code === "ENOENT" || code === "ENOTDIR";
 }

@@ -6,7 +6,8 @@ export type ScanFindingKind =
   | "path-entry"
   | "crontab"
   | "route-unresolved"
-  | "route-old-checkout";
+  | "route-old-checkout"
+  | "unreadable";
 
 export type ScanFinding = {
   readonly kind: ScanFindingKind;
@@ -30,7 +31,7 @@ export type ArchiveGateEvaluation = {
 };
 
 export type RouteIssue = {
-  readonly kind: "route-unresolved" | "route-old-checkout";
+  readonly kind: "route-unresolved" | "route-old-checkout" | "unreadable";
   readonly file: string;
   readonly route: string;
   readonly line: number;

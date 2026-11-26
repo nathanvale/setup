@@ -19,7 +19,10 @@ export type ScanFixture = {
 
 export function createScanFixture(
   prefix: string,
-  options?: { readonly crontabOutput?: string },
+  options?: {
+    readonly crontabOutput?: string;
+    readonly crontabScript?: string;
+  },
 ): ScanFixture {
   const root = testFolder(prefix);
   const home = join(root, "home");
@@ -42,9 +45,11 @@ export function createScanFixture(
   writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
 
   const crontabBody =
-    options?.crontabOutput === undefined
-      ? "#!/bin/sh\nexit 0\n"
-      : `#!/bin/sh\nprintf '%s\\n' '${options.crontabOutput.replaceAll("'", "'\\''")}'\nexit 0\n`;
+    options?.crontabScript !== undefined
+      ? options.crontabScript
+      : options?.crontabOutput === undefined
+        ? "#!/bin/sh\nexit 0\n"
+        : `#!/bin/sh\nprintf '%s\\n' '${options.crontabOutput.replaceAll("'", "'\\''")}'\nexit 0\n`;
   const crontabPath = join(binDir, "crontab");
   writeFileSync(crontabPath, crontabBody);
   chmodSync(crontabPath, 0o755);

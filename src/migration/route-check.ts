@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expandHomePath } from "../install/rules.ts";
-import { resolvePathSafely } from "../shared/filesystem.ts";
+import { isMissingError, resolvePathSafely } from "../shared/filesystem.ts";
 import {
   extractBacktickedHomeRoutes,
   isPathInsideRoots,
@@ -38,11 +38,18 @@ function isOldCheckoutRouteText(route: string): boolean {
   );
 }
 
-function readRouteFileContent(resolvedFile: string): string | null {
+type RouteFileRead =
+  | { readonly status: "loaded"; readonly content: string }
+  | { readonly status: "absent" }
+  | { readonly status: "unreadable" };
+
+function readRouteFileContent(resolvedFile: string): RouteFileRead {
   try {
-    return readFileSync(resolvedFile, "utf8");
-  } catch {
-    return null;
+    return { status: "loaded", content: readFileSync(resolvedFile, "utf8") };
+  } catch (error) {
+    return isMissingError(error)
+      ? { status: "absent" }
+      : { status: "unreadable" };
   }
 }
 
@@ -77,12 +84,19 @@ function checkSingleRouteFile(
   const filePath = expandHomePath(template, home);
   if (isSecretPath(filePath)) return;
   const resolvedFile = resolvePathSafely(filePath);
-  if (resolvedFile === null || isSecretPath(resolvedFile)) return;
+  if (resolvedFile === null) {
+    issues.push({
+      kind: "unreadable",
+      file: filePath,
+      route: template,
+      line: 1,
+    });
+    return;
+  }
+  if (isSecretPath(resolvedFile)) return;
 
-  const content = existsSync(resolvedFile)
-    ? readRouteFileContent(resolvedFile)
-    : null;
-  if (content === null) {
+  const read = readRouteFileContent(resolvedFile);
+  if (read.status === "absent") {
     if (requireExisting) {
       issues.push({
         kind: "route-unresolved",
@@ -93,8 +107,17 @@ function checkSingleRouteFile(
     }
     return;
   }
+  if (read.status === "unreadable") {
+    issues.push({
+      kind: "unreadable",
+      file: filePath,
+      route: template,
+      line: 1,
+    });
+    return;
+  }
 
-  for (const { route, line } of extractBacktickedHomeRoutes(content)) {
+  for (const { route, line } of extractBacktickedHomeRoutes(read.content)) {
     const issue = checkRouteEntry(filePath, route, line, home, oldRoots);
     if (issue !== null) issues.push(issue);
   }

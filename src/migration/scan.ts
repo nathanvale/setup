@@ -1,4 +1,4 @@
-import type { commonCauses } from "agent-cli-kernel";
+import type { commonCauses, ProgramResult } from "agent-cli-kernel";
 import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
@@ -8,7 +8,11 @@ import {
   stationWords,
 } from "../shared/causes.ts";
 import type { PathValidator } from "../shared/programs.ts";
-import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
+import {
+  isConfirmedProgramResult,
+  resolveExecutable,
+  runInspectProgram,
+} from "../shared/programs.ts";
 import {
   archiveGateOption,
   evaluateArchiveGate,
@@ -22,7 +26,7 @@ import {
   confirmScanLogAppend,
   inspectScanLogSafety,
 } from "./scan-log.ts";
-import { scanHomeForOldCheckout } from "./scanner.ts";
+import { type CrontabInspection, scanHomeForOldCheckout } from "./scanner.ts";
 
 const unresolvedRepair =
   "Run status to see the scan-log scope and operation id, then check scan-log.jsonl by hand. That scope stays blocked until a qualified close exists.";
@@ -44,6 +48,19 @@ function nonRanScanCause(kind: string) {
     return "DOMAIN_SETUP_SCAN_UNRESOLVED" as const;
   }
   return "DOMAIN_SETUP_SCAN_UNAVAILABLE" as const;
+}
+
+function isNoCrontabResult(ran: ProgramResult): boolean {
+  if (ran.exitCode !== 1) return false;
+  const message = `${ran.stderr}\n${ran.stdout}`.trim();
+  return /^(?:crontab:\s*)?no crontab for\s+\S+$/i.test(message);
+}
+
+function classifyCrontabResult(ran: ProgramResult): CrontabInspection {
+  if (!isConfirmedProgramResult(ran, false)) return { readable: false };
+  if (ran.exitCode === 0) return { readable: true, stdout: ran.stdout };
+  if (isNoCrontabResult(ran)) return { readable: true, stdout: "" };
+  return { readable: false };
 }
 
 function formatFindingsSummary(findings: readonly ScanFinding[]): string {
@@ -190,7 +207,7 @@ export function createMigrationScanCommand(
         );
       }
 
-      let crontabStdout = "";
+      let crontab: CrontabInspection = { readable: true, stdout: "" };
       const crontabPath = resolveExecutable("crontab");
       if (crontabPath !== null) {
         const ran = await runInspectProgram(
@@ -198,9 +215,7 @@ export function createMigrationScanCommand(
           options.validatePath(crontabPath),
           ["-l"],
         );
-        if (ran.exitCode === 0) {
-          crontabStdout = ran.stdout;
-        }
+        crontab = classifyCrontabResult(ran);
       }
 
       const findings = scanHomeForOldCheckout({
@@ -208,7 +223,7 @@ export function createMigrationScanCommand(
         stateRoot: options.stateRoot,
         repoRoot: options.repoRoot,
         pathEnv: process.env.PATH ?? "",
-        crontabStdout,
+        crontab,
       });
       const clean = findings.length === 0;
       const date = melbourneCalendarDay(options.now());

@@ -1,13 +1,6 @@
-import {
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  statSync,
-} from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { resolvePathSafely } from "../shared/filesystem.ts";
+import { isMissingError, resolvePathSafely } from "../shared/filesystem.ts";
 import { checkRouteFiles, computeOldCheckoutRoots } from "./route-check.ts";
 import {
   buildOldCheckoutNeedle,
@@ -20,80 +13,22 @@ import {
   type ScanFinding,
 } from "./rules.ts";
 import {
-  extractShellSourceTargets,
-  joinLogicalShellLines,
+  deepLinkRoots,
+  flatTextDirs,
+  harnessTextFiles,
+  isSecretOrUnresolvedPath,
+  lstatOrNull,
+  readSecretCheckedFile,
+  recursiveTextDirs,
+  shellStartupFiles,
+  skippedLinkWalkDirs,
+  statOrNull,
+} from "./scan-files.ts";
+import {
+  extractShellSourceDirectives,
   resolveShellSourceExpression,
   type ShellSourceDirective,
 } from "./shell-source.ts";
-
-const skippedLinkWalkDirs = new Set([
-  "projects",
-  "cache",
-  "node_modules",
-  "brain",
-  "conversations",
-  "sessions",
-  "file-history",
-  "shell-snapshots",
-  "todos",
-]);
-
-const deepLinkRoots = [
-  ".config",
-  ".claude",
-  ".codex",
-  ".gemini",
-  ".pi",
-  ".agents",
-  ".local/bin",
-  "Library/LaunchAgents",
-  "Library/Application Support/Code/User",
-  "plugins",
-] as const;
-
-const shellStartupFiles = [
-  ".zshenv",
-  ".zprofile",
-  ".zshrc",
-  ".zlogin",
-  ".zlogout",
-  ".bashrc",
-  ".bash_profile",
-  ".profile",
-  ".config/zsh/server.zsh",
-] as const;
-
-const harnessTextFiles = [
-  ".claude/settings.json",
-  ".claude/settings.local.json",
-  ".claude/hooks.json",
-  ".claude/CLAUDE.md",
-  ".claude/plugins/known_marketplaces.json",
-  ".claude/plugins/installed_plugins.json",
-  ".codex/config.toml",
-  ".codex/hooks.json",
-  ".codex/AGENTS.md",
-  ".gemini/settings.json",
-  ".gemini/AGENTS.md",
-  ".gemini/config/hooks.json",
-  ".gemini/config/config.json",
-  ".gemini/config/mcp_config.json",
-  ".pi/agent/AGENTS.md",
-  ".pi/agent/settings.json",
-  ".agents/.skill-lock.json",
-  "Library/Application Support/Code/User/settings.json",
-  "Library/Application Support/Code/User/mcp.json",
-  "Library/Application Support/Code/User/tasks.json",
-  "Library/Application Support/Code/User/keybindings.json",
-] as const;
-
-const recursiveTextDirs = [
-  ".claude/hooks",
-  ".codex/hooks",
-  ".gemini/config/hooks",
-] as const;
-
-const flatTextDirs = [".claude/rules", ".claude/agents"] as const;
 
 type ScanContext = {
   readonly home: string;
@@ -103,26 +38,8 @@ type ScanContext = {
   readonly visitedShellFiles: Set<string>;
 };
 
-function lstatOrNull(pathValue: string) {
-  try {
-    return lstatSync(pathValue);
-  } catch {
-    return null;
-  }
-}
-
-function statOrNull(pathValue: string) {
-  try {
-    return statSync(pathValue);
-  } catch {
-    return null;
-  }
-}
-
-function isSecretOrUnresolvedPath(pathValue: string): boolean {
-  if (isSecretPath(pathValue)) return true;
-  const resolved = resolvePathSafely(pathValue);
-  return resolved === null || isSecretPath(resolved);
+function recordUnreadable(ctx: ScanContext, pathValue: string): void {
+  ctx.findings.push({ kind: "unreadable", path: pathValue, location: null });
 }
 
 function checkSymlink(
@@ -135,7 +52,8 @@ function checkSymlink(
   let raw: string;
   try {
     raw = readlinkSync(pathValue);
-  } catch {
+  } catch (error) {
+    if (!isMissingError(error)) recordUnreadable(ctx, pathValue);
     return;
   }
   const absRaw = isAbsolute(raw)
@@ -166,7 +84,10 @@ function walkLinks(
   let entries: string[];
   try {
     entries = readdirSync(root);
-  } catch {
+  } catch (error) {
+    if (!isMissingError(error) && !isSecretPath(root)) {
+      recordUnreadable(ctx, root);
+    }
     return;
   }
   for (const name of entries) {
@@ -197,42 +118,21 @@ function scanTextLines(
   }
 }
 
-function readResolvedRegularFile(
-  realPath: string,
-): { readonly realPath: string; readonly content: string } | null {
-  const realStat = lstatOrNull(realPath);
-  if (realStat === null || !realStat.isFile()) return null;
-  try {
-    return { realPath, content: readFileSync(realPath, "utf8") };
-  } catch {
-    return null;
-  }
-}
-
-function readUnlinkedSecretCheckedFile(
-  pathValue: string,
-): { readonly realPath: string; readonly content: string } | null {
-  if (lstatOrNull(pathValue) === null || isSecretPath(pathValue)) return null;
-  const realPath = resolvePathSafely(pathValue);
-  if (realPath === null || isSecretPath(realPath)) return null;
-  return readResolvedRegularFile(realPath);
-}
-
-function readSafeRegularFile(
-  ctx: ScanContext,
-  pathValue: string,
-): { readonly realPath: string; readonly content: string } | null {
-  if (lstatOrNull(pathValue) === null || isSecretPath(pathValue)) return null;
-  const realPath = resolvePathSafely(pathValue);
-  if (realPath !== null && isSecretPath(realPath)) return null;
-  checkSymlink(ctx, pathValue, "link");
-  if (realPath === null) return null;
-  return readResolvedRegularFile(realPath);
+function readSafeRegularFile(ctx: ScanContext, pathValue: string) {
+  return readSecretCheckedFile(pathValue, (target) => {
+    checkSymlink(ctx, target, "link");
+  });
 }
 
 function checkTextFile(ctx: ScanContext, pathValue: string): void {
   const loaded = readSafeRegularFile(ctx, pathValue);
-  if (loaded !== null) scanTextLines(ctx, pathValue, loaded.content);
+  if (loaded.status === "unreadable") {
+    recordUnreadable(ctx, pathValue);
+    return;
+  }
+  if (loaded.status === "loaded") {
+    scanTextLines(ctx, pathValue, loaded.content);
+  }
 }
 
 function resolveRelativeSourcePath(
@@ -257,23 +157,51 @@ function recordLineFinding(
   });
 }
 
+function isDirectiveGuardedForTarget(
+  directive: ShellSourceDirective,
+  targetPath: string,
+  fromFile: string,
+  home: string,
+): boolean {
+  for (const guardedRaw of directive.guardedTargets) {
+    if (guardedRaw === directive.rawTarget) return true;
+    const expanded = resolveShellSourceExpression(guardedRaw, home);
+    if (expanded.unresolved) continue;
+    if (resolveRelativeSourcePath(expanded.resolved, fromFile) === targetPath) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function followSingleShellDirective(
   ctx: ScanContext,
   filePath: string,
   directive: ShellSourceDirective,
-  lineNumber: number,
 ): void {
   const expanded = resolveShellSourceExpression(directive.rawTarget, ctx.home);
   if (expanded.unresolved) {
-    recordLineFinding(ctx, "unresolved-source", filePath, lineNumber);
+    recordLineFinding(ctx, "unresolved-source", filePath, directive.lineNumber);
     return;
   }
   const targetPath = resolveRelativeSourcePath(expanded.resolved, filePath);
+  const guarded = isDirectiveGuardedForTarget(
+    directive,
+    targetPath,
+    filePath,
+    ctx.home,
+  );
   if (isSecretPath(targetPath)) return;
   const resolvedTarget = resolvePathSafely(targetPath);
   if (resolvedTarget === null) {
-    if (!directive.guarded)
-      recordLineFinding(ctx, "unresolved-source", filePath, lineNumber);
+    if (!guarded) {
+      recordLineFinding(
+        ctx,
+        "unresolved-source",
+        filePath,
+        directive.lineNumber,
+      );
+    }
     return;
   }
   if (isSecretPath(resolvedTarget)) return;
@@ -282,13 +210,23 @@ function followSingleShellDirective(
     isPathInsideRoots(targetPath, ctx.oldRoots) ||
     isPathInsideRoots(resolvedTarget, ctx.oldRoots)
   ) {
-    recordLineFinding(ctx, "mentions", filePath, lineNumber);
+    recordLineFinding(ctx, "mentions", filePath, directive.lineNumber);
     return;
   }
   const loaded = readSafeRegularFile(ctx, targetPath);
-  if (loaded === null) {
-    if (!directive.guarded)
-      recordLineFinding(ctx, "unresolved-source", filePath, lineNumber);
+  if (loaded.status === "unreadable") {
+    recordUnreadable(ctx, targetPath);
+    return;
+  }
+  if (loaded.status !== "loaded") {
+    if (!guarded && loaded.status === "absent") {
+      recordLineFinding(
+        ctx,
+        "unresolved-source",
+        filePath,
+        directive.lineNumber,
+      );
+    }
     return;
   }
   scanLoadedShellFile(ctx, targetPath, loaded);
@@ -302,25 +240,24 @@ function scanLoadedShellFile(
   if (ctx.visitedShellFiles.has(loaded.realPath)) return;
   ctx.visitedShellFiles.add(loaded.realPath);
   scanTextLines(ctx, filePath, loaded.content);
-  for (const logicalLine of joinLogicalShellLines(loaded.content)) {
-    for (const directive of extractShellSourceTargets(logicalLine.text)) {
-      followSingleShellDirective(
-        ctx,
-        filePath,
-        directive,
-        logicalLine.lineNumber,
-      );
-    }
+  for (const directive of extractShellSourceDirectives(loaded.content)) {
+    followSingleShellDirective(ctx, filePath, directive);
   }
 }
 
 function scanShellFileRecursive(ctx: ScanContext, filePath: string): void {
   const loaded = readSafeRegularFile(ctx, filePath);
-  if (loaded === null) return;
-  scanLoadedShellFile(ctx, filePath, loaded);
+  if (loaded.status === "unreadable") {
+    recordUnreadable(ctx, filePath);
+    return;
+  }
+  if (loaded.status === "loaded") {
+    scanLoadedShellFile(ctx, filePath, loaded);
+  }
 }
 
 function collectFilesInDirectory(
+  ctx: ScanContext,
   dirPath: string,
   recursive: boolean,
   suffixFilter: string | null,
@@ -329,7 +266,10 @@ function collectFilesInDirectory(
   let entries: string[];
   try {
     entries = readdirSync(dirPath);
-  } catch {
+  } catch (error) {
+    if (!isMissingError(error) && !isSecretPath(dirPath)) {
+      recordUnreadable(ctx, dirPath);
+    }
     return;
   }
   for (const name of entries) {
@@ -337,7 +277,9 @@ function collectFilesInDirectory(
     const stat = lstatOrNull(full);
     if (stat === null) continue;
     if (stat.isDirectory()) {
-      if (recursive) collectFilesInDirectory(full, true, suffixFilter, out);
+      if (recursive) {
+        collectFilesInDirectory(ctx, full, true, suffixFilter, out);
+      }
       continue;
     }
     if (suffixFilter === null || name.endsWith(suffixFilter)) out.push(full);
@@ -351,8 +293,12 @@ function scanSingleLedgerEntry(ctx: ScanContext, entryPath: string): void {
   const ledgerPath = stat.isDirectory()
     ? join(entryPath, "ledger.jsonl")
     : entryPath;
-  const loaded = readUnlinkedSecretCheckedFile(ledgerPath);
-  if (loaded === null) return;
+  const loaded = readSecretCheckedFile(ledgerPath);
+  if (loaded.status === "unreadable") {
+    recordUnreadable(ctx, ledgerPath);
+    return;
+  }
+  if (loaded.status !== "loaded") return;
   for (const line of loaded.content.split("\n")) {
     const dest = extractLedgerDestination(line);
     if (dest !== null) checkSymlink(ctx, dest, "inventory-link");
@@ -365,7 +311,8 @@ function scanMigrationLedgers(ctx: ScanContext, stateRoot: string): void {
   let entries: string[];
   try {
     entries = readdirSync(migrationDir);
-  } catch {
+  } catch (error) {
+    if (!isMissingError(error)) recordUnreadable(ctx, migrationDir);
     return;
   }
   for (const name of entries) {
@@ -376,7 +323,11 @@ function scanMigrationLedgers(ctx: ScanContext, stateRoot: string): void {
 function scanClaudeJson(ctx: ScanContext): void {
   const claudeJsonPath = join(ctx.home, ".claude.json");
   const loaded = readSafeRegularFile(ctx, claudeJsonPath);
-  if (loaded === null) return;
+  if (loaded.status === "unreadable") {
+    recordUnreadable(ctx, claudeJsonPath);
+    return;
+  }
+  if (loaded.status !== "loaded") return;
   let parsed: unknown;
   try {
     parsed = JSON.parse(loaded.content);
@@ -409,9 +360,13 @@ function scanPathEntries(ctx: ScanContext, pathEnv: string): void {
   }
 }
 
-function scanCrontab(ctx: ScanContext, crontabStdout: string): void {
-  if (crontabStdout.length === 0) return;
-  const lines = crontabStdout.split("\n");
+function scanCrontab(ctx: ScanContext, crontab: CrontabInspection): void {
+  if (!crontab.readable) {
+    recordUnreadable(ctx, "user crontab");
+    return;
+  }
+  if (crontab.stdout.length === 0) return;
+  const lines = crontab.stdout.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     if (ctx.needle.test(lines[index] ?? "")) {
       recordLineFinding(ctx, "crontab", "user crontab", index + 1);
@@ -426,12 +381,16 @@ function loadRouteFileTemplates(repoRoot: string): readonly string[] {
     .routeFiles;
 }
 
+export type CrontabInspection =
+  | { readonly readable: true; readonly stdout: string }
+  | { readonly readable: false };
+
 export type ScanHomeOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly repoRoot: string;
   readonly pathEnv: string;
-  readonly crontabStdout: string;
+  readonly crontab: CrontabInspection;
 };
 
 export function scanHomeForOldCheckout(
@@ -462,12 +421,25 @@ export function scanHomeForOldCheckout(
 
   const globbedFiles: string[] = [];
   for (const rel of flatTextDirs) {
-    collectFilesInDirectory(join(options.home, rel), false, null, globbedFiles);
+    collectFilesInDirectory(
+      ctx,
+      join(options.home, rel),
+      false,
+      null,
+      globbedFiles,
+    );
   }
   for (const rel of recursiveTextDirs) {
-    collectFilesInDirectory(join(options.home, rel), true, null, globbedFiles);
+    collectFilesInDirectory(
+      ctx,
+      join(options.home, rel),
+      true,
+      null,
+      globbedFiles,
+    );
   }
   collectFilesInDirectory(
+    ctx,
     join(options.home, "Library/LaunchAgents"),
     false,
     ".plist",
@@ -477,7 +449,7 @@ export function scanHomeForOldCheckout(
 
   scanClaudeJson(ctx);
   scanPathEntries(ctx, options.pathEnv);
-  scanCrontab(ctx, options.crontabStdout);
+  scanCrontab(ctx, options.crontab);
 
   for (const issue of checkRouteFiles(
     loadRouteFileTemplates(options.repoRoot),
@@ -487,7 +459,8 @@ export function scanHomeForOldCheckout(
     ctx.findings.push({
       kind: issue.kind,
       path: issue.file,
-      location: `line ${String(issue.line)}`,
+      location:
+        issue.kind === "unreadable" ? null : `line ${String(issue.line)}`,
     });
   }
 

@@ -4,6 +4,18 @@
 
 A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. For each entry it records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (matched on both the original path and the resolved path) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. All other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in options rather than defaults.
 
+## Harness
+
+One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
+
+## Harness destination
+
+Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
+
+## Instruction pointer
+
+A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer instructs its harness to read `$HOME/code/agent-home/startup.md` and then `$HOME/code/wiki-personal/startup.md`, stopping with the exact path if either is missing or unreadable.
+
 ## Ledger
 
 An append-only JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.

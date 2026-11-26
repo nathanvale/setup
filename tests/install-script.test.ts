@@ -74,10 +74,10 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
   */SHASUMS256.txt)
-    printf '%s  ./mise-v2026.9.10-macos-arm64.tar.gz\\n' "${tarballSha256}" > "$out"
-    printf '%s  ./mise-v2026.9.10-macos-x64.tar.gz\\n' "${tarballSha256}" >> "$out"
-    printf '%s  ./mise-v2026.9.10-linux-arm64.tar.gz\\n' "${tarballSha256}" >> "$out"
-    printf '%s  ./mise-v2026.9.10-linux-x64.tar.gz\\n' "${tarballSha256}" >> "$out"
+    printf '%s  ./mise-v2026.11.13-macos-arm64.tar.gz\\n' "${tarballSha256}" > "$out"
+    printf '%s  ./mise-v2026.11.13-macos-x64.tar.gz\\n' "${tarballSha256}" >> "$out"
+    printf '%s  ./mise-v2026.11.13-linux-arm64.tar.gz\\n' "${tarballSha256}" >> "$out"
+    printf '%s  ./mise-v2026.11.13-linux-x64.tar.gz\\n' "${tarballSha256}" >> "$out"
     ;;
   *.tar.gz)
     cp "${tarballPath}" "$out"

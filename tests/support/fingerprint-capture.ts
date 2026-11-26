@@ -7,10 +7,10 @@ import {
   readlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { secretPathPattern } from "../../src/migration/rules.ts";
 import { resolvePathSafely } from "../../src/shared/filesystem.ts";
 
-export const secretPathPattern =
-  /(^|\/)(\.env[^/]*|op|hosts\.yml|gcloud|.*\.keychain(-db)?)(\/|$)/;
+export { secretPathPattern };
 
 export type FingerprintEntryKind =
   | "file"

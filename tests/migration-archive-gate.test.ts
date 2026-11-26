@@ -142,7 +142,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
 
       writeFileSync(
         startupPath,
-        "Mac storage: read `$HOME/code/dotfiles/docs/mac/storage.md`.\n",
+        "Mac storage: read `$HOME/code/dotfiles/docs/mac/storage.md#section`.\n",
       );
       const redWhilePresent = runSetupCli(
         ["migration", "scan", "--json"],

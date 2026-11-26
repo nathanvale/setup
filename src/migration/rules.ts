@@ -51,7 +51,7 @@ export const oldCheckoutRelativeDirs = [
   "code/dotfiles-graveyard",
 ] as const;
 
-const secretPathPattern =
+export const secretPathPattern =
   /(^|\/)(\.env[^/]*|op|hosts\.yml|gcloud|.*\.keychain(-db)?)(\/|$)/;
 
 const melbourneTimeZone = "Australia/Melbourne";
@@ -114,7 +114,7 @@ export function extractBacktickedHomeRoutes(
   const results: { readonly route: string; readonly line: number }[] = [];
   const seen = new Set<string>();
   const lines = content.split("\n");
-  const routePattern = /`((?:\$HOME|~)\/[^`#\s]+)`/g;
+  const routePattern = /`((?:\$HOME|~)\/[^`#\s]+)(?:#[^`\s]*)?`/g;
   for (let index = 0; index < lines.length; index += 1) {
     const lineText = lines[index] ?? "";
     for (const match of lineText.matchAll(routePattern)) {

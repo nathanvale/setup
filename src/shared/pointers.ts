@@ -53,23 +53,34 @@ export function findLinkedPathInHome(
   return null;
 }
 
-export function findLinkedHarnessDestinations(
-  entries: readonly PointerEntry[],
+export function collectLinkedDestinations<
+  Entry extends { readonly destination: string },
+  Result,
+>(
+  entries: readonly Entry[],
   home: string,
-): readonly LinkedHarnessDestination[] {
-  const linked: LinkedHarnessDestination[] = [];
+  build: (entry: Entry, linkedPath: string) => Result,
+): readonly Result[] {
+  const linked: Result[] = [];
   for (const entry of entries) {
     const destination = expandHomePath(entry.destination, home);
     const linkedPath = findLinkedPathInHome(destination, home);
     if (linkedPath !== null) {
-      linked.push({
-        harness: entry.harness,
-        destination: entry.destination,
-        linkedPath,
-      });
+      linked.push(build(entry, linkedPath));
     }
   }
   return linked;
+}
+
+export function findLinkedHarnessDestinations(
+  entries: readonly PointerEntry[],
+  home: string,
+): readonly LinkedHarnessDestination[] {
+  return collectLinkedDestinations(entries, home, (entry, linkedPath) => ({
+    harness: entry.harness,
+    destination: entry.destination,
+    linkedPath,
+  }));
 }
 
 function isConflictingSegment(

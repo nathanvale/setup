@@ -80,6 +80,10 @@ A startup Markdown file listed in `migration.json` (such as `$HOME/code/wiki-per
 
 The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode `0600`) written by `setup migration scan`. Each run appends one `{ date, clean, findings }` line dated by the Australia/Melbourne calendar day.
 
+## Seed
+
+A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper). On `setup install`, a seed is copied once when its destination is missing—preserving modes through a temporary sibling and rename—and never overwritten or symlinked afterward. `setup check` reports each seed as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied.
+
 ## Shell layer
 
 The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, and mise configuration). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.

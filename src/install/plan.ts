@@ -33,15 +33,16 @@ export function createPlanCommand(options: PlanCommandOptions) {
     },
     capabilities: {},
     run: (input, context) => {
-      const { profile, activeLinks } = loadProfilePlan(
+      const { profile, activeLinks, activeSeeds } = loadProfilePlan(
         options.repoRoot,
         input["--profile"],
         options.platform,
       );
       const steps = plannedStepsForProfile(profile);
-      const { items, pointers, ownedKeys } = inspectProfileItems({
+      const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,
         activeLinks,
+        activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
       });
@@ -51,11 +52,12 @@ export function createPlanCommand(options: PlanCommandOptions) {
           causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
         },
         {
-          message: `Planned ${profile} install (${String(items.length)} links, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files).`,
+          message: `Planned ${profile} install (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files).`,
           data: {
             profile,
             steps,
             items,
+            seeds,
             pointers,
             ownedKeys,
           },

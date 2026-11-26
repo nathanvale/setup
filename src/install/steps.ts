@@ -36,6 +36,12 @@ import {
   resolveExecutable,
   runDomainProgram,
 } from "../shared/programs.ts";
+import {
+  applySeedEntry,
+  findConflictingSeedAncestors,
+  findLinkedSeedDestinations,
+  inspectSeedEntries,
+} from "../shared/seeds.ts";
 import type {
   CheckItemResult,
   InstallItemStatus,
@@ -47,6 +53,9 @@ import type {
   PointerEntry,
   PointerInstallResult,
   Profile,
+  SeedCheckResult,
+  SeedEntry,
+  SeedInstallResult,
 } from "./rules.ts";
 import {
   expandHomePath,
@@ -155,6 +164,17 @@ export async function applyPointersStep(
   }
 }
 
+export async function applySeedsStep(
+  activeSeeds: readonly SeedEntry[],
+  home: string,
+  repoRoot: string,
+  appliedSeeds: SeedInstallResult[],
+): Promise<void> {
+  for (const entry of activeSeeds) {
+    appliedSeeds.push(await applySeedEntry(entry, home, repoRoot));
+  }
+}
+
 export async function applyOwnedKeysStep(
   ownedKeySpecs: readonly OwnedKeyFileSpec[],
   home: string,
@@ -199,10 +219,12 @@ function findMissingTools(
 export function inspectProfileItems(params: {
   readonly profile: Profile;
   readonly activeLinks: readonly LinkEntry[];
+  readonly activeSeeds: readonly SeedEntry[];
   readonly home: string;
   readonly repoRoot: string;
 }): {
   readonly items: readonly CheckItemResult[];
+  readonly seeds: readonly SeedCheckResult[];
   readonly pointers: readonly PointerCheckResult[];
   readonly ownedKeys: readonly OwnedKeyCheckResult[];
 } {
@@ -211,6 +233,7 @@ export function inspectProfileItems(params: {
     params.home,
     params.repoRoot,
   );
+  const seeds = inspectSeedEntries(params.activeSeeds, params.home);
   const pointers = inspectPointerEntries(
     pointersForProfile(params.profile),
     params.home,
@@ -228,7 +251,7 @@ export function inspectProfileItems(params: {
     );
   }
   const ownedKeys = inspectOwnedKeyEntries(loadedOwnedKeys.specs, params.home);
-  return { items, pointers, ownedKeys };
+  return { items, seeds, pointers, ownedKeys };
 }
 
 export function toolFailed(tools: ToolsStepOutcome): boolean {
@@ -310,15 +333,18 @@ export function buildInstallSuccessPayload(params: {
   readonly tools: ToolsStepOutcome;
   readonly misePath: string | null;
   readonly appliedItems: readonly InstallItemResult[];
+  readonly appliedSeeds: readonly SeedInstallResult[];
   readonly appliedPointers: readonly PointerInstallResult[];
   readonly appliedOwnedKeys: readonly OwnedKeyInstallResult[];
 }) {
   const changedCount =
     params.appliedItems.filter((item) => item.changed).length +
+    params.appliedSeeds.filter((item) => item.changed).length +
     params.appliedPointers.filter((item) => item.changed).length +
     params.appliedOwnedKeys.filter((item) => item.changed).length;
   const unchangedCount =
     params.appliedItems.length +
+    params.appliedSeeds.length +
     params.appliedPointers.length +
     params.appliedOwnedKeys.length -
     changedCount;
@@ -336,6 +362,7 @@ export function buildInstallSuccessPayload(params: {
       exitCode: params.tools.miseExitCode,
     },
     items: params.appliedItems,
+    seeds: params.appliedSeeds,
     pointers: params.appliedPointers,
     ownedKeys: params.appliedOwnedKeys,
   };
@@ -348,6 +375,7 @@ export type InstallPreflightRefusal = {
     | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
     | "DOMAIN_SETUP_OWNED_KEY_INVALID"
     | "DOMAIN_SETUP_HARNESS_LINKED"
+    | "DOMAIN_SETUP_SEED_LINKED"
     | "DOMAIN_SETUP_INSTALL_CONFLICT"
     | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
     | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
@@ -369,8 +397,10 @@ export function runInstallPreflight(params: {
   readonly home: string;
   readonly stateRoot: string;
   readonly activeLinks: readonly LinkEntry[];
+  readonly activeSeeds: readonly SeedEntry[];
 }): InstallPreflightRefusal | InstallPreflightReady {
-  const { profile, repoRoot, home, stateRoot, activeLinks } = params;
+  const { profile, repoRoot, home, stateRoot, activeLinks, activeSeeds } =
+    params;
   if (hasOldCheckout(home) && !hasDoneLayerCutoverLedger(stateRoot)) {
     return {
       ok: false,
@@ -416,8 +446,19 @@ export function runInstallPreflight(params: {
     };
   }
 
+  const linkedSeeds = findLinkedSeedDestinations(activeSeeds, home);
+  if (linkedSeeds.length > 0) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_SEED_LINKED",
+      message: `Refused: ${String(linkedSeeds.length)} seed destination(s) or ancestor(s) are symlinks.`,
+      data: { profile, linkedSeeds },
+    };
+  }
+
   const conflicts = [
     ...findConflictingRealPaths(activeLinks, home),
+    ...findConflictingSeedAncestors(activeSeeds, home),
     ...findConflictingPointerPaths(activePointers, home),
     ...findConflictingOwnedKeyPaths(ownedKeySpecs, home),
   ];

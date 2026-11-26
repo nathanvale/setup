@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "seeds": [
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Documents/superwhisper",
+      "source": "config/superwhisper"
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import type {
   InstallItemStatus,
   LinkEntry,
   Profile,
+  SeedEntry,
 } from "../install/rules.ts";
 import {
   expandHomePath,
@@ -20,7 +21,9 @@ import {
   linksForProfile,
   parseLinkMap,
   resolveProfile,
+  seedsForProfile,
 } from "../install/rules.ts";
+import { readSeedMapFile } from "./seeds.ts";
 
 export function isMissingError(error: unknown): boolean {
   const code: unknown = Reflect.get(Object(error), "code");
@@ -64,6 +67,7 @@ export function hasDoneLayerCutoverLedger(stateRoot: string): boolean {
 export type ProfilePlanContext = {
   readonly profile: Profile;
   readonly activeLinks: readonly LinkEntry[];
+  readonly activeSeeds: readonly SeedEntry[];
   readonly brewfilePath: string;
 };
 
@@ -78,8 +82,9 @@ export function loadProfilePlan(
 ): ProfilePlanContext {
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
+  const activeSeeds = seedsForProfile(readSeedMapFile(repoRoot), profile);
   const brewfilePath = brewfilePathForRepo(repoRoot);
-  return { profile, activeLinks, brewfilePath };
+  return { profile, activeLinks, activeSeeds, brewfilePath };
 }
 
 function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {

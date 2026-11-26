@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import type {
   ProgramRequest,
   ProgramResult,
@@ -14,6 +15,15 @@ export const installToolsTimeoutMilliseconds = 7_200_000;
 const defaultOutputLimitBytes = 65_536;
 export const installToolsOutputLimitBytes = 8_388_608;
 const defaultShutdownMilliseconds = 2_000;
+
+const gitRepositoryLocationEnvVars = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+] as const;
 
 export function resolveExecutable(name: string): string | null {
   return Bun.which(name, { PATH: process.env.PATH ?? "" });
@@ -61,6 +71,48 @@ function resolveEnvCommand(
   };
 }
 
+function assertNotGitExecutable(executable: ExecutablePath): void {
+  if (basename(executable) === "git") {
+    throw new Error("git must be invoked through runGitInspect.");
+  }
+}
+
+function buildGitInspectEnvArgs(
+  gitExecutable: ExecutablePath,
+  args: readonly string[],
+): readonly string[] {
+  return [
+    ...gitRepositoryLocationEnvVars.flatMap((name) => ["-u", name]),
+    "GIT_OPTIONAL_LOCKS=0",
+    gitExecutable,
+    "--no-optional-locks",
+    ...args,
+  ];
+}
+
+export function runGitInspect(params: {
+  readonly programs: ProgramsCapability;
+  readonly gitPath: string;
+  readonly args: readonly string[];
+  readonly validatePath: PathValidator;
+}): Promise<ProgramResult> {
+  const envBinary = resolveExecutable("env");
+  if (envBinary === null) {
+    throw new Error(
+      "env is not available on PATH to run git with an isolated environment.",
+    );
+  }
+  const envExecutable = params.validatePath(envBinary);
+  const gitExecutable = params.validatePath(params.gitPath);
+  return params.programs.inspect({
+    executable: envExecutable,
+    args: buildGitInspectEnvArgs(gitExecutable, params.args),
+    timeoutMilliseconds: defaultTimeoutMilliseconds,
+    outputLimitBytes: defaultOutputLimitBytes,
+    shutdownMilliseconds: defaultShutdownMilliseconds,
+  });
+}
+
 export function runInspectProgram(
   programs: ProgramsCapability,
   executable: ExecutablePath,
@@ -69,6 +121,7 @@ export function runInspectProgram(
   validatePath?: PathValidator,
   input?: Uint8Array,
 ): Promise<ProgramResult> {
+  assertNotGitExecutable(executable);
   const resolved = resolveEnvCommand(
     executable,
     args,
@@ -96,6 +149,7 @@ export function runDomainProgram<Effect extends string>(
   input?: Uint8Array,
   outputLimitBytes: number = defaultOutputLimitBytes,
 ): Promise<ProgramResult> {
+  assertNotGitExecutable(executable);
   const resolved = resolveEnvCommand(
     executable,
     args,

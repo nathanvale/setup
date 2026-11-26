@@ -7,9 +7,7 @@ import {
   verifyConfinedDirectory,
 } from "./codex-path-confinement.ts";
 import type { PathValidator } from "./programs.ts";
-import { runInspectProgram } from "./programs.ts";
-
-export const gitNoOptionalLocksEnv = { GIT_OPTIONAL_LOCKS: "0" } as const;
+import { runGitInspect } from "./programs.ts";
 
 const hashBatchSize = 100;
 
@@ -75,13 +73,12 @@ async function readTrackedTree(params: {
   | { readonly ok: true; readonly tree: TrackedTree }
   | { readonly ok: false; readonly reason: string }
 > {
-  let listed: Awaited<ReturnType<typeof runInspectProgram>>;
+  let listed: Awaited<ReturnType<typeof runGitInspect>>;
   try {
-    listed = await runInspectProgram(
-      params.programs,
-      params.validatePath(params.gitPath),
-      [
-        "--no-optional-locks",
+    listed = await runGitInspect({
+      programs: params.programs,
+      gitPath: params.gitPath,
+      args: [
         "-C",
         params.realClonePath,
         "ls-tree",
@@ -91,9 +88,8 @@ async function readTrackedTree(params: {
         "--",
         ".",
       ],
-      gitNoOptionalLocksEnv,
-      params.validatePath,
-    );
+      validatePath: params.validatePath,
+    });
   } catch (error) {
     return {
       ok: false,
@@ -236,13 +232,12 @@ async function hashInstalledFiles(params: {
     const fullPaths = chunk.map((relPath) =>
       join(params.realInstalledPath, ...relPath.split("/")),
     );
-    let hashed: Awaited<ReturnType<typeof runInspectProgram>>;
+    let hashed: Awaited<ReturnType<typeof runGitInspect>>;
     try {
-      hashed = await runInspectProgram(
-        params.programs,
-        params.validatePath(params.gitPath),
-        [
-          "--no-optional-locks",
+      hashed = await runGitInspect({
+        programs: params.programs,
+        gitPath: params.gitPath,
+        args: [
           "-C",
           params.realClonePath,
           "hash-object",
@@ -250,9 +245,8 @@ async function hashInstalledFiles(params: {
           "--",
           ...fullPaths,
         ],
-        gitNoOptionalLocksEnv,
-        params.validatePath,
-      );
+        validatePath: params.validatePath,
+      });
     } catch (error) {
       return {
         ok: false,

@@ -8,7 +8,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { PathValidator } from "../../shared/programs.ts";
-import { resolveExecutable, runInspectProgram } from "../../shared/programs.ts";
+import { resolveExecutable, runGitInspect } from "../../shared/programs.ts";
 import { findStepLedgerDirs } from "../ledger/store.ts";
 import { isMissingFsError } from "../ledger/types.ts";
 
@@ -253,13 +253,12 @@ async function readTrackedConfigPaths(
       detail: "git",
     };
   }
-  const result = await runInspectProgram(programs, validatePath(gitBinary), [
-    "-C",
-    checkout,
-    "ls-files",
-    "-z",
-    "config",
-  ]);
+  const result = await runGitInspect({
+    programs,
+    gitPath: gitBinary,
+    args: ["-C", checkout, "ls-files", "-z", "config"],
+    validatePath,
+  });
   if (result.exitCode !== 0) {
     return {
       ok: false,

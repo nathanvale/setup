@@ -5,10 +5,7 @@ import type { OwnedKeyFileSpec, Profile } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
 import type { CodexHookEntry } from "./codex-app-server.ts";
 import { listCodexMarketplaces, readCodexPlugin } from "./codex-app-server.ts";
-import {
-  gitNoOptionalLocksEnv,
-  verifyInstalledPluginCopy,
-} from "./codex-installed-copy.ts";
+import { verifyInstalledPluginCopy } from "./codex-installed-copy.ts";
 import {
   describeVerificationError,
   lstatOrNull,
@@ -31,7 +28,7 @@ import {
   isConflictingFileDestination,
 } from "./pointers.ts";
 import type { PathValidator } from "./programs.ts";
-import { resolveExecutable, runInspectProgram } from "./programs.ts";
+import { resolveExecutable, runGitInspect } from "./programs.ts";
 
 export const codexConfigManifestSource = "owned-key/codex-config.json";
 const reviewedPluginsSource = "reviewed-plugin.json";
@@ -203,15 +200,14 @@ async function verifyGitCloneCommit(params: {
   | { readonly ok: true; readonly commit: string }
   | { readonly ok: false; readonly reason: string }
 > {
-  let revParse: Awaited<ReturnType<typeof runInspectProgram>>;
+  let revParse: Awaited<ReturnType<typeof runGitInspect>>;
   try {
-    revParse = await runInspectProgram(
-      params.programs,
-      params.validatePath(params.gitPath),
-      ["--no-optional-locks", "-C", params.realClonePath, "rev-parse", "HEAD"],
-      gitNoOptionalLocksEnv,
-      params.validatePath,
-    );
+    revParse = await runGitInspect({
+      programs: params.programs,
+      gitPath: params.gitPath,
+      args: ["-C", params.realClonePath, "rev-parse", "HEAD"],
+      validatePath: params.validatePath,
+    });
   } catch (error) {
     return {
       ok: false,
@@ -231,21 +227,14 @@ async function verifyGitCloneCommit(params: {
       reason: `Commit mismatch: expected ${params.expectedCommit}, actual ${actualCommit}.`,
     };
   }
-  let status: Awaited<ReturnType<typeof runInspectProgram>>;
+  let status: Awaited<ReturnType<typeof runGitInspect>>;
   try {
-    status = await runInspectProgram(
-      params.programs,
-      params.validatePath(params.gitPath),
-      [
-        "--no-optional-locks",
-        "-C",
-        params.realClonePath,
-        "status",
-        "--porcelain",
-      ],
-      gitNoOptionalLocksEnv,
-      params.validatePath,
-    );
+    status = await runGitInspect({
+      programs: params.programs,
+      gitPath: params.gitPath,
+      args: ["-C", params.realClonePath, "status", "--porcelain"],
+      validatePath: params.validatePath,
+    });
   } catch (error) {
     return {
       ok: false,

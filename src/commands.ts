@@ -7,6 +7,11 @@ import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
 import { createMigrationScanCommand } from "./migration/scan.ts";
+import type { BeforeTransactionHook } from "./migration/split/apply.ts";
+import type { ApplyProgressHook } from "./migration/split/executor.ts";
+import { createMigrationCommand } from "./migration/split/migration.ts";
+import { createMigrationPlanCommand } from "./migration/split/plan.ts";
+import type { RevertProgressHook } from "./migration/split/reverter.ts";
 import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
@@ -67,6 +72,9 @@ export type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly platform: string;
+  readonly onMigrationApplyProgress?: ApplyProgressHook;
+  readonly onMigrationRevertProgress?: RevertProgressHook;
+  readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
   readonly now?: () => Date;
   readonly installToolsTimeoutMilliseconds?: number;
 };
@@ -185,6 +193,28 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
   });
 
+  const migrationPlan = createMigrationPlanCommand({
+    home: options.home,
+    stateRoot: options.stateRoot,
+    validatePath,
+  });
+
+  const migration = createMigrationCommand({
+    home: options.home,
+    stateRoot: options.stateRoot,
+    state,
+    validatePath,
+    ...(options.onMigrationApplyProgress === undefined
+      ? {}
+      : { onProgress: options.onMigrationApplyProgress }),
+    ...(options.onMigrationRevertProgress === undefined
+      ? {}
+      : { onRevertProgress: options.onMigrationRevertProgress }),
+    ...(options.onMigrationBeforeTransaction === undefined
+      ? {}
+      : { onBeforeTransaction: options.onMigrationBeforeTransaction }),
+  });
+
   const migrationScan = createMigrationScanCommand({
     repoRoot: options.repoRoot,
     home: options.home,
@@ -196,7 +226,15 @@ export function setupCli(options: SetupCliOptions) {
 
   const contract = contractFor({
     cli: "setup",
-    commands: [status, install, check, plan, migrationScan],
+    commands: [
+      status,
+      install,
+      check,
+      plan,
+      migrationPlan,
+      migration,
+      migrationScan,
+    ],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

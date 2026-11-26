@@ -1,14 +1,10 @@
+import { gitRepositoryLocationEnvVars } from "../../src/shared/programs.ts";
 import { testFolder } from "./test-folder.ts";
 
 const gitMilliseconds = 4_000;
-const repositoryLocation: readonly string[] = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-];
+const repositoryLocation: ReadonlySet<string> = new Set(
+  gitRepositoryLocationEnvVars,
+);
 
 const gitEnv = {
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -29,7 +25,7 @@ export function sanitizedGitEnv(): Record<string, string | undefined> {
   return {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
-        ([name]) => !repositoryLocation.includes(name),
+        ([name]) => !repositoryLocation.has(name),
       ),
     ),
     ...gitEnv,

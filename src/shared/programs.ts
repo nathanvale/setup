@@ -16,7 +16,7 @@ const defaultOutputLimitBytes = 65_536;
 export const installToolsOutputLimitBytes = 8_388_608;
 const defaultShutdownMilliseconds = 2_000;
 
-const gitRepositoryLocationEnvVars = [
+export const gitRepositoryLocationEnvVars = [
   "GIT_DIR",
   "GIT_WORK_TREE",
   "GIT_INDEX_FILE",

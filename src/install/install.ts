@@ -45,6 +45,7 @@ export type InstallCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
@@ -81,12 +82,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     stations: installStations(options.repoRoot),
     run: async (input, context) => {
       const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
-        loadProfilePlan(
-          options.repoRoot,
-          options.home,
-          input["--profile"],
-          options.platform,
-        );
+        loadProfilePlan(options, input["--profile"]);
 
       const preflight = runInstallPreflight({
         profile,
@@ -96,6 +92,9 @@ export function createInstallCommand(options: InstallCommandOptions) {
         activeLinks,
         activeSeeds,
         seedErrors,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
       if (!preflight.ok) {
         if (
@@ -174,6 +173,27 @@ export function createInstallCommand(options: InstallCommandOptions) {
           if (!tools.confirmed || toolFailed(tools)) return;
 
           await transaction.record(
+            "missing-seeds.apply",
+            () =>
+              applySeedsStep({
+                activeSeeds,
+                home: options.home,
+                repoRoot: options.repoRoot,
+                appliedSeeds,
+                ...(options.xdgDataHome === undefined
+                  ? {}
+                  : { xdgDataHome: options.xdgDataHome }),
+                ...(options.onBeforeSeedPublish === undefined
+                  ? {}
+                  : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
+              }),
+            () =>
+              Promise.resolve(
+                allSeedsPresent(activeSeeds, options.home, options.xdgDataHome),
+              ),
+          );
+
+          await transaction.record(
             "links.apply",
             () =>
               applyLinksStep(
@@ -186,19 +206,6 @@ export function createInstallCommand(options: InstallCommandOptions) {
               Promise.resolve(
                 allLinksInPlace(activeLinks, options.home, options.repoRoot),
               ),
-          );
-
-          await transaction.record(
-            "missing-seeds.apply",
-            () =>
-              applySeedsStep(
-                activeSeeds,
-                options.home,
-                options.repoRoot,
-                appliedSeeds,
-                options.onBeforeSeedPublish,
-              ),
-            () => Promise.resolve(allSeedsPresent(activeSeeds, options.home)),
           );
 
           await transaction.record(

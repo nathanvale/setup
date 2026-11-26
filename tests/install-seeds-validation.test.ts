@@ -84,15 +84,19 @@ function runFixtureCli(
   argv: readonly string[],
   env: Readonly<Record<string, string>>,
 ): CliRun {
+  const spawnEnv: Record<string, string | undefined> = {
+    ...process.env,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+    ...env,
+  };
+  if (!Object.hasOwn(env, "XDG_DATA_HOME")) {
+    delete spawnEnv.XDG_DATA_HOME;
+  }
   const child = Bun.spawnSync(
     [process.execPath, "run", join(fixtureRepo, "src/cli.ts"), ...argv],
     {
       cwd: fixtureRepo,
-      env: {
-        ...process.env,
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-        ...env,
-      },
+      env: spawnEnv,
       stdout: "pipe",
       stderr: "pipe",
       timeout: 20_000,
@@ -209,7 +213,7 @@ describe("seed path validation when seeds.json is read (MAG-227)", () => {
           seeds: [
             {
               profiles: ["desktop"],
-              destination: "~/Documents/superwhisper",
+              destination: "$XDG_DATA_HOME/superwhisper",
               source,
             },
           ],

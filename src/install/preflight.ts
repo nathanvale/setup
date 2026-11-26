@@ -76,6 +76,7 @@ export function runInstallPreflight(params: {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly activeLinks: readonly LinkEntry[];
   readonly activeSeeds: readonly SeedEntry[];
   readonly seedErrors: readonly SeedValidationError[];
@@ -85,6 +86,7 @@ export function runInstallPreflight(params: {
     repoRoot,
     home,
     stateRoot,
+    xdgDataHome,
     activeLinks,
     activeSeeds,
     seedErrors,
@@ -143,7 +145,11 @@ export function runInstallPreflight(params: {
     };
   }
 
-  const linkedSeeds = findLinkedSeedDestinations(activeSeeds, home);
+  const linkedSeeds = findLinkedSeedDestinations(
+    activeSeeds,
+    home,
+    xdgDataHome,
+  );
   if (linkedSeeds.length > 0) {
     return {
       ok: false,
@@ -155,7 +161,7 @@ export function runInstallPreflight(params: {
 
   const conflicts = [
     ...findConflictingRealPaths(activeLinks, home),
-    ...findConflictingSeedAncestors(activeSeeds, home),
+    ...findConflictingSeedAncestors(activeSeeds, home, xdgDataHome),
     ...findConflictingPointerPaths(activePointers, home),
     ...findConflictingOwnedKeyPaths(ownedKeySpecs, home),
   ];

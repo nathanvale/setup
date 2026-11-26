@@ -77,16 +77,22 @@ export function brewfilePathForRepo(repoRoot: string): string {
   return resolve(repoRoot, "config", "brew", "Brewfile");
 }
 
+export type ProfilePlanOptions = {
+  readonly repoRoot: string;
+  readonly home: string;
+  readonly platform: string;
+  readonly xdgDataHome?: string;
+};
+
 export function loadProfilePlan(
-  repoRoot: string,
-  home: string,
+  options: ProfilePlanOptions,
   rawProfile: string | undefined,
-  platform: string,
 ): ProfilePlanContext {
+  const { repoRoot, home, platform, xdgDataHome } = options;
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
   const allSeeds = readSeedMapFile(repoRoot);
-  const seedErrors = validateSeedEntries(allSeeds, home, repoRoot);
+  const seedErrors = validateSeedEntries(allSeeds, home, repoRoot, xdgDataHome);
   const activeSeeds = seedsForProfile(allSeeds, profile);
   const brewfilePath = brewfilePathForRepo(repoRoot);
   return { profile, activeLinks, activeSeeds, seedErrors, brewfilePath };

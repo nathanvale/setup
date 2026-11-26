@@ -90,12 +90,16 @@ async function waitForReadyLine(
 }
 
 function spawnPausedInstall(env: Readonly<Record<string, string>>) {
+  const spawnEnv: Record<string, string | undefined> = {
+    ...process.env,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+    ...env,
+  };
+  if (!Object.hasOwn(env, "XDG_DATA_HOME")) {
+    delete spawnEnv.XDG_DATA_HOME;
+  }
   return Bun.spawn([process.execPath, "run", seedPublishPauseWorkerPath], {
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
+    env: spawnEnv,
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
@@ -127,6 +131,7 @@ async function withPausedInstall(
 function expectSeedEnvelope(
   parsed: unknown,
   commandIdentity: "setup.install" | "setup.check",
+  destination: string,
   seed: Readonly<Record<string, unknown>>,
 ): void {
   expect(parsed).toMatchObject({
@@ -135,7 +140,7 @@ function expectSeedEnvelope(
       data: {
         seeds: [
           {
-            destination: "~/Documents/superwhisper",
+            destination,
             source: "config/superwhisper",
             ...seed,
           },
@@ -146,9 +151,10 @@ function expectSeedEnvelope(
 }
 
 describe("seed staging and publish safety (MAG-227)", () => {
-  test("leaves an unrelated ~/Documents/superwhisper.setup-tmp/unrelated.txt untouched during install", async () => {
+  test("leaves an unrelated ~/.local/share/superwhisper.setup-tmp/unrelated.txt untouched during install", async () => {
     await withFixture("seeds-unrelated-tmp-", ({ home, env }) => {
-      const unrelatedDir = join(home, "Documents", "superwhisper.setup-tmp");
+      const sharePath = join(home, ".local", "share");
+      const unrelatedDir = join(sharePath, "superwhisper.setup-tmp");
       const unrelatedFile = join(unrelatedDir, "unrelated.txt");
       mkdirSync(unrelatedDir, { recursive: true });
       writeFileSync(unrelatedFile, "do not delete me\n", "utf8");
@@ -166,23 +172,23 @@ describe("seed staging and publish safety (MAG-227)", () => {
       expect(readFileSync(unrelatedFile, "utf8")).toBe("do not delete me\n");
       expect(
         existsSync(
-          join(home, "Documents", "superwhisper", "settings", "settings.json"),
+          join(sharePath, "superwhisper", "settings", "settings.json"),
         ),
       ).toBe(true);
     });
   });
 
-  test("refuses and writes nothing through the link when ~/Documents is swapped for a symlink while paused, leaving link target and HOME otherwise unchanged", async () => {
+  test("refuses and writes nothing through the link when ~/.local/share is swapped for a symlink while paused, leaving link target and HOME otherwise unchanged", async () => {
     await withFixture("seeds-swap-link-", async ({ root, home, env }) => {
-      const documentsPath = join(home, "Documents");
-      const movedDocumentsPath = join(home, "Documents-relocated");
-      const externalTarget = join(root, "external-documents-target");
+      const sharePath = join(home, ".local", "share");
+      const movedSharePath = join(home, ".local", "share-relocated");
+      const externalTarget = join(root, "external-share-target");
       mkdirSync(externalTarget, { recursive: true });
       writeFileSync(join(externalTarget, "keep.txt"), "keep\n", "utf8");
 
       await withPausedInstall(env, async ({ child, stderrRest }) => {
-        renameSync(documentsPath, movedDocumentsPath);
-        symlinkSync(externalTarget, documentsPath);
+        renameSync(sharePath, movedSharePath);
+        symlinkSync(externalTarget, sharePath);
         const beforeTarget = captureFingerprint(externalTarget);
         const beforeHome = captureFingerprint(home);
 
@@ -190,8 +196,8 @@ describe("seed staging and publish safety (MAG-227)", () => {
         const [exitCode, rest] = await Promise.all([child.exited, stderrRest]);
 
         expect(exitCode).not.toBe(0);
-        expect(lstatSync(documentsPath).isSymbolicLink()).toBe(true);
-        expect(readlinkSync(documentsPath)).toBe(externalTarget);
+        expect(lstatSync(sharePath).isSymbolicLink()).toBe(true);
+        expect(readlinkSync(sharePath)).toBe(externalTarget);
         expect(existsSync(join(externalTarget, "superwhisper"))).toBe(false);
         expect(
           compareFingerprints(beforeTarget, captureFingerprint(externalTarget))
@@ -209,21 +215,21 @@ describe("seed staging and publish safety (MAG-227)", () => {
     await withFixture(
       "seeds-shared-parent-rename-",
       async ({ root, home, env }) => {
-        const documentsPath = join(home, "Documents");
-        const movedDocumentsPath = join(home, "Documents-relocated");
+        const sharePath = join(home, ".local", "share");
+        const movedSharePath = join(home, ".local", "share-relocated");
         const externalTarget = join(root, "external-rename-target");
         mkdirSync(externalTarget, { recursive: true });
         writeFileSync(join(externalTarget, "keep.txt"), "keep\n", "utf8");
 
         await withPausedInstall(env, async ({ stagingPath }) => {
           const stagedPayload = join(stagingPath, "payload");
-          renameSync(documentsPath, movedDocumentsPath);
-          symlinkSync(externalTarget, documentsPath);
+          renameSync(sharePath, movedSharePath);
+          symlinkSync(externalTarget, sharePath);
           const beforeTarget = captureFingerprint(externalTarget);
 
           let renameErrorCode: unknown = null;
           try {
-            await rename(stagedPayload, join(documentsPath, "superwhisper"));
+            await rename(stagedPayload, join(sharePath, "superwhisper"));
           } catch (error) {
             renameErrorCode = Reflect.get(Object(error), "code");
           }
@@ -243,7 +249,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
 
   test("refuses and leaves link and target untouched when destination is replaced with a symlink while paused", async () => {
     await withFixture("seeds-dest-swap-link-", async ({ root, home, env }) => {
-      const destDir = join(home, "Documents", "superwhisper");
+      const destDir = join(home, ".local", "share", "superwhisper");
       const externalTarget = join(root, "external-dest-target");
       mkdirSync(externalTarget, { recursive: true });
       writeFileSync(join(externalTarget, "keep.txt"), "keep\n", "utf8");
@@ -274,7 +280,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
 
   test("leaves a user file inside a destination folder created while paused untouched and reports present", async () => {
     await withFixture("seeds-race-user-file-", async ({ home, env }) => {
-      const destDir = join(home, "Documents", "superwhisper");
+      const destDir = join(home, ".local", "share", "superwhisper");
 
       await withPausedInstall(
         env,
@@ -306,7 +312,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
             "user content\n",
           );
           expect(existsSync(stagingPath)).toBe(false);
-          expectSeedEnvelope(JSON.parse(stdoutText), "setup.install", {
+          expectSeedEnvelope(JSON.parse(stdoutText), "setup.install", destDir, {
             status: "present",
             changed: false,
           });
@@ -317,7 +323,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
 
   test("leaves an empty 0700 destination present before install untouched with mode kept and reported present", async () => {
     await withFixture("seeds-preexisting-empty-0700-", ({ home, env }) => {
-      const destDir = join(home, "Documents", "superwhisper");
+      const destDir = join(home, ".local", "share", "superwhisper");
       mkdirSync(destDir, { recursive: true, mode: 0o700 });
       chmodSync(destDir, 0o700);
 
@@ -329,7 +335,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
         exitCode: installed.exitCode,
         stderr: installed.stderr,
       }).toEqual({ exitCode: 0, stderr: "" });
-      expectSeedEnvelope(installed.parsed, "setup.install", {
+      expectSeedEnvelope(installed.parsed, "setup.install", destDir, {
         status: "present",
         changed: false,
       });
@@ -342,7 +348,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
 
   test("does not depend on an incomplete-marker file inside a destination folder", async () => {
     await withFixture("seeds-no-incomplete-marker-", ({ home, env }) => {
-      const destDir = join(home, "Documents", "superwhisper");
+      const destDir = join(home, ".local", "share", "superwhisper");
       mkdirSync(destDir, { recursive: true });
       const markerLikeFile = join(destDir, ".setup-seed-incomplete");
       writeFileSync(markerLikeFile, "user file\n", "utf8");
@@ -351,7 +357,9 @@ describe("seed staging and publish safety (MAG-227)", () => {
         ["check", "--profile", "desktop", "--json"],
         env,
       );
-      expectSeedEnvelope(checked.parsed, "setup.check", { status: "present" });
+      expectSeedEnvelope(checked.parsed, "setup.check", destDir, {
+        status: "present",
+      });
 
       const installed = runSetupCli(
         ["install", "--profile", "desktop", "--json"],
@@ -361,7 +369,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
         exitCode: installed.exitCode,
         stderr: installed.stderr,
       }).toEqual({ exitCode: 0, stderr: "" });
-      expectSeedEnvelope(installed.parsed, "setup.install", {
+      expectSeedEnvelope(installed.parsed, "setup.install", destDir, {
         status: "present",
         changed: false,
       });
@@ -369,9 +377,9 @@ describe("seed staging and publish safety (MAG-227)", () => {
     });
   });
 
-  test("never replaces an empty ~/Documents/superwhisper (mode 0700) created while paused", async () => {
+  test("never replaces an empty ~/.local/share/superwhisper (mode 0700) created while paused", async () => {
     await withFixture("seeds-race-empty-dir-", async ({ home, env }) => {
-      const destDir = join(home, "Documents", "superwhisper");
+      const destDir = join(home, ".local", "share", "superwhisper");
 
       await withPausedInstall(
         env,
@@ -392,7 +400,7 @@ describe("seed staging and publish safety (MAG-227)", () => {
           expect(readdirSync(destDir)).toEqual([]);
           expect(existsSync(stagingPath)).toBe(false);
           expect(exitCode).toBe(0);
-          expectSeedEnvelope(JSON.parse(stdoutText), "setup.install", {
+          expectSeedEnvelope(JSON.parse(stdoutText), "setup.install", destDir, {
             status: "present",
             changed: false,
           });
@@ -403,7 +411,8 @@ describe("seed staging and publish safety (MAG-227)", () => {
 
   test("recovers cleanly after SIGKILL mid-copy: check reports missing meanwhile and next install completes without visible stale staging", async () => {
     await withFixture("seeds-sigkill-recovery-", async ({ home, env }) => {
-      const documentsPath = join(home, "Documents");
+      const sharePath = join(home, ".local", "share");
+      const destDir = join(sharePath, "superwhisper");
 
       await withPausedInstall(env, async ({ child }) => {
         child.kill("SIGKILL");
@@ -415,11 +424,11 @@ describe("seed staging and publish safety (MAG-227)", () => {
         env,
       );
       expect(checkedDuring.exitCode).not.toBe(0);
-      expectSeedEnvelope(checkedDuring.parsed, "setup.check", {
+      expectSeedEnvelope(checkedDuring.parsed, "setup.check", destDir, {
         status: "missing",
       });
 
-      const visibleEntriesBeforeRetry = readdirSync(documentsPath).filter(
+      const visibleEntriesBeforeRetry = readdirSync(sharePath).filter(
         (name) => !name.startsWith("."),
       );
       expect(visibleEntriesBeforeRetry).toEqual([]);
@@ -432,18 +441,18 @@ describe("seed staging and publish safety (MAG-227)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expectSeedEnvelope(retried.parsed, "setup.install", {
+      expectSeedEnvelope(retried.parsed, "setup.install", destDir, {
         status: "created",
         changed: true,
       });
 
-      const visibleEntriesAfterRetry = readdirSync(documentsPath).filter(
+      const visibleEntriesAfterRetry = readdirSync(sharePath).filter(
         (name) => !name.startsWith("."),
       );
       expect(visibleEntriesAfterRetry).toEqual(["superwhisper"]);
       expect(
         existsSync(
-          join(documentsPath, "superwhisper", "settings", "settings.json"),
+          join(sharePath, "superwhisper", "settings", "settings.json"),
         ),
       ).toBe(true);
     });

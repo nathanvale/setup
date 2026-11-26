@@ -11,6 +11,7 @@ export const seedPublishPauseWorkerPath = join(
 if (import.meta.main) {
   const home = process.env.HOME ?? "";
   const stateHome = process.env.XDG_STATE_HOME ?? join(home, ".local", "state");
+  const xdgDataHome = process.env.XDG_DATA_HOME;
   const repoRoot = join(import.meta.dir, "../..");
 
   let paused = false;
@@ -19,6 +20,7 @@ if (import.meta.main) {
     repoRoot,
     home,
     stateRoot: join(stateHome, "setup"),
+    ...(xdgDataHome === undefined ? {} : { xdgDataHome }),
     platform: process.platform,
     onBeforeSeedPublish: (event) => {
       if (!paused) {

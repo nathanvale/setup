@@ -150,16 +150,27 @@ export async function applyPointersStep(
   }
 }
 
-export async function applySeedsStep(
-  activeSeeds: readonly SeedEntry[],
-  home: string,
-  repoRoot: string,
-  appliedSeeds: SeedInstallResult[],
-  onBeforeSeedPublish?: SeedBeforePublishHook,
-): Promise<void> {
-  for (const entry of activeSeeds) {
-    appliedSeeds.push(
-      await applySeedEntry(entry, home, repoRoot, onBeforeSeedPublish),
+export async function applySeedsStep(params: {
+  readonly activeSeeds: readonly SeedEntry[];
+  readonly home: string;
+  readonly repoRoot: string;
+  readonly appliedSeeds: SeedInstallResult[];
+  readonly xdgDataHome?: string;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
+}): Promise<void> {
+  for (const entry of params.activeSeeds) {
+    params.appliedSeeds.push(
+      await applySeedEntry({
+        entry,
+        home: params.home,
+        repoRoot: params.repoRoot,
+        ...(params.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: params.xdgDataHome }),
+        ...(params.onBeforeSeedPublish === undefined
+          ? {}
+          : { onBeforePublish: params.onBeforeSeedPublish }),
+      }),
     );
   }
 }
@@ -200,6 +211,7 @@ export function inspectProfileItems(params: {
   readonly activeSeeds: readonly SeedEntry[];
   readonly home: string;
   readonly repoRoot: string;
+  readonly xdgDataHome?: string;
 }): {
   readonly items: readonly CheckItemResult[];
   readonly seeds: readonly SeedCheckResult[];
@@ -211,7 +223,11 @@ export function inspectProfileItems(params: {
     params.home,
     params.repoRoot,
   );
-  const seeds = inspectSeedEntries(params.activeSeeds, params.home);
+  const seeds = inspectSeedEntries(
+    params.activeSeeds,
+    params.home,
+    params.xdgDataHome,
+  );
   const pointers = inspectPointerEntries(
     pointersForProfile(params.profile),
     params.home,

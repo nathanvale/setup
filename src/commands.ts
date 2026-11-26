@@ -72,6 +72,7 @@ export type SetupCliOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
@@ -170,10 +171,16 @@ export function setupCli(options: SetupCliOptions) {
     return pathValidator(value);
   };
 
+  const xdgDataHomeOption =
+    options.xdgDataHome === undefined
+      ? {}
+      : { xdgDataHome: options.xdgDataHome };
+
   const install = createInstallCommand({
     repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
+    ...xdgDataHomeOption,
     platform: options.platform,
     state,
     validatePath,
@@ -188,6 +195,7 @@ export function setupCli(options: SetupCliOptions) {
   const check = createCheckCommand({
     repoRoot: options.repoRoot,
     home: options.home,
+    ...xdgDataHomeOption,
     platform: options.platform,
     validatePath,
   });
@@ -195,6 +203,7 @@ export function setupCli(options: SetupCliOptions) {
   const plan = createPlanCommand({
     repoRoot: options.repoRoot,
     home: options.home,
+    ...xdgDataHomeOption,
     platform: options.platform,
   });
 

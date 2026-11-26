@@ -1,5 +1,6 @@
 import { constants as fsConstants, lstatSync, type Stats } from "node:fs";
 import {
+  chmod,
   type FileHandle,
   link,
   mkdir,
@@ -24,6 +25,7 @@ export type SeedPublishOutcome = "published" | "exists";
 
 const stagingPrefix = ".setup-seed-stage-";
 const stagedPayloadName = "payload";
+const missingParentDirMode = 0o700;
 
 function errorCodeOf(error: unknown): unknown {
   return Reflect.get(Object(error), "code");
@@ -62,7 +64,7 @@ async function ensureRealDirectorySegment(current: string): Promise<void> {
     return;
   }
   try {
-    await mkdir(current);
+    await mkdir(current, { mode: missingParentDirMode });
   } catch (error) {
     if (errorCodeOf(error) !== "EEXIST") throw error;
     const after = lstatOrNull(current);
@@ -72,7 +74,9 @@ async function ensureRealDirectorySegment(current: string): Promise<void> {
         { cause: error },
       );
     }
+    return;
   }
+  await chmod(current, missingParentDirMode);
 }
 
 async function ensureRealAncestorDirectories(

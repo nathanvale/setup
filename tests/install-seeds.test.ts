@@ -99,10 +99,11 @@ describe("copy-when-missing seeds (MAG-227)", () => {
     expect(destinations).not.toContain("~/Documents/superwhisper");
   });
 
-  test("install --profile desktop copies SuperWhisper as a real folder matching the starter copy, check passes after app edits, second install leaves edits untouched, and repo starter copy stays clean", () => {
+  test("install --profile desktop copies SuperWhisper into ~/.local/share/superwhisper with 0700 missing parents, check passes after app edits, second install leaves edits untouched, and repo starter copy stays clean", () => {
     const root = testFolder("seeds-desktop-");
     try {
       const { home, stateHome, env } = makeFixtureEnv(root);
+      const destDir = join(home, ".local", "share", "superwhisper");
 
       const planned = runWithoutMutation(
         ["plan", "--profile", "desktop", "--json"],
@@ -129,7 +130,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
             ],
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "missing",
               },
@@ -152,7 +153,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           data: {
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "created",
                 changed: true,
@@ -162,7 +163,9 @@ describe("copy-when-missing seeds (MAG-227)", () => {
         },
       });
 
-      const destDir = join(home, "Documents", "superwhisper");
+      expect(lstatSync(join(home, ".local")).mode & 0o777).toBe(0o700);
+      expect(lstatSync(join(home, ".local", "share")).mode & 0o777).toBe(0o700);
+
       const sourceDir = join(repoRoot, "config", "superwhisper");
       const destStat = lstatSync(destDir);
       expect(destStat.isDirectory()).toBe(true);
@@ -216,7 +219,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           data: {
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "present",
               },
@@ -240,7 +243,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
             changedCount: 0,
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "present",
                 changed: false,
@@ -255,11 +258,11 @@ describe("copy-when-missing seeds (MAG-227)", () => {
     }
   });
 
-  test("existing ~/Documents/superwhisper with different content is left untouched and reported present", () => {
+  test("existing ~/.local/share/superwhisper with different content is left untouched and reported present", () => {
     const root = testFolder("seeds-existing-");
     try {
       const { home, env } = makeFixtureEnv(root);
-      const existingDir = join(home, "Documents", "superwhisper");
+      const existingDir = join(home, ".local", "share", "superwhisper");
       mkdirSync(existingDir, { recursive: true });
       const customFile = join(existingDir, "custom.json");
       writeFileSync(customFile, '{"mine":1}\n', "utf8");
@@ -278,7 +281,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           data: {
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: existingDir,
                 source: "config/superwhisper",
                 status: "present",
                 changed: false,
@@ -294,15 +297,16 @@ describe("copy-when-missing seeds (MAG-227)", () => {
     }
   });
 
-  test("refuses when ~/Documents/superwhisper is a symlink and leaves everything unchanged", () => {
+  test("refuses when ~/.local/share/superwhisper is a symlink and leaves everything unchanged", () => {
     const root = testFolder("seeds-leaf-link-");
     try {
       const { home, stateHome, env } = makeFixtureEnv(root);
+      const destDir = join(home, ".local", "share", "superwhisper");
       const externalTarget = join(home, "external-superwhisper");
       mkdirSync(externalTarget, { recursive: true });
       writeFileSync(join(externalTarget, "keep.txt"), "keep\n", "utf8");
-      mkdirSync(join(home, "Documents"), { recursive: true });
-      symlinkSync(externalTarget, join(home, "Documents", "superwhisper"));
+      mkdirSync(join(home, ".local", "share"), { recursive: true });
+      symlinkSync(externalTarget, destDir);
       writeDoneLayerCutoverLedger(stateHome, home);
 
       const refused = runWithoutMutation(
@@ -331,7 +335,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           data: {
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "linked",
               },
@@ -344,13 +348,15 @@ describe("copy-when-missing seeds (MAG-227)", () => {
     }
   });
 
-  test("refuses when ~/Documents ancestor is a symlink and leaves everything unchanged", () => {
+  test("refuses when ~/.local/share ancestor is a symlink and leaves everything unchanged", () => {
     const root = testFolder("seeds-ancestor-link-");
     try {
       const { home, stateHome, env } = makeFixtureEnv(root);
-      const externalDocuments = join(home, "external-documents");
-      mkdirSync(externalDocuments, { recursive: true });
-      symlinkSync(externalDocuments, join(home, "Documents"));
+      const destDir = join(home, ".local", "share", "superwhisper");
+      const externalShare = join(home, "external-share");
+      mkdirSync(externalShare, { recursive: true });
+      mkdirSync(join(home, ".local"), { recursive: true });
+      symlinkSync(externalShare, join(home, ".local", "share"));
       writeDoneLayerCutoverLedger(stateHome, home);
 
       const refused = runWithoutMutation(
@@ -379,7 +385,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           data: {
             seeds: [
               {
-                destination: "~/Documents/superwhisper",
+                destination: destDir,
                 source: "config/superwhisper",
                 status: "linked",
               },
@@ -404,6 +410,9 @@ describe("copy-when-missing seeds (MAG-227)", () => {
         exitCode: installed.exitCode,
         stderr: installed.stderr,
       }).toEqual({ exitCode: 0, stderr: "" });
+      expect(existsSync(join(home, ".local", "share", "superwhisper"))).toBe(
+        false,
+      );
       expect(existsSync(join(home, "Documents", "superwhisper"))).toBe(false);
       expect(installed.parsed).toMatchObject({
         result: {

@@ -53,7 +53,7 @@ export function findLinkedPathInHome(
   return null;
 }
 
-export function collectLinkedDestinations<
+function collectLinkedDestinations<
   Entry extends { readonly destination: string },
   Result,
 >(

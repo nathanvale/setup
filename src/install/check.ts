@@ -27,6 +27,7 @@ const nothingChanged = {
 export type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
@@ -147,12 +148,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
     ],
     run: async (input, context) => {
       const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
-        loadProfilePlan(
-          options.repoRoot,
-          options.home,
-          input["--profile"],
-          options.platform,
-        );
+        loadProfilePlan(options, input["--profile"]);
       if (seedErrors.length > 0) {
         return context.result(
           {
@@ -221,6 +217,9 @@ export function createCheckCommand(options: CheckCommandOptions) {
         activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
       const profileState = inspectProfileState(options.home, profile);
       const brewOk =

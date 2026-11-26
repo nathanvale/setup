@@ -9,6 +9,7 @@ import { inspectProfileItems } from "./steps.ts";
 export type PlanCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
 };
 
@@ -57,10 +58,8 @@ export function createPlanCommand(options: PlanCommandOptions) {
     ],
     run: (input, context) => {
       const { profile, activeLinks, activeSeeds, seedErrors } = loadProfilePlan(
-        options.repoRoot,
-        options.home,
+        options,
         input["--profile"],
-        options.platform,
       );
       if (seedErrors.length > 0) {
         return context.result(
@@ -83,6 +82,9 @@ export function createPlanCommand(options: PlanCommandOptions) {
         activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
       return context.result(
         {

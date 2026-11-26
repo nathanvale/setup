@@ -56,13 +56,17 @@ export function runSetupCli(
   argv: readonly string[],
   env: Readonly<Record<string, string>>,
 ): CliRun {
+  const spawnEnv: Record<string, string | undefined> = {
+    ...process.env,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+    ...env,
+  };
+  if (!Object.hasOwn(env, "XDG_DATA_HOME")) {
+    delete spawnEnv.XDG_DATA_HOME;
+  }
   const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
+    env: spawnEnv,
     stdout: "pipe",
     stderr: "pipe",
     timeout: 20_000,

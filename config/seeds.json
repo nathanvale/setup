@@ -3,7 +3,7 @@
   "seeds": [
     {
       "profiles": ["desktop"],
-      "destination": "~/Documents/superwhisper",
+      "destination": "$XDG_DATA_HOME/superwhisper",
       "source": "config/superwhisper"
     }
   ]

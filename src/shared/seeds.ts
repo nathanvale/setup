@@ -13,8 +13,8 @@ import type {
   SeedEntry,
   SeedInstallResult,
 } from "../install/rules.ts";
-import { expandHomePath, parseSeedMap } from "../install/rules.ts";
-import { collectLinkedDestinations, findLinkedPathInHome } from "./pointers.ts";
+import { parseSeedMap } from "../install/rules.ts";
+import { findLinkedPathInHome } from "./pointers.ts";
 import {
   type SeedBeforePublishHook,
   stageAndPublishSeed,
@@ -58,16 +58,46 @@ function isStrictlyInside(candidate: string, root: string): boolean {
   );
 }
 
-function resolveSeedDestination(template: string, home: string): string | null {
-  const resolvedHome = resolve(home);
-  let candidate: string;
-  if (template.startsWith("~/")) {
-    candidate = resolve(resolvedHome, template.slice(2));
-  } else if (isAbsolute(template)) {
-    candidate = resolve(template);
-  } else {
-    return null;
+const xdgDataHomePrefix = "$XDG_DATA_HOME/";
+
+function resolveXdgDataBase(home: string, xdgDataHome?: string): string {
+  if (xdgDataHome !== undefined && isAbsolute(xdgDataHome)) {
+    return resolve(xdgDataHome);
   }
+  return join(resolve(home), ".local", "share");
+}
+
+function expandSeedDestinationCandidate(
+  template: string,
+  home: string,
+  xdgDataHome?: string,
+): string | null {
+  const resolvedHome = resolve(home);
+  if (template.startsWith(xdgDataHomePrefix)) {
+    const dataBase = resolveXdgDataBase(resolvedHome, xdgDataHome);
+    return resolve(dataBase, template.slice(xdgDataHomePrefix.length));
+  }
+  if (template.startsWith("~/")) {
+    return resolve(resolvedHome, template.slice(2));
+  }
+  if (isAbsolute(template)) {
+    return resolve(template);
+  }
+  return null;
+}
+
+function resolveSeedDestination(
+  template: string,
+  home: string,
+  xdgDataHome?: string,
+): string | null {
+  const resolvedHome = resolve(home);
+  const candidate = expandSeedDestinationCandidate(
+    template,
+    resolvedHome,
+    xdgDataHome,
+  );
+  if (candidate === null) return null;
   return isStrictlyInside(candidate, resolvedHome) ? candidate : null;
 }
 
@@ -124,14 +154,29 @@ export function validateSeedEntries(
   entries: readonly SeedEntry[],
   home: string,
   repoRoot: string,
+  xdgDataHome?: string,
 ): readonly SeedValidationError[] {
   const errors: SeedValidationError[] = [];
   for (const entry of entries) {
-    if (resolveSeedDestination(entry.destination, home) === null) {
+    const resolved = resolveSeedDestination(
+      entry.destination,
+      home,
+      xdgDataHome,
+    );
+    if (resolved === null) {
+      const candidate = expandSeedDestinationCandidate(
+        entry.destination,
+        home,
+        xdgDataHome,
+      );
+      const detail =
+        candidate !== null && candidate !== entry.destination
+          ? `${entry.destination} (${candidate})`
+          : entry.destination;
       errors.push({
         destination: entry.destination,
         source: entry.source,
-        reason: `Seed destination resolves outside HOME: ${entry.destination}`,
+        reason: `Seed destination resolves outside HOME: ${detail}`,
       });
     }
     const sourceError = validateSeedSource(entry, repoRoot);
@@ -164,11 +209,22 @@ export function readSeedMapFile(repoRoot: string): readonly SeedEntry[] {
 export function findLinkedSeedDestinations(
   entries: readonly SeedEntry[],
   home: string,
+  xdgDataHome?: string,
 ): readonly LinkedSeedDestination[] {
-  return collectLinkedDestinations(entries, home, (entry, linkedPath) => ({
-    destination: entry.destination,
-    linkedPath,
-  }));
+  const linked: LinkedSeedDestination[] = [];
+  for (const entry of entries) {
+    const destination = resolveSeedDestination(
+      entry.destination,
+      home,
+      xdgDataHome,
+    );
+    if (destination === null) continue;
+    const linkedPath = findLinkedPathInHome(destination, home);
+    if (linkedPath !== null) {
+      linked.push({ destination, linkedPath });
+    }
+  }
+  return linked;
 }
 
 function hasConflictingSeedAncestor(
@@ -193,11 +249,16 @@ function hasConflictingSeedAncestor(
 export function findConflictingSeedAncestors(
   entries: readonly SeedEntry[],
   home: string,
+  xdgDataHome?: string,
 ): readonly string[] {
   const conflicts: string[] = [];
   for (const entry of entries) {
-    const destination = expandHomePath(entry.destination, home);
-    if (hasConflictingSeedAncestor(destination, home)) {
+    const destination = resolveSeedDestination(
+      entry.destination,
+      home,
+      xdgDataHome,
+    );
+    if (destination !== null && hasConflictingSeedAncestor(destination, home)) {
       conflicts.push(destination);
     }
   }
@@ -216,11 +277,14 @@ function inspectSeedStatus(destination: string, home: string): SeedCheckStatus {
 export function inspectSeedEntries(
   entries: readonly SeedEntry[],
   home: string,
+  xdgDataHome?: string,
 ): readonly SeedCheckResult[] {
   return entries.map((entry) => {
-    const destination = expandHomePath(entry.destination, home);
+    const destination =
+      resolveSeedDestination(entry.destination, home, xdgDataHome) ??
+      entry.destination;
     return {
-      destination: entry.destination,
+      destination,
       source: entry.source,
       status: inspectSeedStatus(destination, home),
     };
@@ -259,13 +323,19 @@ async function copyPathPreservingMode(
   await chmod(target, mode);
 }
 
-export async function applySeedEntry(
-  entry: SeedEntry,
-  home: string,
-  repoRoot: string,
-  onBeforePublish?: SeedBeforePublishHook,
-): Promise<SeedInstallResult> {
-  const destination = resolveSeedDestination(entry.destination, home);
+export async function applySeedEntry(params: {
+  readonly entry: SeedEntry;
+  readonly home: string;
+  readonly repoRoot: string;
+  readonly xdgDataHome?: string;
+  readonly onBeforePublish?: SeedBeforePublishHook;
+}): Promise<SeedInstallResult> {
+  const { entry, home, repoRoot, xdgDataHome, onBeforePublish } = params;
+  const destination = resolveSeedDestination(
+    entry.destination,
+    home,
+    xdgDataHome,
+  );
   if (destination === null) {
     throw new Error(`Refused to copy seed outside HOME: ${entry.destination}`);
   }
@@ -285,7 +355,7 @@ export async function applySeedEntry(
   }
   if (lstatOrNull(destination) !== null) {
     return {
-      destination: entry.destination,
+      destination,
       source: entry.source,
       status: "present",
       changed: false,
@@ -300,14 +370,14 @@ export async function applySeedEntry(
   });
   if (outcome === "exists") {
     return {
-      destination: entry.destination,
+      destination,
       source: entry.source,
       status: "present",
       changed: false,
     };
   }
   return {
-    destination: entry.destination,
+    destination,
     source: entry.source,
     status: "created",
     changed: true,
@@ -317,9 +387,16 @@ export async function applySeedEntry(
 export function allSeedsPresent(
   entries: readonly SeedEntry[],
   home: string,
+  xdgDataHome?: string,
 ): boolean {
   return entries.every((entry) => {
-    const destination = expandHomePath(entry.destination, home);
-    return inspectSeedStatus(destination, home) === "present";
+    const destination = resolveSeedDestination(
+      entry.destination,
+      home,
+      xdgDataHome,
+    );
+    return (
+      destination !== null && inspectSeedStatus(destination, home) === "present"
+    );
   });
 }

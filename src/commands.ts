@@ -6,6 +6,9 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
+import { createMigrationApplyCommand } from "./migration/split/apply.ts";
+import { createMigrationPlanCommand } from "./migration/split/plan.ts";
+import { createMigrationRevertCommand } from "./migration/split/revert.ts";
 import { causes } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
@@ -173,9 +176,36 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
   });
 
+  const migrationPlan = createMigrationPlanCommand({
+    home: options.home,
+    stateRoot: options.stateRoot,
+    validatePath,
+  });
+
+  const migrationApply = createMigrationApplyCommand({
+    home: options.home,
+    stateRoot: options.stateRoot,
+    state,
+    validatePath,
+  });
+
+  const migrationRevert = createMigrationRevertCommand({
+    home: options.home,
+    stateRoot: options.stateRoot,
+    state,
+  });
+
   const contract = contractFor({
     cli: "setup",
-    commands: [status, install, check, plan],
+    commands: [
+      status,
+      install,
+      check,
+      plan,
+      migrationPlan,
+      migrationApply,
+      migrationRevert,
+    ],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

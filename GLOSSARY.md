@@ -1,8 +1,20 @@
 # Glossary
 
+## Boundary
+
+One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
+
+## Config split
+
+The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
+
 ## Fingerprint
 
 A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. For each entry it records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (matched on both the original path and the resolved path) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. All other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in options rather than defaults.
+
+## Gate
+
+A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
 
 ## Harness
 
@@ -18,7 +30,7 @@ A small real file copied from `pointer/` into a harness's global instruction des
 
 ## Ledger
 
-An append-only JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.
+A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.
 
 ## Link map
 
@@ -31,6 +43,10 @@ The non-agent scripts, LaunchAgents, and credential helpers in this repository t
 ## Mac layer
 
 The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, LaunchAgents, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
+
+## Migration
+
+The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
 
 ## Old checkout
 

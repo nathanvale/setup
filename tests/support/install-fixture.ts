@@ -11,7 +11,20 @@ export type CliRun = {
   readonly parsed: unknown;
 };
 
-export function makeInstallStubBin(root: string): {
+type InstallStubOptions = {
+  readonly brewStdout?: string;
+  readonly brewStderr?: string;
+  readonly brewSleepSeconds?: number;
+};
+
+function quotePosixShell(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+export function makeInstallStubBin(
+  root: string,
+  options: InstallStubOptions = {},
+): {
   readonly binDir: string;
   readonly logFile: string;
 } {
@@ -20,13 +33,29 @@ export function makeInstallStubBin(root: string): {
   mkdirSync(binDir, { recursive: true });
   writeFileSync(logFile, "");
 
+  const fixedStdoutLine =
+    options.brewStdout === undefined
+      ? ""
+      : `printf '%s\\n' ${quotePosixShell(options.brewStdout)}\n`;
+  const fixedStderrLine =
+    options.brewStderr === undefined
+      ? ""
+      : `printf '%s\\n' ${quotePosixShell(options.brewStderr)} >&2\n`;
+  const fixedSleepLine =
+    options.brewSleepSeconds === undefined
+      ? ""
+      : `sleep ${String(options.brewSleepSeconds)}\n`;
+
   const brewStub = `#!/bin/sh
 printf 'brew %s\\n' "$*" >> "${logFile}"
-if [ -n "\${STUB_BREW_STDOUT:-}" ]; then
+${fixedStdoutLine}${fixedStderrLine}${fixedSleepLine}if [ -n "\${STUB_BREW_STDOUT:-}" ]; then
   printf '%s\\n' "$STUB_BREW_STDOUT"
 fi
 if [ -n "\${STUB_BREW_STDERR:-}" ]; then
   printf '%s\\n' "$STUB_BREW_STDERR" >&2
+fi
+if [ -n "\${STUB_BREW_SLEEP:-}" ]; then
+  sleep "$STUB_BREW_SLEEP"
 fi
 if [ -n "\${STUB_BREW_FAIL:-}" ]; then
   exit 1

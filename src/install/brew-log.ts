@@ -9,10 +9,14 @@ const ansiEscapePattern = new RegExp(
 );
 const installingFailedPattern = /^Installing\s+(.+?)\s+has failed!?$/;
 const failedToInstallPattern = /^(?:Error:\s+)?(.+?)\s+failed to install[.!]?$/;
+const brewBundleSummaryPattern =
+  /^Homebrew Bundle failed!|\bBrewfile dependenc(?:y|ies)\b/i;
 
 function matchFailedEntry(line: string): string | null {
   const cleaned = line.replace(ansiEscapePattern, "").trim();
-  if (cleaned.length === 0) return null;
+  if (cleaned.length === 0 || brewBundleSummaryPattern.test(cleaned)) {
+    return null;
+  }
   const installingMatch = installingFailedPattern.exec(cleaned);
   if (installingMatch?.[1] !== undefined) {
     return installingMatch[1].trim();
@@ -98,12 +102,11 @@ export async function writeBrewBundleFailureLog(
   stateRoot: string,
   stdout: string,
   stderr: string,
-  now?: Date,
 ): Promise<string> {
   const logsDir = join(stateRoot, "logs");
   await mkdir(logsDir, { recursive: true, mode: 0o700 });
   await chmod(logsDir, 0o700);
-  const stamp = (now ?? new Date()).toISOString().replace(/[:.]/g, "-");
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const { path: logPath, handle } = await openUniqueLogFile(logsDir, stamp);
   try {
     await handle.writeFile(formatBrewBundleLogContent(stdout, stderr), "utf8");

@@ -1,6 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -8,7 +7,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
@@ -37,19 +35,14 @@ function listBrewLogs(stateHome: string): readonly string[] {
   return readdirSync(logsDir).map((name) => join(logsDir, name));
 }
 
-function writeTimedOutBrewStub(binDir: string): void {
-  writeFileSync(
-    join(binDir, "brew"),
-    [
-      "#!/bin/sh",
-      "printf 'Using git\\n'",
-      "printf 'Installing slow-cask has failed!\\n' >&2",
-      "sleep 2",
-      "exit 0",
-      "",
-    ].join("\n"),
-  );
-  chmodSync(join(binDir, "brew"), 0o755);
+function expectSingleBrewLog(stateHome: string): string {
+  const logs = listBrewLogs(stateHome);
+  expect(logs.length).toBe(1);
+  const logPath = logs[0];
+  if (logPath === undefined) {
+    throw new Error("Expected one brew bundle log file.");
+  }
+  return logPath;
 }
 
 describe("setup install brew bundle output logging (#16)", () => {
@@ -65,6 +58,7 @@ describe("setup install brew bundle output logging (#16)", () => {
         "Using git",
         "Installing ripgrep has failed!",
         "Installing ghostty has failed!",
+        "Homebrew Bundle failed! 2 Brewfile dependencies failed to install.",
       ].join("\n");
       const stubStderr = "Error: Brewfile entry failed during install";
       const env = {
@@ -92,29 +86,24 @@ describe("setup install brew bundle output logging (#16)", () => {
       const logsDir = join(stateHome, "setup", "logs");
       expect(statSync(logsDir).mode & 0o777).toBe(0o700);
 
-      const logs = listBrewLogs(stateHome);
-      expect(logs.length).toBe(1);
-      const logPath = logs[0];
-      if (logPath === undefined) {
-        throw new Error("Expected one brew bundle log file.");
-      }
+      const logPath = expectSingleBrewLog(stateHome);
       expect(lstatSync(logPath).mode & 0o777).toBe(0o600);
 
       const logContent = readFileSync(logPath, "utf8");
       expect(logContent).toContain("Using git");
       expect(logContent).toContain("Installing ripgrep has failed!");
       expect(logContent).toContain("Installing ghostty has failed!");
+      expect(logContent).toContain(
+        "Homebrew Bundle failed! 2 Brewfile dependencies failed to install.",
+      );
       expect(logContent).toContain(stubStderr);
 
       const message = readEnvelopeMessage(failed.parsed);
       expect(message).toContain("brew bundle");
       expect(message).toContain("exit 1");
       expect(message).toContain(logPath);
-      expect(message).toContain("ripgrep");
-      expect(message).toContain("ghostty");
-      expect(message.indexOf("ripgrep")).toBeLessThan(
-        message.indexOf("ghostty"),
-      );
+      expect(message).toContain("Failed Brewfile entries: ripgrep, ghostty.");
+      expect(message).not.toContain("Homebrew Bundle failed!");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -156,13 +145,7 @@ describe("setup install brew bundle output logging (#16)", () => {
       );
       expect(failed.exitCode).toBe(3);
 
-      const logs = listBrewLogs(stateHome);
-      expect(logs.length).toBe(1);
-      const logPath = logs[0];
-      if (logPath === undefined) {
-        throw new Error("Expected one brew bundle log file.");
-      }
-
+      const logPath = expectSingleBrewLog(stateHome);
       const message = readEnvelopeMessage(failed.parsed);
       expect(message).toContain(logPath);
       expect(message).toContain(
@@ -188,8 +171,11 @@ describe("setup install brew bundle output logging (#16)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir } = makeInstallStubBin(root);
-      writeTimedOutBrewStub(binDir);
+      const { binDir } = makeInstallStubBin(root, {
+        brewStdout: "Using git",
+        brewStderr: "Installing slow-cask has failed!",
+        brewSleepSeconds: 10,
+      });
       process.env.PATH = `${binDir}:/usr/bin:/bin`;
 
       const { contract, setup } = setupCli({
@@ -197,7 +183,7 @@ describe("setup install brew bundle output logging (#16)", () => {
         home,
         stateRoot: join(stateHome, "setup"),
         platform: "darwin",
-        installToolsTimeoutMilliseconds: 500,
+        installToolsTimeoutMilliseconds: 2_000,
       });
       const timedOut = await runInProcess(
         contract,
@@ -219,12 +205,7 @@ describe("setup install brew bundle output logging (#16)", () => {
         throw new Error("Expected envelope result.");
       }
 
-      const logs = listBrewLogs(stateHome);
-      expect(logs.length).toBe(1);
-      const logPath = logs[0];
-      if (logPath === undefined) {
-        throw new Error("Expected one brew bundle log file.");
-      }
+      const logPath = expectSingleBrewLog(stateHome);
       expect(lstatSync(logPath).mode & 0o777).toBe(0o600);
 
       const logContent = readFileSync(logPath, "utf8");

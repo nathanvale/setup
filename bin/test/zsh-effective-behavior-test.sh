@@ -632,6 +632,7 @@ fake_brew_bin_canonical="$fake_brew/bin"
 
 run_fixture_mode() {
   local fixture_home="$1" mode="$2" in_path="$3" probe="$4"
+  shift 4
   local -a flags
   case "$mode" in
     noninteractive-nonlogin) flags=(-c) ;;
@@ -652,6 +653,7 @@ run_fixture_mode() {
       PATH="$in_path" \
       TMPDIR="$tmp_root" \
       TERM=dumb \
+      "$@" \
       /bin/zsh "${flags[@]}" "$probe" 2>"$err_file"
   )"
   probe_status=$?
@@ -686,12 +688,12 @@ path_index_of() {
 
 assert_bootstrap_inactive_fails_closed() {
   local label_prefix="$1"
-  local mode shims_idx brew_idx
-  local inherited_shims_path="$mise_shims_canonical:/usr/bin:/bin"
+  local mode shims_idx node_idx bun_idx python_idx brew_idx
+  local inherited_mise_path="$mise_node_bin_canonical:$mise_bun_bin_canonical:$mise_python_bin_canonical:$mise_shims_canonical:$fake_brew_bin_canonical:/usr/bin:/bin"
 
   for mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin interactive-login; do
     rm -f "$mise_calls_file"
-    run_fixture_mode "$mise_home" "$mode" "$inherited_shims_path" "$mise_order_probe"
+    run_fixture_mode "$mise_home" "$mode" "$inherited_mise_path" "$mise_order_probe"
     assert_equals "$probe_status" '0' "$label_prefix $mode: exits zero"
     assert_equals "$probe_err" '' "$label_prefix $mode: stderr is empty"
     assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=unset' \
@@ -705,6 +707,15 @@ assert_bootstrap_inactive_fails_closed() {
     shims_idx="$(path_index_of "$mise_shims_canonical" "$probe_out")"
     assert_equals "$shims_idx" '-1' \
       "$label_prefix $mode: no Mise shims entry survives on PATH"
+    node_idx="$(path_index_of "$mise_node_bin_canonical" "$probe_out")"
+    bun_idx="$(path_index_of "$mise_bun_bin_canonical" "$probe_out")"
+    python_idx="$(path_index_of "$mise_python_bin_canonical" "$probe_out")"
+    assert_equals "$node_idx" '-1' \
+      "$label_prefix $mode: no Mise node install entry survives on PATH"
+    assert_equals "$bun_idx" '-1' \
+      "$label_prefix $mode: no Mise bun install entry survives on PATH"
+    assert_equals "$python_idx" '-1' \
+      "$label_prefix $mode: no Mise python install entry survives on PATH"
     brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
     [[ "$brew_idx" -ge 0 ]] || fail "$label_prefix $mode: Homebrew missing from PATH"
     pass "$label_prefix $mode: Homebrew stays on PATH"
@@ -712,10 +723,13 @@ assert_bootstrap_inactive_fails_closed() {
       "$label_prefix $mode: Homebrew node resolves"
     assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
       "$label_prefix $mode: Homebrew bun resolves"
-    if [[ "$(grep '^python3=' <<<"$probe_out")" == "python3=$mise_shims_canonical/python3" ]]; then
-      fail "$label_prefix $mode: python3 resolved to Mise shim while bootstrap was inactive"
+    if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 ]]; then
+      assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
+        "$label_prefix $mode: system python3 resolves (path_helper precedes fake Homebrew)"
+    else
+      assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$fake_brew_bin_canonical/python3" \
+        "$label_prefix $mode: Homebrew python3 resolves"
     fi
-    pass "$label_prefix $mode: python3 does not resolve to Mise shim"
   done
 }
 
@@ -775,8 +789,75 @@ assert_mise_before_brew() {
   done
 }
 
+other_mise_home="$test_root_canonical/other-mise-home"
+other_mise_data_dir="$other_mise_home/.local/share/mise"
+other_mise_data_node_bin="$other_mise_data_dir/installs/node/20.0.0/bin"
+other_mise_installs_dir="$other_mise_home/custom-installs"
+other_mise_installs_bun_bin="$other_mise_installs_dir/bun/1.0.0/bin"
+other_mise_shims="$other_mise_data_dir/shims"
+mkdir -p "$other_mise_data_node_bin" "$other_mise_installs_bun_bin" "$other_mise_shims"
+for tool_path in \
+  "$other_mise_data_node_bin/node" "$other_mise_installs_bun_bin/bun" \
+  "$other_mise_shims/node" "$other_mise_shims/bun" "$other_mise_shims/python3"; do
+  printf '#!/bin/sh\nexit 0\n' >"$tool_path"
+  chmod 755 "$tool_path"
+done
+
+assert_foreign_mise_dirs_scrubbed() {
+  local label_prefix="$1" expect_active="$2"
+  local mode foreign_path data_node_idx installs_bun_idx other_shims_idx
+  foreign_path="$other_mise_data_node_bin:$other_mise_installs_bun_bin:$other_mise_shims:$fake_brew_bin_canonical:/usr/bin:/bin"
+
+  for mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin interactive-login; do
+    run_fixture_mode "$mise_home" "$mode" "$foreign_path" "$mise_order_probe" \
+      "MISE_DATA_DIR=$other_mise_data_dir" \
+      "MISE_INSTALLS_DIR=$other_mise_installs_dir"
+    assert_equals "$probe_status" '0' "$label_prefix $mode: exits zero"
+    assert_equals "$probe_err" '' "$label_prefix $mode: stderr is empty"
+    data_node_idx="$(path_index_of "$other_mise_data_node_bin" "$probe_out")"
+    installs_bun_idx="$(path_index_of "$other_mise_installs_bun_bin" "$probe_out")"
+    other_shims_idx="$(path_index_of "$other_mise_shims" "$probe_out")"
+    assert_equals "$data_node_idx" '-1' \
+      "$label_prefix $mode: foreign MISE_DATA_DIR/installs entry is dropped"
+    assert_equals "$installs_bun_idx" '-1' \
+      "$label_prefix $mode: foreign MISE_INSTALLS_DIR entry is dropped"
+    assert_equals "$other_shims_idx" '-1' \
+      "$label_prefix $mode: foreign MISE_DATA_DIR/shims entry is dropped"
+    if [[ "$expect_active" == '1' ]]; then
+      assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+        "$label_prefix $mode: bootstrap is active"
+      if [[ "$mode" == interactive-* ]]; then
+        assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_node_bin_canonical/node" \
+          "$label_prefix $mode: verified Mise node wins"
+        assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$mise_bun_bin_canonical/bun" \
+          "$label_prefix $mode: verified Mise bun wins"
+      else
+        assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_shims_canonical/node" \
+          "$label_prefix $mode: verified Mise node shim wins"
+        assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$mise_shims_canonical/bun" \
+          "$label_prefix $mode: verified Mise bun shim wins"
+      fi
+    else
+      assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=unset' \
+        "$label_prefix $mode: bootstrap stays inactive"
+      assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
+        "$label_prefix $mode: Homebrew node wins"
+      assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
+        "$label_prefix $mode: Homebrew bun wins"
+      if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 ]]; then
+        assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
+          "$label_prefix $mode: system python3 wins (path_helper precedes fake Homebrew)"
+      else
+        assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$fake_brew_bin_canonical/python3" \
+          "$label_prefix $mode: Homebrew python3 wins"
+      fi
+    fi
+  done
+}
+
 # Bootstrap inactive: missing .dotfiles_state/toolchain/current.
 assert_bootstrap_inactive_fails_closed 'mise-missing-current'
+assert_foreign_mise_dirs_scrubbed 'mise-foreign-inactive' '0'
 
 # Bootstrap inactive: invalid current symlink target.
 mkdir -p "$mise_home/.dotfiles_state/toolchain/revisions"
@@ -791,6 +872,7 @@ printf '[tools]\nnode = "26.9.0"\nbun = "1.4.4"\npython = "3.11.9"\n' \
   >"$mise_home/.dotfiles_state/toolchain/revisions/$mise_rev/config.toml"
 ln -s "revisions/$mise_rev" "$mise_home/.dotfiles_state/toolchain/current"
 assert_mise_before_brew 'mise-applied'
+assert_foreign_mise_dirs_scrubbed 'mise-foreign-active' '1'
 
 # Hostile PATH with Mise + Homebrew: sanitize-path still drops unsafe entries
 # while keeping Mise ahead of Homebrew.

@@ -139,7 +139,7 @@ run_bootstrap() {
 
 assert_inactive_bootstrap() {
   local label="$1"
-  run_bootstrap "$FAKE_BIN:$EXTERNAL/mise/shims:$HOME_FIXTURE/.local/share/mise/shims:/usr/bin:/bin"
+  run_bootstrap "$FAKE_BIN:$EXTERNAL/mise/shims:$EXTERNAL/mise/installs/node/20.0.0/bin:$EXTERNAL/installs/bun/1.0.0/bin:$HOME_FIXTURE/.local/share/mise/shims:$HOME_FIXTURE/.local/share/mise/installs/node/26.9.0/bin:$HOME_CANONICAL/.local/share/mise/installs/python/3.11.9/bin:/usr/bin:/bin"
   assert_equals "$bootstrap_status" '0' "$label exits zero"
   assert_equals "$(grep '^active=' <<<"$bootstrap_out")" 'active=unset' \
     "$label stays inactive"
@@ -150,16 +150,22 @@ assert_inactive_bootstrap() {
   assert_equals "$(grep -E '^(installs|shims)=' <<<"$bootstrap_out" | tr '\n' '|')" \
     'installs=unset|shims=unset|' \
     "$label clears inherited Mise installs and shims overrides"
-  if grep -Fq '/mise/shims' <<<"$(grep '^path=' <<<"$bootstrap_out")"; then
+  local inactive_path
+  inactive_path="$(grep '^path=' <<<"$bootstrap_out")"
+  if grep -Fq '/mise/shims' <<<"$inactive_path"; then
     fail "$label retained an inherited Mise shim path"
   fi
   pass "$label scrubs inherited Mise shim paths"
+  if grep -Fq '/mise/installs' <<<"$inactive_path" || grep -Fq "$EXTERNAL/installs" <<<"$inactive_path"; then
+    fail "$label retained an inherited Mise install path"
+  fi
+  pass "$label scrubs inherited Mise install paths"
   assert_equals "$bootstrap_err_bytes" '0' "$label stays silent"
 }
 
 reset_state
 create_valid_state
-hostile_path=":$FAKE_BIN:.:relative/bin:/wildcard:/wild*:/usr/bin::$EXTERNAL/mise/shims:$EXTERNAL/direct-shims:/usr/bin:$HOME_FIXTURE/.local/share/mise/shims:/bin:"
+hostile_path=":$FAKE_BIN:.:relative/bin:/wildcard:/wild*:/usr/bin::$EXTERNAL/mise/shims:$EXTERNAL/direct-shims:$EXTERNAL/mise/installs/node/20.0.0/bin:$EXTERNAL/installs/bun/1.0.0/bin:/usr/bin:$HOME_FIXTURE/.local/share/mise/shims:$HOME_FIXTURE/.local/share/mise/installs/node/26.9.0/bin:$HOME_CANONICAL/.local/share/mise/installs/python/3.11.9/bin:/bin:"
 run_bootstrap "$hostile_path"
 assert_equals "$bootstrap_status" '0' 'valid applied bootstrap exits zero'
 assert_equals "$(grep '^active=' <<<"$bootstrap_out")" 'active=1' \
@@ -517,7 +523,7 @@ grep -Fq 'update --apply --retry --json' <<<"$verifier_out" ||
   fail 'effective owner drift guidance omitted bounded retry'
 pass 'effective owner drift guidance names bounded apply retry'
 
-expected_assertions=135
+expected_assertions=144
 [[ "$assertion_count" -eq "$expected_assertions" ]] ||
   fail "expected $expected_assertions assertions, observed $assertion_count"
 printf '1..%d\n' "$assertion_count"

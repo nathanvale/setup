@@ -51,14 +51,19 @@ export HERDR_PROJECTS_LINKS=local
 
 # The Mise-pinned Greptile CLI sends no usage telemetry from zsh launch contexts.
 export GREPTILE_TELEMETRY_DISABLED=1
-#
+# Ensure a caller that starts zsh with an empty PATH still gets standard system
+# directories even when Homebrew is absent.
+if [[ -z "${PATH:-}" ]]; then
+  export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+fi
+
 # Non-interactive SSH commands do not read .zshrc. Keep the package-manager
 # prefix available so remote tools resolve installed executables before
 # fallback path probes.
 if [[ -d /opt/homebrew/bin ]]; then
-  case ":${PATH:-}:" in
+  case ":${PATH}:" in
     *:/opt/homebrew/bin:*) ;;
-    *) export PATH="/opt/homebrew/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" ;;
+    *) export PATH="/opt/homebrew/bin:${PATH}" ;;
   esac
 fi
 

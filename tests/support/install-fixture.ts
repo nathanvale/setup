@@ -1,0 +1,120 @@
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const repoRoot = join(import.meta.dir, "..", "..");
+const cliPath = join(repoRoot, "src/cli.ts");
+
+export type CliRun = {
+  readonly exitCode: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly parsed: unknown;
+};
+
+export function makeInstallStubBin(root: string): {
+  readonly binDir: string;
+  readonly logFile: string;
+} {
+  const binDir = join(root, "stub-bin");
+  const logFile = join(root, "stub-calls.log");
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(logFile, "");
+
+  const brewStub = `#!/bin/sh
+printf 'brew %s\\n' "$*" >> "${logFile}"
+if [ -n "\${STUB_BREW_FAIL:-}" ]; then
+  exit 1
+fi
+exit 0
+`;
+  const miseStub = `#!/bin/sh
+printf 'mise %s\\n' "$*" >> "${logFile}"
+if [ -n "\${STUB_MISE_FAIL:-}" ]; then
+  exit 1
+fi
+case "$*" in
+  *--json*)
+    printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
+    ;;
+esac
+exit 0
+`;
+  writeFileSync(join(binDir, "brew"), brewStub);
+  writeFileSync(join(binDir, "mise"), miseStub);
+  chmodSync(join(binDir, "brew"), 0o755);
+  chmodSync(join(binDir, "mise"), 0o755);
+
+  return { binDir, logFile };
+}
+
+export function readStubCalls(logFile: string): string[] {
+  const raw = readFileSync(logFile, "utf8").trim();
+  return raw === "" ? [] : raw.split("\n");
+}
+
+export function runSetupCli(
+  argv: readonly string[],
+  env: Readonly<Record<string, string>>,
+): CliRun {
+  const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: 20_000,
+  });
+  const stdout = child.stdout.toString();
+  const parsed: unknown = stdout.trim().startsWith("{")
+    ? JSON.parse(stdout)
+    : null;
+  return {
+    exitCode: child.exitCode,
+    stdout,
+    stderr: child.stderr.toString(),
+    parsed,
+  };
+}
+
+export function writeDoneLayerCutoverLedger(
+  stateHome: string,
+  home: string,
+): void {
+  const ledgerDir = join(
+    stateHome,
+    "setup",
+    "migration",
+    "layer-cutover-fixture",
+  );
+  mkdirSync(ledgerDir, { recursive: true });
+  const row = {
+    step: "layer-cutover",
+    action: "link",
+    destination: join(home, ".zshrc"),
+    before: {
+      kind: "symlink",
+      linkTarget: join(home, "code", "dotfiles", ".zshrc"),
+      mode: 0o777,
+      owner: "0:0",
+      inode: "1",
+      size: "0",
+      loaded: false,
+    },
+    after: {
+      kind: "symlink",
+      linkTarget: join(repoRoot, ".zshrc"),
+      mode: 0o777,
+      owner: "0:0",
+      inode: "2",
+      size: "0",
+      loaded: false,
+    },
+    state: "done",
+  };
+  writeFileSync(join(ledgerDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, {
+    mode: 0o600,
+  });
+}

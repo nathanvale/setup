@@ -41,8 +41,19 @@ const allowedPointerSkillPaths = new Set([
   ".claude/skills/verify-cli/SKILL.md",
 ]);
 
+const allowedInstructionPointerPaths = new Set([
+  "pointer/claude/CLAUDE.md",
+  "pointer/codex/AGENTS.md",
+  "pointer/gemini/AGENTS.md",
+  "pointer/pi/AGENTS.md",
+]);
+
 function isAllowedPointerSkillPath(relPath: string): boolean {
   return allowedPointerSkillPaths.has(relPath);
+}
+
+function isAllowedInstructionPointerPath(relPath: string): boolean {
+  return allowedInstructionPointerPaths.has(relPath);
 }
 
 function isClaudeSubAgentPath(relPath: string): boolean {
@@ -108,6 +119,9 @@ function fileViolation(rel: string): string | null {
   }
   if (rel.startsWith("docs/agents/")) {
     return `forbidden docs/agents file: ${rel}`;
+  }
+  if (rel.startsWith("pointer/") && !isAllowedInstructionPointerPath(rel)) {
+    return `forbidden pointer file: ${rel}`;
   }
   return null;
 }
@@ -228,6 +242,39 @@ describe("mac-layer repository guard", () => {
         "forbidden hooks.json: hooks/hooks.json",
         "forbidden plugin manifest: .claude-plugin/plugin.json",
         "forbidden sub-agent file: .claude/agents/reviewer.md",
+      ]);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  test("admits the four instruction pointers under pointer/ and refuses any extra file there", () => {
+    const fixture = testFolder("guard-pointer-");
+    try {
+      mkdirSync(join(fixture, "config"), { recursive: true });
+      writeFileSync(
+        join(fixture, "config/links.json"),
+        JSON.stringify({ version: 1, links: [] }),
+      );
+      for (const rel of [
+        "pointer/claude/CLAUDE.md",
+        "pointer/codex/AGENTS.md",
+        "pointer/gemini/AGENTS.md",
+        "pointer/pi/AGENTS.md",
+      ]) {
+        const full = join(fixture, rel);
+        mkdirSync(join(full, ".."), { recursive: true });
+        writeFileSync(full, "# pointer\n");
+      }
+      expect(findAgentContentViolations(fixture)).toEqual([]);
+
+      mkdirSync(join(fixture, "pointer/extra"), { recursive: true });
+      writeFileSync(join(fixture, "pointer/extra/AGENTS.md"), "# rogue\n");
+      writeFileSync(join(fixture, "pointer/rogue.md"), "# rogue\n");
+
+      expect(findAgentContentViolations(fixture)).toEqual([
+        "forbidden pointer file: pointer/extra/AGENTS.md",
+        "forbidden pointer file: pointer/rogue.md",
       ]);
     } finally {
       rmSync(fixture, { recursive: true, force: true });

@@ -808,6 +808,130 @@ assert_equals "$mise_hazard_unsafe" '0' 'mise+hazard interactive-login: unsafe P
 assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$mise_node_bin_canonical/node" \
   'mise+hazard interactive-login: Mise node still wins after sanitize-path'
 
+# Inherited activated parent environment: parent PATH already carries Mise
+# install folders and exports the five bootstrap variables, while a decoy
+# Homebrew node/bun/python3 exists. Models real `mise activate zsh` (hook-env
+# removes shims and only prepends install folders not already on PATH, so
+# inherited install folders behind Homebrew stay behind Homebrew unless .zshrc
+# removes them before activation).
+inherited_home="$test_root_canonical/mise-inherited-home"
+inherited_brew="$test_root_canonical/fake-homebrew-inherited"
+inherited_data_dir="$inherited_home/.local/share/mise"
+inherited_shims="$inherited_data_dir/shims"
+inherited_installs_dir="$inherited_data_dir/installs"
+inherited_node_bin="$inherited_installs_dir/node/26.9.0/bin"
+inherited_bun_bin="$inherited_installs_dir/bun/1.4.4/bin"
+inherited_python_bin="$inherited_installs_dir/python/3.11.9/bin"
+inherited_config="$inherited_home/.dotfiles_state/toolchain/revisions/$mise_rev/config.toml"
+mkdir -p "$inherited_home/.config/mise" "$inherited_brew/bin" \
+  "$inherited_shims" "$inherited_node_bin" "$inherited_bun_bin" "$inherited_python_bin" \
+  "$inherited_home/.dotfiles_state/toolchain/revisions/$mise_rev"
+cp "$REPO_ROOT/config/mise/bootstrap.sh" "$inherited_home/.config/mise/bootstrap.sh"
+printf '[tools]\nnode = "26.9.0"\nbun = "1.4.4"\npython = "3.11.9"\n' >"$inherited_config"
+ln -s "revisions/$mise_rev" "$inherited_home/.dotfiles_state/toolchain/current"
+for owner in .zshenv .zprofile .zshrc; do
+  sed "s#/opt/homebrew#${inherited_brew}#g" "$REPO_ROOT/$owner" >"$inherited_home/$owner"
+done
+cat >"$inherited_brew/bin/mise" <<STUB
+#!/bin/sh
+if [ "\${1:-}" = activate ] && [ "\${2:-}" = zsh ]; then
+  printf 'export MISE_SHELL=zsh\n'
+  printf 'path=(\${path:#%s})\n' "$inherited_shims"
+  printf 'for _mise_dir in %s %s %s; do\n' "$inherited_python_bin" "$inherited_bun_bin" "$inherited_node_bin"
+  printf '  case ":\$PATH:" in\n'
+  printf '    *":\$_mise_dir:"*) ;;\n'
+  printf '    *) path=("\$_mise_dir" "\${path[@]}") ;;\n'
+  printf '  esac\n'
+  printf 'done\n'
+  printf 'export PATH\n'
+  printf 'unset _mise_dir\n'
+fi
+STUB
+chmod 755 "$inherited_brew/bin/mise"
+for tool_path in \
+  "$inherited_brew/bin/node" "$inherited_brew/bin/bun" "$inherited_brew/bin/python3" \
+  "$inherited_shims/node" "$inherited_shims/bun" "$inherited_shims/python3" \
+  "$inherited_node_bin/node" "$inherited_bun_bin/bun" "$inherited_python_bin/python3"; do
+  printf '#!/bin/sh\nexit 0\n' >"$tool_path"
+  chmod 755 "$tool_path"
+done
+
+run_inherited_fixture_mode() {
+  local mode="$1" probe="$2"
+  local -a flags
+  case "$mode" in
+    noninteractive-nonlogin) flags=(-c) ;;
+    noninteractive-login)    flags=(-l -c) ;;
+    interactive-nonlogin)    flags=(-i -c) ;;
+    interactive-login)       flags=(-i -l -c) ;;
+    *) fail "unknown startup mode: $mode" ;;
+  esac
+
+  local err_file="$TEST_ROOT/stderr.inherited.$mode"
+  : >"$err_file" || fail "inherited $mode: could not create stderr receipt"
+
+  set +e
+  probe_out="$(
+    env -i \
+      HOME="$inherited_home" \
+      ZDOTDIR="$inherited_home" \
+      PATH="$inherited_node_bin:$inherited_bun_bin:$inherited_python_bin:/usr/bin:/bin" \
+      DOTFILES_MISE_ACTIVE=1 \
+      MISE_SHIMS_DIR="$inherited_shims" \
+      MISE_DATA_DIR="$inherited_data_dir" \
+      MISE_INSTALLS_DIR="$inherited_installs_dir" \
+      MISE_GLOBAL_CONFIG_FILE="$inherited_config" \
+      TMPDIR="$tmp_root" \
+      TERM=dumb \
+      /bin/zsh "${flags[@]}" "$probe" 2>"$err_file"
+  )"
+  probe_status=$?
+  set -e
+  probe_err="$(<"$err_file")"
+}
+
+for int_mode in interactive-login interactive-nonlogin; do
+  run_inherited_fixture_mode "$int_mode" "$mise_order_probe"
+  assert_equals "$probe_status" '0' "mise-inherited $int_mode: exits zero"
+  assert_equals "$probe_err" '' "mise-inherited $int_mode: stderr is empty"
+  assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+    "mise-inherited $int_mode: bootstrap is active"
+  assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=zsh' \
+    "mise-inherited $int_mode: activates mise"
+  assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$inherited_node_bin/node" \
+    "mise-inherited $int_mode: node resolves to Mise install ahead of decoy Homebrew"
+  assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$inherited_bun_bin/bun" \
+    "mise-inherited $int_mode: bun resolves to Mise install ahead of decoy Homebrew"
+  assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$inherited_python_bin/python3" \
+    "mise-inherited $int_mode: python3 resolves to Mise install ahead of decoy Homebrew"
+  node_idx="$(path_index_of "$inherited_node_bin" "$probe_out")"
+  brew_idx="$(path_index_of "$inherited_brew/bin" "$probe_out")"
+  [[ "$node_idx" -ge 0 && "$brew_idx" -ge 0 && "$node_idx" -lt "$brew_idx" ]] ||
+    fail "mise-inherited $int_mode: Mise install dir ($node_idx) must precede Homebrew ($brew_idx)"
+  pass "mise-inherited $int_mode: Mise install dir precedes Homebrew"
+done
+
+for nonint_mode in noninteractive-login noninteractive-nonlogin; do
+  run_inherited_fixture_mode "$nonint_mode" "$mise_order_probe"
+  assert_equals "$probe_status" '0' "mise-inherited $nonint_mode: exits zero"
+  assert_equals "$probe_err" '' "mise-inherited $nonint_mode: stderr is empty"
+  assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=1' \
+    "mise-inherited $nonint_mode: bootstrap is active"
+  assert_equals "$(grep '^mise_shell=' <<<"$probe_out")" 'mise_shell=unset' \
+    "mise-inherited $nonint_mode: does not run interactive mise activate"
+  assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$inherited_shims/node" \
+    "mise-inherited $nonint_mode: node resolves to Mise shim ahead of decoy Homebrew"
+  assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$inherited_shims/bun" \
+    "mise-inherited $nonint_mode: bun resolves to Mise shim ahead of decoy Homebrew"
+  assert_equals "$(grep '^python3=' <<<"$probe_out")" "python3=$inherited_shims/python3" \
+    "mise-inherited $nonint_mode: python3 resolves to Mise shim ahead of decoy Homebrew"
+  shims_idx="$(path_index_of "$inherited_shims" "$probe_out")"
+  brew_idx="$(path_index_of "$inherited_brew/bin" "$probe_out")"
+  [[ "$shims_idx" -ge 0 && "$brew_idx" -ge 0 && "$shims_idx" -lt "$brew_idx" ]] ||
+    fail "mise-inherited $nonint_mode: Mise shims ($shims_idx) must precede Homebrew ($brew_idx)"
+  pass "mise-inherited $nonint_mode: Mise shims precede Homebrew"
+done
+
 # Linux shape: verified toolchain, no /opt/homebrew folder exists.
 linux_home="$test_root_canonical/linux-home"
 absent_brew="$test_root_canonical/absent-homebrew"

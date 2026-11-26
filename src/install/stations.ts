@@ -115,11 +115,11 @@ export function installStations(repoRoot: string) {
       causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
       trigger: "A destination holds a conflicting file or directory type.",
       repairAction:
-        "Move or back up each conflicting destination, then run setup install again.",
+        "Run setup install --backup to back up conflicting regular files before linking, or move conflicting directories aside, then run setup install again.",
       guidance: {
         next: {
           kind: "instruction",
-          text: "Resolve each conflicting real path, then run setup install again.",
+          text: "Run setup install --backup to back up conflicting regular files before linking, or move conflicting directories aside, then run setup install again.",
         },
       },
       independentObservable: "setup.install:conflict",

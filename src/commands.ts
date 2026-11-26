@@ -6,12 +6,14 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
+import { createRestoreCommand } from "./install/restore.ts";
 import { createMigrationScanCommand } from "./migration/scan.ts";
 import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
 import { createMigrationCommand } from "./migration/split/migration.ts";
 import { createMigrationPlanCommand } from "./migration/split/plan.ts";
 import type { RevertProgressHook } from "./migration/split/reverter.ts";
+import type { BackupProgressHook } from "./shared/backup.ts";
 import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 import type { SeedBeforePublishHook } from "./shared/seeds.ts";
@@ -78,6 +80,7 @@ export type SetupCliOptions = {
   readonly onMigrationRevertProgress?: RevertProgressHook;
   readonly onMigrationBeforeTransaction?: BeforeTransactionHook;
   readonly onBeforeSeedPublish?: SeedBeforePublishHook;
+  readonly onBackupProgress?: BackupProgressHook;
   readonly now?: () => Date;
   readonly installToolsTimeoutMilliseconds?: number;
 };
@@ -190,6 +193,15 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.onBeforeSeedPublish === undefined
       ? {}
       : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
+    ...(options.onBackupProgress === undefined
+      ? {}
+      : { onBackupProgress: options.onBackupProgress }),
+  });
+
+  const restore = createRestoreCommand({
+    home: options.home,
+    ...xdgDataHomeOption,
+    state,
   });
 
   const check = createCheckCommand({
@@ -243,6 +255,7 @@ export function setupCli(options: SetupCliOptions) {
     commands: [
       status,
       install,
+      restore,
       check,
       plan,
       migrationPlan,

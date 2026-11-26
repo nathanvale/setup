@@ -1,5 +1,6 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
+import { findBackupableLinkConflicts } from "../shared/backup.ts";
 import { causes, nothingChanged, stationWords } from "../shared/causes.ts";
 import { loadProfilePlan } from "../shared/filesystem.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
@@ -86,17 +87,31 @@ export function createPlanCommand(options: PlanCommandOptions) {
           ? {}
           : { xdgDataHome: options.xdgDataHome }),
       });
+      const { regularFiles } = findBackupableLinkConflicts(
+        activeLinks,
+        options.home,
+        options.repoRoot,
+      );
+      const backups = regularFiles.map((entry) => ({
+        destination: entry.templateDestination,
+        source: entry.source,
+      }));
+      const backupSuffix =
+        backups.length === 0
+          ? ""
+          : `; ${String(backups.length)} file(s) would be backed up with --backup`;
       return context.result(
         {
           commandIdentity: "setup.plan",
           causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
         },
         {
-          message: `Planned ${profile} install (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files).`,
+          message: `Planned ${profile} install (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files${backupSuffix}).`,
           data: {
             profile,
             steps,
             items,
+            backups,
             seeds,
             pointers,
             ownedKeys,

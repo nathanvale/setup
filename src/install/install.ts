@@ -1,6 +1,13 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { changing } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
+import {
+  allBackupRowsDone,
+  applyBackupRun,
+  type BackupProgressHook,
+  type BackupRunResult,
+  hasUnfinishedBackupRun,
+} from "../shared/backup.ts";
 import { nothingChanged } from "../shared/causes.ts";
 import {
   inspectProfileState,
@@ -20,7 +27,7 @@ import type {
   PointerInstallResult,
   SeedInstallResult,
 } from "./rules.ts";
-import { profileOption } from "./rules.ts";
+import { backupOption, profileOption } from "./rules.ts";
 import { installStations } from "./stations.ts";
 import type { InstallItemResult, ToolsStepOutcome } from "./steps.ts";
 import {
@@ -51,6 +58,7 @@ export type InstallCommandOptions = {
   readonly validatePath: PathValidator;
   readonly toolsTimeoutMilliseconds?: number;
   readonly onBeforeSeedPublish?: SeedBeforePublishHook;
+  readonly onBackupProgress?: BackupProgressHook;
 };
 
 export function createInstallCommand(options: InstallCommandOptions) {
@@ -60,7 +68,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     summary: "Install the Mac or Linux shell setup from this repository.",
     input: {
       arguments: [],
-      options: [profileOption],
+      options: [profileOption, backupOption],
       constraints: [],
       deadlineSupported: false,
       additionalArguments: false,
@@ -69,6 +77,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     capabilities: { programs: true },
     effectClass: "external",
     effects: [
+      "backup.apply",
       "install.tools",
       "links.apply",
       "missing-seeds.apply",
@@ -81,6 +90,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
     stations: installStations(options.repoRoot),
     run: async (input, context) => {
+      const backup = input["--backup"] === true;
       const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
         loadProfilePlan(options, input["--profile"]);
 
@@ -89,6 +99,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         repoRoot: options.repoRoot,
         home: options.home,
         stateRoot: options.stateRoot,
+        backup,
         activeLinks,
         activeSeeds,
         seedErrors,
@@ -127,7 +138,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
         );
       }
 
-      const { activePointers, ownedKeySpecs, brewPath, misePath } = preflight;
+      const {
+        activePointers,
+        ownedKeySpecs,
+        backupCandidates,
+        brewPath,
+        misePath,
+      } = preflight;
       let tools: ToolsStepOutcome = {
         confirmed: false,
         brewExitCode: null,
@@ -137,6 +154,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         brewLogError: null,
         failedBrewEntries: [],
       };
+      let backupResult: BackupRunResult | null = null;
       const appliedItems: InstallItemResult[] = [];
       const appliedSeeds: SeedInstallResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
@@ -175,6 +193,29 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (result) => Promise.resolve(result.confirmed),
           );
           if (!tools.confirmed || toolFailed(tools)) return;
+
+          backupResult = await transaction.record(
+            "backup.apply",
+            () =>
+              backup &&
+              (backupCandidates.length > 0 ||
+                hasUnfinishedBackupRun(options.home, options.xdgDataHome))
+                ? applyBackupRun({
+                    candidates: backupCandidates,
+                    home: options.home,
+                    ...(options.xdgDataHome === undefined
+                      ? {}
+                      : { xdgDataHome: options.xdgDataHome }),
+                    ...(options.onBackupProgress === undefined
+                      ? {}
+                      : { onBackupProgress: options.onBackupProgress }),
+                  })
+                : Promise.resolve(null),
+            (result) =>
+              Promise.resolve(
+                result === null || allBackupRowsDone(result.ledgerPath),
+              ),
+          );
 
           await transaction.record(
             "missing-seeds.apply",
@@ -315,6 +356,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         profile,
         tools,
         misePath,
+        backup: backupResult,
         appliedItems,
         appliedSeeds,
         appliedPointers,

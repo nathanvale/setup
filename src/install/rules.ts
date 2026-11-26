@@ -152,6 +152,16 @@ export const profileOption = {
   },
 } as const;
 
+export const backupOption = {
+  name: "--backup",
+  aliases: [],
+  summary:
+    "Back up conflicting regular files at link destinations before linking.",
+  required: false,
+  repeatable: false,
+  value: null,
+} as const;
+
 const validProfiles = new Set<string>(["desktop", "server", "shell"]);
 const validLedgerSteps = new Set<string>([
   "config-split",

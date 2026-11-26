@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import {
-  findConflictingRealPaths,
+  type BackupCandidate,
+  findBackupableLinkConflicts,
+} from "../shared/backup.ts";
+import {
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
 } from "../shared/filesystem.ts";
@@ -67,6 +70,7 @@ export type InstallPreflightReady = {
   readonly ok: true;
   readonly activePointers: readonly PointerEntry[];
   readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
+  readonly backupCandidates: readonly BackupCandidate[];
   readonly brewPath: string | null;
   readonly misePath: string | null;
 };
@@ -77,6 +81,7 @@ export function runInstallPreflight(params: {
   readonly home: string;
   readonly stateRoot: string;
   readonly xdgDataHome?: string;
+  readonly backup: boolean;
   readonly activeLinks: readonly LinkEntry[];
   readonly activeSeeds: readonly SeedEntry[];
   readonly seedErrors: readonly SeedValidationError[];
@@ -87,6 +92,7 @@ export function runInstallPreflight(params: {
     home,
     stateRoot,
     xdgDataHome,
+    backup,
     activeLinks,
     activeSeeds,
     seedErrors,
@@ -159,8 +165,16 @@ export function runInstallPreflight(params: {
     };
   }
 
+  const { regularFiles, nonRegularPaths } = findBackupableLinkConflicts(
+    activeLinks,
+    home,
+    repoRoot,
+  );
+  const linkConflicts = backup
+    ? nonRegularPaths
+    : [...regularFiles.map((entry) => entry.destination), ...nonRegularPaths];
   const conflicts = [
-    ...findConflictingRealPaths(activeLinks, home),
+    ...linkConflicts,
     ...findConflictingSeedAncestors(activeSeeds, home, xdgDataHome),
     ...findConflictingPointerPaths(activePointers, home),
     ...findConflictingOwnedKeyPaths(ownedKeySpecs, home),
@@ -196,5 +210,12 @@ export function runInstallPreflight(params: {
     };
   }
 
-  return { ok: true, activePointers, ownedKeySpecs, brewPath, misePath };
+  return {
+    ok: true,
+    activePointers,
+    ownedKeySpecs,
+    backupCandidates: backup ? regularFiles : [],
+    brewPath,
+    misePath,
+  };
 }

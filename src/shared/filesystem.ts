@@ -92,8 +92,13 @@ export function loadProfilePlan(
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
   const allSeeds = readSeedMapFile(repoRoot);
-  const seedErrors = validateSeedEntries(allSeeds, home, repoRoot, xdgDataHome);
   const activeSeeds = seedsForProfile(allSeeds, profile);
+  const seedErrors = validateSeedEntries(
+    activeSeeds,
+    home,
+    repoRoot,
+    xdgDataHome,
+  );
   const brewfilePath = brewfilePathForRepo(repoRoot);
   return { profile, activeLinks, activeSeeds, seedErrors, brewfilePath };
 }
@@ -136,25 +141,6 @@ export function inspectLinkEntries(
       status: inspectLinkStatus(destination, source),
     };
   });
-}
-
-export function findConflictingRealPaths(
-  entries: readonly LinkEntry[],
-  home: string,
-): readonly string[] {
-  const conflicts: string[] = [];
-  for (const entry of entries) {
-    const destination = expandHomePath(entry.destination, home);
-    try {
-      const stat = lstatSync(destination);
-      if (!stat.isSymbolicLink()) {
-        conflicts.push(destination);
-      }
-    } catch (error) {
-      if (!isMissingError(error)) throw error;
-    }
-  }
-  return conflicts;
 }
 
 export async function applyAtomicSymlink(

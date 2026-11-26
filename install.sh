@@ -116,7 +116,8 @@ if [ -z "$MISE_BIN" ]; then
   MISE_BIN="$LOCAL_MISE"
 fi
 
-export PATH="${HOME}/.local/bin:${PATH}"
+MISE_DIR="$(cd -- "$(dirname -- "$MISE_BIN")" && pwd)"
+export PATH="${MISE_DIR}:${PATH}"
 
 cd "$REPO_ROOT"
 "$MISE_BIN" trust "$REPO_ROOT/mise.toml" >/dev/null 2>&1 || true

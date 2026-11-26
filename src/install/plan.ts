@@ -1,12 +1,8 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { command } from "agent-cli-kernel";
-import { inspectLinkEntries, loadProfilePlan } from "../shared/filesystem.ts";
-import { inspectPointerEntries } from "../shared/pointers.ts";
-import {
-  plannedStepsForProfile,
-  pointersForProfile,
-  profileOption,
-} from "./rules.ts";
+import { loadProfilePlan } from "../shared/filesystem.ts";
+import { plannedStepsForProfile, profileOption } from "./rules.ts";
+import { inspectProfileItems } from "./steps.ts";
 
 const nothingChanged = {
   completed: [],
@@ -43,28 +39,25 @@ export function createPlanCommand(options: PlanCommandOptions) {
         options.platform,
       );
       const steps = plannedStepsForProfile(profile);
-      const items = inspectLinkEntries(
+      const { items, pointers, ownedKeys } = inspectProfileItems({
+        profile,
         activeLinks,
-        options.home,
-        options.repoRoot,
-      );
-      const pointers = inspectPointerEntries(
-        pointersForProfile(profile),
-        options.home,
-        options.repoRoot,
-      );
+        home: options.home,
+        repoRoot: options.repoRoot,
+      });
       return context.result(
         {
           commandIdentity: "setup.plan",
           causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
         },
         {
-          message: `Planned ${profile} install (${String(items.length)} links, ${String(pointers.length)} pointers).`,
+          message: `Planned ${profile} install (${String(items.length)} links, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files).`,
           data: {
             profile,
             steps,
             items,
             pointers,
+            ownedKeys,
           },
           effects: nothingChanged,
         },

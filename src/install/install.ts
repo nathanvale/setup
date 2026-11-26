@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
@@ -9,29 +8,23 @@ import {
   stationWords,
 } from "../shared/causes.ts";
 import {
-  findConflictingRealPaths,
-  hasDoneLayerCutoverLedger,
-  hasOldCheckout,
   inspectProfileState,
   loadProfilePlan,
   writeProfileState,
 } from "../shared/filesystem.ts";
-import {
-  allPointersInPlace,
-  findConflictingPointerPaths,
-  findLinkedHarnessDestinations,
-} from "../shared/pointers.ts";
+import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
+import { allPointersInPlace } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
-import { resolveExecutable } from "../shared/programs.ts";
-import type { PointerInstallResult } from "./rules.ts";
-import { pointersForProfile, profileOption } from "./rules.ts";
+import type { OwnedKeyInstallResult, PointerInstallResult } from "./rules.ts";
+import { profileOption } from "./rules.ts";
 import type { InstallItemResult, ToolsStepOutcome } from "./steps.ts";
 import {
   allLinksInPlace,
   applyLinksStep,
+  applyOwnedKeysStep,
   applyPointersStep,
-  findMissingTools,
   nonRanCause,
+  runInstallPreflight,
   runToolsStep,
   toolFailed,
 } from "./steps.ts";
@@ -72,6 +65,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
       "install.tools",
       "links.apply",
       "pointers.apply",
+      "preferences.owned-keys",
       "profile.write",
     ],
     ifNoResult: options.state.descriptor.ifNoResult,
@@ -94,13 +88,23 @@ export function createInstallCommand(options: InstallCommandOptions) {
         trigger:
           "The old dotfiles checkout exists and no done layer-cutover ledger exists.",
         repairAction: migrationRepair,
+        guidance: { next: { kind: "instruction", text: migrationRepair } },
+        independentObservable: "setup.install:old-checkout-present",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.install",
+        causeCode: "DOMAIN_SETUP_OWNED_KEY_INVALID",
+        trigger: "An owned-keys file is invalid or names model at any depth.",
+        repairAction:
+          "Remove any model key and fix invalid entries in owned-key/*.json, then run setup install again.",
         guidance: {
           next: {
             kind: "instruction",
-            text: migrationRepair,
+            text: "Remove any model key and fix invalid entries in owned-key/*.json, then run setup install again.",
           },
         },
-        independentObservable: "setup.install:old-checkout-present",
+        independentObservable: "setup.install:owned-key-invalid",
       }),
       station(causes, {
         ...stationWords,
@@ -132,6 +136,22 @@ export function createInstallCommand(options: InstallCommandOptions) {
           },
         },
         independentObservable: "setup.install:conflict",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.install",
+        causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
+        trigger:
+          "A target harness settings file is not valid JSON or does not have an object root.",
+        repairAction:
+          "Repair or back up the malformed harness settings JSON file, then run setup install again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Repair or back up the malformed harness settings JSON file, then run setup install again.",
+          },
+        },
+        independentObservable: "setup.install:settings-invalid-json",
       }),
       station(causes, {
         ...stationWords,
@@ -213,85 +233,28 @@ export function createInstallCommand(options: InstallCommandOptions) {
         options.platform,
       );
 
-      if (
-        hasOldCheckout(options.home) &&
-        !hasDoneLayerCutoverLedger(options.stateRoot)
-      ) {
+      const preflight = runInstallPreflight({
+        profile,
+        repoRoot: options.repoRoot,
+        home: options.home,
+        stateRoot: options.stateRoot,
+        activeLinks,
+      });
+      if (!preflight.ok) {
         return context.result(
           {
             commandIdentity: "setup.install",
-            causeCode: "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT",
+            causeCode: preflight.causeCode,
           },
           {
-            message:
-              "Refused: the old dotfiles checkout exists without a done layer-cutover ledger.",
-            data: {
-              oldCheckout: join(options.home, "code", "dotfiles"),
-              requiredSteps: [
-                "migration config-split",
-                "migration harness-cutover",
-                "migration layer-cutover",
-              ],
-            },
+            message: preflight.message,
+            data: preflight.data,
             effects: nothingChanged,
           },
         );
       }
 
-      const activePointers = pointersForProfile(profile);
-      const linkedHarnesses = findLinkedHarnessDestinations(
-        activePointers,
-        options.home,
-      );
-      if (linkedHarnesses.length > 0) {
-        return context.result(
-          {
-            commandIdentity: "setup.install",
-            causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
-          },
-          {
-            message: `Refused: ${String(linkedHarnesses.length)} harness destination(s) or ancestor(s) are symlinks.`,
-            data: { profile, linkedHarnesses },
-            effects: nothingChanged,
-          },
-        );
-      }
-
-      const conflicts = [
-        ...findConflictingRealPaths(activeLinks, options.home),
-        ...findConflictingPointerPaths(activePointers, options.home),
-      ];
-      if (conflicts.length > 0) {
-        return context.result(
-          {
-            commandIdentity: "setup.install",
-            causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
-          },
-          {
-            message: `Refused: ${String(conflicts.length)} destination(s) hold real files or directories.`,
-            data: { profile, conflicts },
-            effects: nothingChanged,
-          },
-        );
-      }
-
-      const brewPath = profile === "shell" ? null : resolveExecutable("brew");
-      const misePath = resolveExecutable("mise");
-      const missingTools = findMissingTools(profile, brewPath, misePath);
-      if (missingTools.length > 0) {
-        return context.result(
-          {
-            commandIdentity: "setup.install",
-            causeCode: "DOMAIN_SETUP_INSTALL_TOOL_MISSING",
-          },
-          {
-            message: `Refused: required tool(s) missing from PATH: ${missingTools.join(", ")}.`,
-            data: { profile, missingTools },
-            effects: nothingChanged,
-          },
-        );
-      }
-
+      const { activePointers, ownedKeySpecs, brewPath, misePath } = preflight;
       let tools: ToolsStepOutcome = {
         confirmed: false,
         brewExitCode: null,
@@ -299,6 +262,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
       };
       const appliedItems: InstallItemResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
+      const appliedOwnedKeys: OwnedKeyInstallResult[] = [];
 
       const outcome = await options.state.transaction(
         context.state,
@@ -358,6 +322,14 @@ export function createInstallCommand(options: InstallCommandOptions) {
                   options.repoRoot,
                 ),
               ),
+          );
+
+          await transaction.record(
+            "preferences.owned-keys",
+            () =>
+              applyOwnedKeysStep(ownedKeySpecs, options.home, appliedOwnedKeys),
+            () =>
+              Promise.resolve(allOwnedKeysInPlace(ownedKeySpecs, options.home)),
           );
 
           await transaction.record(
@@ -433,9 +405,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
 
       const changedCount =
         appliedItems.filter((item) => item.changed).length +
-        appliedPointers.filter((item) => item.changed).length;
+        appliedPointers.filter((item) => item.changed).length +
+        appliedOwnedKeys.filter((item) => item.changed).length;
       const unchangedCount =
-        appliedItems.length + appliedPointers.length - changedCount;
+        appliedItems.length +
+        appliedPointers.length +
+        appliedOwnedKeys.length -
+        changedCount;
       return context.result(
         {
           commandIdentity: "setup.install",
@@ -457,6 +433,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             },
             items: appliedItems,
             pointers: appliedPointers,
+            ownedKeys: appliedOwnedKeys,
           },
           transaction: outcome.proof,
         },

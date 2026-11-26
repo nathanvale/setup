@@ -4,15 +4,11 @@ import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../shared/causes.ts";
-import {
-  inspectLinkEntries,
-  inspectProfileState,
-  loadProfilePlan,
-} from "../shared/filesystem.ts";
-import { inspectPointerEntries } from "../shared/pointers.ts";
+import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
-import { pointersForProfile, profileOption } from "./rules.ts";
+import { profileOption } from "./rules.ts";
+import { inspectProfileItems } from "./steps.ts";
 
 const stationWords = {
   retryDelayPolicy: { kind: "none" },
@@ -185,32 +181,36 @@ export function createCheckCommand(options: CheckCommandOptions) {
         }
       }
 
-      const items = inspectLinkEntries(
+      const { items, pointers, ownedKeys } = inspectProfileItems({
+        profile,
         activeLinks,
-        options.home,
-        options.repoRoot,
-      );
-      const pointers = inspectPointerEntries(
-        pointersForProfile(profile),
-        options.home,
-        options.repoRoot,
-      );
+        home: options.home,
+        repoRoot: options.repoRoot,
+      });
       const profileState = inspectProfileState(options.home, profile);
       const brewOk =
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
       const miseOk = miseCheck.status === "in-place";
       const linksOk = items.every((item) => item.status === "in-place");
       const pointersOk = pointers.every((item) => item.status === "in-place");
+      const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
       const profileOk = profileState.status === "in-place";
 
-      if (brewOk && miseOk && linksOk && pointersOk && profileOk) {
+      if (
+        brewOk &&
+        miseOk &&
+        linksOk &&
+        pointersOk &&
+        ownedKeysOk &&
+        profileOk
+      ) {
         return context.result(
           {
             commandIdentity: "setup.check",
             causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
           },
           {
-            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(pointers.length)} pointers in place).`,
+            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
             data: {
               profile,
               ok: true,
@@ -219,6 +219,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
               mise: miseCheck,
               items,
               pointers,
+              ownedKeys,
             },
             effects: nothingChanged,
           },
@@ -229,13 +230,16 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const driftedPointers = pointers.filter(
         (item) => item.status !== "in-place",
       );
+      const driftedOwned = ownedKeys.filter(
+        (item) => item.status !== "in-place",
+      );
       return context.result(
         {
           commandIdentity: "setup.check",
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s) not in place).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).`,
           data: {
             profile,
             ok: false,
@@ -244,6 +248,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             mise: miseCheck,
             items,
             pointers,
+            ownedKeys,
           },
           effects: nothingChanged,
         },

@@ -1,0 +1,13 @@
+{
+  "file": "~/.codex/hooks.json",
+  "keys": {},
+  "hooks": [
+    {
+      "event": "SessionStart",
+      "command": "bash \"$HOME/code/setup/bin/system/disk_hygiene.sh\" --hook",
+      "replaces": [
+        "bash \"$HOME/code/dotfiles/bin/system/disk_hygiene.sh\" --hook"
+      ]
+    }
+  ]
+}

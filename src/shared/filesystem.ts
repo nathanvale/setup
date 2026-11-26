@@ -67,6 +67,10 @@ export type ProfilePlanContext = {
   readonly brewfilePath: string;
 };
 
+export function brewfilePathForRepo(repoRoot: string): string {
+  return resolve(repoRoot, "config", "brew", "Brewfile");
+}
+
 export function loadProfilePlan(
   repoRoot: string,
   rawProfile: string | undefined,
@@ -74,7 +78,7 @@ export function loadProfilePlan(
 ): ProfilePlanContext {
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
-  const brewfilePath = join(repoRoot, "config", "brew", "Brewfile");
+  const brewfilePath = brewfilePathForRepo(repoRoot);
   return { profile, activeLinks, brewfilePath };
 }
 

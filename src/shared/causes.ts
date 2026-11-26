@@ -41,6 +41,14 @@ export function handoffGuidance(reason: string) {
 
 export const causes = {
   ...commonCauses,
+  SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS: {
+    outcome: "success",
+    transactionState: "completed",
+    failureClass: null,
+    exitCode: 0,
+    retryable: false,
+    guidance: "next",
+  },
   DOMAIN_SETUP_OLD_CHECKOUT_PRESENT: {
     outcome: "refused",
     transactionState: "unchanged",

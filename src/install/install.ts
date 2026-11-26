@@ -23,14 +23,20 @@ import {
   applyLinksStep,
   applyOwnedKeysStep,
   applyPointersStep,
+  buildInstallSuccessPayload,
+  findSupersededIncompleteTools,
+  formatSupersededToolsNextText,
+  formatSupersededToolsWarning,
   nonRanCause,
   runInstallPreflight,
   runToolsStep,
   toolFailed,
+  toolFailureMessage,
+  unconfirmedInstallMessage,
 } from "./steps.ts";
 
 const unresolvedRepair =
-  "Run status to inspect unfinished setup operations, check the affected files and tools by hand, and resolve them before running install again.";
+  "Run setup status to inspect unfinished setup operations, check the affected tools and files by hand, then run setup install again.";
 
 const migrationRepair =
   "Move the live Mac over with the gated migration steps (config-split, harness-cutover, layer-cutover) before running setup install.";
@@ -44,6 +50,7 @@ export type InstallCommandOptions = {
   readonly platform: string;
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
+  readonly toolsTimeoutMilliseconds?: number;
 };
 
 export function createInstallCommand(options: InstallCommandOptions) {
@@ -80,6 +87,21 @@ export function createInstallCommand(options: InstallCommandOptions) {
         repairAction: null,
         guidance: { next: { kind: "done" } },
         independentObservable: "setup.install:completed",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.install",
+        causeCode: "SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS",
+        trigger:
+          "Install completed after superseding an unresolved install whose install.tools step did not complete.",
+        repairAction: null,
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: formatSupersededToolsNextText(options.repoRoot),
+          },
+        },
+        independentObservable: "setup.install:completed-superseded-tools",
       }),
       station(causes, {
         ...stationWords,
@@ -158,7 +180,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
         commandIdentity: "setup.install",
         causeCode: "DOMAIN_SETUP_INSTALL_HELD",
         trigger: "Another setup install is running for this profile.",
-        repairAction: "Wait for that install to finish, then run again.",
+        repairAction:
+          "Run setup status to inspect the running operation, wait for it to finish, then run setup install again.",
         guidance: handoffGuidance(
           "Another setup install is running for this profile.",
         ),
@@ -181,7 +204,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         causeCode: "DOMAIN_SETUP_INSTALL_UNAVAILABLE",
         trigger: "The setup state folder cannot accept a new transaction.",
         repairAction:
-          "Inspect the state folder permissions and run status before retrying.",
+          "Inspect the state folder permissions and run setup status before retrying.",
         guidance: handoffGuidance(
           "The setup state folder cannot accept a new transaction.",
         ),
@@ -259,6 +282,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         confirmed: false,
         brewExitCode: null,
         miseExitCode: null,
+        timedOutTool: null,
       };
       const appliedItems: InstallItemResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
@@ -270,6 +294,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
           command: "setup.install",
           scope: { resources: [{ resource: "profile", key: profile }] },
           facts: { profile },
+          supersedeUnresolved: true,
         },
         async (transaction) => {
           tools = await transaction.record(
@@ -285,6 +310,12 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 brewfilePath,
                 validatePath: options.validatePath,
                 signal: context.signal,
+                ...(options.toolsTimeoutMilliseconds === undefined
+                  ? {}
+                  : {
+                      toolsTimeoutMilliseconds:
+                        options.toolsTimeoutMilliseconds,
+                    }),
               }),
             (result) => Promise.resolve(result.confirmed),
           );
@@ -373,16 +404,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
       }
 
       if (outcome.proof.transactionState === "partially-completed") {
-        const message = toolFailed(tools)
-          ? `Install tool failed for ${profile} (brew=${String(tools.brewExitCode)}, mise=${String(tools.miseExitCode)}).`
-          : `Install for ${profile} stopped after completing an earlier effect.`;
         return context.result(
           {
             commandIdentity: "setup.install",
             causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
           },
           {
-            message,
+            message: toolFailureMessage(profile, tools),
             data: null,
             transaction: outcome.proof,
           },
@@ -396,45 +424,50 @@ export function createInstallCommand(options: InstallCommandOptions) {
             causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
           },
           {
-            message: `Install for ${profile} was not confirmed.`,
+            message: unconfirmedInstallMessage(profile, tools),
             data: null,
             transaction: outcome.proof,
           },
         );
       }
 
-      const changedCount =
-        appliedItems.filter((item) => item.changed).length +
-        appliedPointers.filter((item) => item.changed).length +
-        appliedOwnedKeys.filter((item) => item.changed).length;
-      const unchangedCount =
-        appliedItems.length +
-        appliedPointers.length +
-        appliedOwnedKeys.length -
-        changedCount;
+      const interruptedToolsIds = await findSupersededIncompleteTools(
+        options.state,
+        outcome.superseded,
+      );
+      const { baseMessage, data } = buildInstallSuccessPayload({
+        profile,
+        tools,
+        misePath,
+        appliedItems,
+        appliedPointers,
+        appliedOwnedKeys,
+      });
+      if (interruptedToolsIds.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.install",
+            causeCode: "SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS",
+          },
+          {
+            message: formatSupersededToolsWarning(
+              baseMessage,
+              interruptedToolsIds,
+              brewfilePath,
+            ),
+            data,
+            transaction: outcome.proof,
+          },
+        );
+      }
       return context.result(
         {
           commandIdentity: "setup.install",
           causeCode: "SUCCESS_COMPLETED" satisfies keyof typeof commonCauses,
         },
         {
-          message: `Installed ${profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).`,
-          data: {
-            profile,
-            changedCount,
-            unchangedCount,
-            brew: {
-              status: profile === "shell" ? "skipped" : "completed",
-              exitCode: tools.brewExitCode,
-            },
-            mise: {
-              status: misePath === null ? "skipped" : "completed",
-              exitCode: tools.miseExitCode,
-            },
-            items: appliedItems,
-            pointers: appliedPointers,
-            ownedKeys: appliedOwnedKeys,
-          },
+          message: baseMessage,
+          data,
           transaction: outcome.proof,
         },
       );

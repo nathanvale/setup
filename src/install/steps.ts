@@ -4,8 +4,10 @@ import type {
   ProgramsCapability,
   RecordedEffect,
 } from "agent-cli-kernel";
+import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
   applyAtomicSymlink,
+  brewfilePathForRepo,
   findConflictingRealPaths,
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
@@ -28,7 +30,9 @@ import {
 } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import {
+  installToolsTimeoutMilliseconds,
   isConfirmedProgramResult,
+  programTimedOut,
   resolveExecutable,
   runDomainProgram,
 } from "../shared/programs.ts";
@@ -61,6 +65,7 @@ export type ToolsStepOutcome = {
   readonly confirmed: boolean;
   readonly brewExitCode: number | null;
   readonly miseExitCode: number | null;
+  readonly timedOutTool: "brew bundle" | "mise install" | null;
 };
 
 export async function runToolsStep<Effect extends string>(params: {
@@ -73,7 +78,10 @@ export async function runToolsStep<Effect extends string>(params: {
   readonly brewfilePath: string;
   readonly validatePath: PathValidator;
   readonly signal: AbortSignal;
+  readonly toolsTimeoutMilliseconds?: number;
 }): Promise<ToolsStepOutcome> {
+  const timeoutMilliseconds =
+    params.toolsTimeoutMilliseconds ?? installToolsTimeoutMilliseconds;
   let brewExitCode: number | null = null;
   let miseExitCode: number | null = null;
   if (params.profile !== "shell" && params.brewPath !== null) {
@@ -84,14 +92,16 @@ export async function runToolsStep<Effect extends string>(params: {
       ["bundle", `--file=${params.brewfilePath}`],
       { HOMEBREW_DOTFILES_PROFILE: params.profile },
       params.validatePath,
+      timeoutMilliseconds,
     );
     brewExitCode = brewResult.exitCode;
     const confirmed = isConfirmedProgramResult(
       brewResult,
       params.signal.aborted,
     );
+    const timedOutTool = programTimedOut(brewResult) ? "brew bundle" : null;
     if (!confirmed || brewExitCode !== 0) {
-      return { confirmed, brewExitCode, miseExitCode };
+      return { confirmed, brewExitCode, miseExitCode, timedOutTool };
     }
   }
   if (params.misePath !== null) {
@@ -100,15 +110,19 @@ export async function runToolsStep<Effect extends string>(params: {
       params.recorded,
       params.validatePath(params.misePath),
       ["-C", params.repoRoot, "install"],
+      undefined,
+      undefined,
+      timeoutMilliseconds,
     );
     miseExitCode = miseResult.exitCode;
     const confirmed = isConfirmedProgramResult(
       miseResult,
       params.signal.aborted,
     );
-    return { confirmed, brewExitCode, miseExitCode };
+    const timedOutTool = programTimedOut(miseResult) ? "mise install" : null;
+    return { confirmed, brewExitCode, miseExitCode, timedOutTool };
   }
-  return { confirmed: true, brewExitCode, miseExitCode };
+  return { confirmed: true, brewExitCode, miseExitCode, timedOutTool: null };
 }
 
 export async function applyLinksStep(
@@ -222,6 +236,110 @@ export function toolFailed(tools: ToolsStepOutcome): boolean {
     (tools.brewExitCode !== null && tools.brewExitCode !== 0) ||
     (tools.miseExitCode !== null && tools.miseExitCode !== 0)
   );
+}
+
+export function toolFailureMessage(
+  profile: Profile,
+  tools: ToolsStepOutcome,
+): string {
+  if (tools.brewExitCode !== null && tools.brewExitCode !== 0) {
+    return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).`;
+  }
+  if (tools.miseExitCode !== null && tools.miseExitCode !== 0) {
+    return `Install step mise install failed for ${profile} (exit ${String(tools.miseExitCode)}).`;
+  }
+  return `Install for ${profile} stopped after completing an earlier effect.`;
+}
+
+export function unconfirmedInstallMessage(
+  profile: Profile,
+  tools: ToolsStepOutcome,
+): string {
+  if (tools.timedOutTool !== null) {
+    return `Install step ${tools.timedOutTool} timed out for ${profile}.`;
+  }
+  return `Install for ${profile} was not confirmed.`;
+}
+
+export async function findSupersededIncompleteTools(
+  state: ReturnType<typeof stateAddon>,
+  superseded: readonly string[] | undefined,
+): Promise<readonly string[]> {
+  if (superseded === undefined || superseded.length === 0) return [];
+  const incomplete: string[] = [];
+  for (const operationId of superseded) {
+    const record = await state.history(operationId);
+    if (!record.ok) {
+      incomplete.push(operationId);
+      continue;
+    }
+    const toolsConfirmed = record.history.journal.events.some(
+      (event) =>
+        event.kind === "effect-confirmed" && event.effect === "install.tools",
+    );
+    if (!toolsConfirmed) {
+      incomplete.push(operationId);
+    }
+  }
+  return incomplete;
+}
+
+function quoteShellPathIfNeeded(filePath: string): string {
+  if (!/[\s'"\\$`]/.test(filePath)) return filePath;
+  return `'${filePath.replaceAll("'", "'\\''")}'`;
+}
+
+function formatBrewBundleCheckCommand(brewfilePath: string): string {
+  return `brew bundle check --verbose --file=${quoteShellPathIfNeeded(brewfilePath)}`;
+}
+
+export function formatSupersededToolsNextText(repoRoot: string): string {
+  return `This install superseded an earlier unresolved operation (listed in result.superseded) whose install.tools step did not complete. Run ${formatBrewBundleCheckCommand(brewfilePathForRepo(repoRoot))} and reinstall any app that looks incomplete.`;
+}
+
+export function formatSupersededToolsWarning(
+  baseMessage: string,
+  interruptedToolsIds: readonly string[],
+  brewfilePath: string,
+): string {
+  return `${baseMessage} Superseded unfinished tools step from ${interruptedToolsIds.join(", ")}; run ${formatBrewBundleCheckCommand(brewfilePath)} and reinstall any app that looks incomplete.`;
+}
+
+export function buildInstallSuccessPayload(params: {
+  readonly profile: Profile;
+  readonly tools: ToolsStepOutcome;
+  readonly misePath: string | null;
+  readonly appliedItems: readonly InstallItemResult[];
+  readonly appliedPointers: readonly PointerInstallResult[];
+  readonly appliedOwnedKeys: readonly OwnedKeyInstallResult[];
+}) {
+  const changedCount =
+    params.appliedItems.filter((item) => item.changed).length +
+    params.appliedPointers.filter((item) => item.changed).length +
+    params.appliedOwnedKeys.filter((item) => item.changed).length;
+  const unchangedCount =
+    params.appliedItems.length +
+    params.appliedPointers.length +
+    params.appliedOwnedKeys.length -
+    changedCount;
+  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).`;
+  const data = {
+    profile: params.profile,
+    changedCount,
+    unchangedCount,
+    brew: {
+      status: params.profile === "shell" ? "skipped" : "completed",
+      exitCode: params.tools.brewExitCode,
+    },
+    mise: {
+      status: params.misePath === null ? "skipped" : "completed",
+      exitCode: params.tools.miseExitCode,
+    },
+    items: params.appliedItems,
+    pointers: params.appliedPointers,
+    ownedKeys: params.appliedOwnedKeys,
+  };
+  return { baseMessage, data };
 }
 
 export type InstallPreflightRefusal = {

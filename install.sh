@@ -3,6 +3,36 @@ set -euo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
 MISE_VERSION="v2026.11.13"
+MISE_PIN="${MISE_VERSION#v}"
+
+mise_version_of() {
+  _mise_candidate="$1"
+  _mise_output=""
+  _mise_version=""
+  _mise_rest=""
+  if ! _mise_output="$("$_mise_candidate" --version 2>/dev/null)"; then
+    return 1
+  fi
+  IFS=' 	' read -r _mise_version _mise_rest <<EOF
+$_mise_output
+EOF
+  [ -n "$_mise_version" ] || return 1
+  printf '%s\n' "$_mise_version"
+}
+
+mise_matches_pin() {
+  _mise_path="$1"
+  _mise_found=""
+  if _mise_found="$(mise_version_of "$_mise_path")"; then
+    if [ "$_mise_found" = "$MISE_PIN" ]; then
+      return 0
+    fi
+    printf 'Skipping mise at %s (version %s, expected %s)\n' "$_mise_path" "$_mise_found" "$MISE_PIN" >&2
+  else
+    printf 'Skipping mise at %s (version unknown, expected %s)\n' "$_mise_path" "$MISE_PIN" >&2
+  fi
+  return 1
+}
 
 install_pinned_mise() {
   local os arch platform archive base_url tmp_dir expected_sha256
@@ -65,16 +95,29 @@ install_pinned_mise() {
   install -m 0755 "${tmp_dir}/mise/bin/mise" "${HOME}/.local/bin/mise"
 }
 
-if command -v mise >/dev/null 2>&1; then
-  MISE_BIN="$(command -v mise)"
-elif [ -x "${HOME}/.local/bin/mise" ]; then
-  MISE_BIN="${HOME}/.local/bin/mise"
-else
-  install_pinned_mise
-  MISE_BIN="${HOME}/.local/bin/mise"
+MISE_BIN=""
+PATH_MISE=""
+LOCAL_MISE="${HOME}/.local/bin/mise"
+
+if PATH_MISE="$(command -v mise 2>/dev/null)"; then
+  if mise_matches_pin "$PATH_MISE"; then
+    MISE_BIN="$PATH_MISE"
+  fi
 fi
 
-export PATH="${HOME}/.local/bin:${PATH}"
+if [ -z "$MISE_BIN" ] && [ -x "$LOCAL_MISE" ] && [ "$LOCAL_MISE" != "$PATH_MISE" ]; then
+  if mise_matches_pin "$LOCAL_MISE"; then
+    MISE_BIN="$LOCAL_MISE"
+  fi
+fi
+
+if [ -z "$MISE_BIN" ]; then
+  install_pinned_mise
+  MISE_BIN="$LOCAL_MISE"
+fi
+
+MISE_DIR="$(cd -- "$(dirname -- "$MISE_BIN")" && pwd)"
+export PATH="${MISE_DIR}:${PATH}"
 
 cd "$REPO_ROOT"
 "$MISE_BIN" trust "$REPO_ROOT/mise.toml" >/dev/null 2>&1 || true

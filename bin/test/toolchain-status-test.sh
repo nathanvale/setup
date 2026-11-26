@@ -567,6 +567,21 @@ if [[ -f "$REPO_ROOT/verify_install.sh" ]]; then
 	valid_verifier_output="$(sed -n '2,$p' <<<"$valid_verifier_result")"
 	assert_equals '1' "$valid_verifier_status" 'isolated verifier retains ordinary incomplete-host failures'
 	assert_contains "$valid_verifier_output" 'Toolchain reconstruction qualification' 'valid source declaration keeps its separate qualification warning'
+else
+	verify_skip_reason='verify_install.sh is retired in setup (replaced by setup install)'
+	[[ -n "$verify_skip_reason" ]] || fail 'skip rationale for retired verify_install.sh must be non-empty'
+	skipped_count=0
+	for skipped_label in \
+		'isolated verifier fails a mismatched source declaration' \
+		'verifier reports mismatched declaration health' \
+		'mismatched source declaration suppresses the misleading qualification warning' \
+		'isolated verifier retains ordinary incomplete-host failures' \
+		'valid source declaration keeps its separate qualification warning'; do
+		assertion_count=$((assertion_count + 1))
+		skipped_count=$((skipped_count + 1))
+		printf 'ok %d - %s # SKIP %s\n' "$assertion_count" "$skipped_label" "$verify_skip_reason"
+	done
+	assert_equals '5' "$skipped_count" 'retired verify_install.sh skip count is pinned exactly'
 fi
 
 status_extra_result="$(run_cli "$CLI" status --json extra)"

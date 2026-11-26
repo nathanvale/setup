@@ -167,6 +167,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
       const destStat = lstatSync(destDir);
       expect(destStat.isDirectory()).toBe(true);
       expect(destStat.isSymbolicLink()).toBe(false);
+      expect(destStat.mode & 0o777).toBe(lstatSync(sourceDir).mode & 0o777);
       expect(collectRelativeFiles(destDir)).toEqual(
         collectRelativeFiles(sourceDir),
       );

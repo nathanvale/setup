@@ -1,11 +1,5 @@
+import { constants as fsConstants, lstatSync, type Stats } from "node:fs";
 import {
-  constants as fsConstants,
-  lstatSync,
-  readdirSync,
-  type Stats,
-} from "node:fs";
-import {
-  chmod,
   type FileHandle,
   link,
   mkdir,
@@ -13,8 +7,6 @@ import {
   open,
   rename,
   rm,
-  unlink,
-  writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { findLinkedPathInHome } from "./pointers.ts";
@@ -29,8 +21,6 @@ export type SeedBeforePublishHook = (
 ) => void | Promise<void>;
 
 export type SeedPublishOutcome = "published" | "exists";
-
-export const incompleteSeedMarkerName = ".setup-seed-incomplete";
 
 const stagingPrefix = ".setup-seed-stage-";
 const stagedPayloadName = "payload";
@@ -159,13 +149,14 @@ async function closeHandleIfOpen(handle: FileHandle | null): Promise<void> {
 function handleExistingDestination(
   destination: string,
   home: string,
-  error: unknown,
+  error?: unknown,
 ): SeedPublishOutcome {
   const linkedPath = findLinkedPathInHome(destination, home);
   if (linkedPath !== null) {
-    throw new Error(`Refused to copy seed through link: ${linkedPath}`, {
-      cause: error,
-    });
+    throw new Error(
+      `Refused to copy seed through link: ${linkedPath}`,
+      error === undefined ? undefined : { cause: error },
+    );
   }
   return "exists";
 }
@@ -188,41 +179,22 @@ async function publishStagedFile(
 
 async function publishStagedDirectory(params: {
   readonly stagedPayload: string;
-  readonly stagedDirMode: number;
   readonly destination: string;
   readonly home: string;
-  readonly parentStat: Stats;
 }): Promise<SeedPublishOutcome> {
-  try {
-    await mkdir(params.destination, { mode: 0o700 });
-  } catch (error) {
-    if (errorCodeOf(error) === "EEXIST") {
-      return handleExistingDestination(params.destination, params.home, error);
-    }
-    throw error;
+  if (lstatOrNull(params.destination) !== null) {
+    return handleExistingDestination(params.destination, params.home);
   }
-  const markerPath = join(params.destination, incompleteSeedMarkerName);
   try {
-    await writeFile(markerPath, "", { mode: 0o600, flag: "wx" });
-    for (const child of readdirSync(params.stagedPayload)) {
-      await rename(
-        join(params.stagedPayload, child),
-        join(params.destination, child),
-      );
-    }
-    await chmod(params.destination, params.stagedDirMode);
-    await unlink(markerPath);
+    await rename(params.stagedPayload, params.destination);
     return "published";
   } catch (error) {
+    const code = errorCodeOf(error);
     if (
-      isSameRealParent(
-        params.destination,
-        params.home,
-        params.parentStat.dev,
-        params.parentStat.ino,
-      )
+      (code === "EEXIST" || code === "ENOTEMPTY" || code === "ENOTDIR") &&
+      lstatOrNull(params.destination) !== null
     ) {
-      await rm(params.destination, { recursive: true, force: true });
+      return handleExistingDestination(params.destination, params.home, error);
     }
     throw error;
   }
@@ -267,10 +239,8 @@ export async function stageAndPublishSeed(params: {
     if (stagedStat.isDirectory()) {
       return await publishStagedDirectory({
         stagedPayload,
-        stagedDirMode: stagedStat.mode & 0o777,
         destination: params.destination,
         home: params.home,
-        parentStat,
       });
     }
     return await publishStagedFile(

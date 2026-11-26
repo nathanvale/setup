@@ -16,7 +16,6 @@ import type {
 import { expandHomePath, parseSeedMap } from "../install/rules.ts";
 import { collectLinkedDestinations, findLinkedPathInHome } from "./pointers.ts";
 import {
-  incompleteSeedMarkerName,
   type SeedBeforePublishHook,
   stageAndPublishSeed,
 } from "./seed-publish.ts";
@@ -211,12 +210,6 @@ function inspectSeedStatus(destination: string, home: string): SeedCheckStatus {
   }
   const stat = lstatOrNull(destination);
   if (stat === null) return "missing";
-  if (
-    stat.isDirectory() &&
-    lstatOrNull(join(destination, incompleteSeedMarkerName)) !== null
-  ) {
-    return "missing";
-  }
   return "present";
 }
 

@@ -82,7 +82,7 @@ The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode 
 
 ## Seed
 
-A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper). On `setup install`, a seed is copied once when its destination is missing—preserving modes through a temporary sibling and rename—and never overwritten or symlinked afterward. `setup check` reports each seed as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied.
+A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper). On `setup install`, a missing seed is staged in a unique sibling temporary folder with modes preserved, verified against real parent directories and an absent destination, and published once—by a single `rename` for folders or an exclusive hard link for files—never overwriting, removing, or symlinking an existing destination. `setup check` reports each seed as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied.
 
 ## Shell layer
 

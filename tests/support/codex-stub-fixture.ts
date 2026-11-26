@@ -53,6 +53,8 @@ export type CodexStubConfig = {
   readonly configReadError?: string;
   readonly dropBatchWrite?: boolean;
   readonly swapLinkOnMethod?: StubSwapLinkConfig;
+  readonly hangOnMethod?: string;
+  readonly exitEarlyOnMethod?: string;
 };
 
 export function makeLocalPluginFixture(

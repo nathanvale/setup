@@ -182,26 +182,32 @@ function listedMarketplaces(fixture) {
   return [...byName.values()];
 }
 
-const input = await new Response(Bun.stdin.stream()).text();
-const lines = input.split("\\n").map((line) => line.trim()).filter((line) => line.length > 0);
 const fixture = readFixture();
 
-for (const line of lines) {
+function handleLine(line) {
   const req = JSON.parse(line);
   appendLog({ method: req.method, params: req.params ?? null });
   if (fixture.swapLinkOnMethod && req.method === fixture.swapLinkOnMethod.method) {
     rmSync(fixture.swapLinkOnMethod.linkPath, { recursive: true, force: true });
     symlinkSync(fixture.swapLinkOnMethod.targetPath, fixture.swapLinkOnMethod.linkPath);
   }
-  if (req.id === undefined) continue;
+  if (fixture.exitEarlyOnMethod && req.method === fixture.exitEarlyOnMethod) {
+    process.stderr.write("stub exiting early on " + req.method + "\\n");
+    process.exit(1);
+  }
+  if (req.id === undefined) return;
+  if (fixture.hangOnMethod && req.method === fixture.hangOnMethod) {
+    return;
+  }
   if (req.method === "initialize") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { userAgent: "codex-stub/0.171.0" } }) + "\\n");
-    continue;
+    return;
   }
   if (req.method === "config/read") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/codex/status", params: { ready: true } }) + "\\n");
     if (fixture.configReadError) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: fixture.configReadError } }) + "\\n");
-      continue;
+      return;
     }
     const cfg = readConfig();
     if (isPlainObject(cfg.marketplaces)) {
@@ -212,12 +218,12 @@ for (const line of lines) {
       }
     }
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { config: cfg } }) + "\\n");
-    continue;
+    return;
   }
   if (req.method === "hooks/list") {
     if (fixture.hooksListError) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks: [], errors: [{ message: fixture.hooksListError }] }] } }) + "\\n");
-      continue;
+      return;
     }
     const config = readConfig();
     const state = isPlainObject(config.hooks) && isPlainObject(config.hooks.state) ? config.hooks.state : {};
@@ -239,12 +245,12 @@ for (const line of lines) {
       };
     });
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks, errors: [] }] } }) + "\\n");
-    continue;
+    return;
   }
   if (req.method === "plugin/list") {
     if (fixture.pluginListError) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: fixture.pluginListError } }) + "\\n");
-      continue;
+      return;
     }
     const marketplaces = listedMarketplaces(fixture).map((market) => {
       const plugins = Object.entries(fixture.plugins || {})
@@ -271,7 +277,7 @@ for (const line of lines) {
         featuredPluginIds: [],
       },
     }) + "\\n");
-    continue;
+    return;
   }
   if (req.method === "plugin/read") {
     const pluginName = req.params && typeof req.params.pluginName === "string" ? req.params.pluginName : "";
@@ -279,21 +285,21 @@ for (const line of lines) {
     const remoteMarketplaceName = req.params && typeof req.params.remoteMarketplaceName === "string" ? req.params.remoteMarketplaceName : "";
     if ((marketplacePath.length === 0) === (remoteMarketplaceName.length === 0)) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32600, message: "plugin/read requires exactly one of marketplacePath or remoteMarketplaceName" } }) + "\\n");
-      continue;
+      return;
     }
     const entry = fixture.plugins[pluginName];
     if (!entry) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32004, message: "plugin not found: " + pluginName } }) + "\\n");
-      continue;
+      return;
     }
     const listed = listedMarketplaces(fixture).find((market) => market.name === entry.marketplaceName);
     if (!listed || marketplacePath !== listed.path) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32600, message: "plugin/read marketplacePath must match the listed manifest file: " + marketplacePath } }) + "\\n");
-      continue;
+      return;
     }
     if (!entry.ok) {
       process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: entry.error } }) + "\\n");
-      continue;
+      return;
     }
     process.stdout.write(JSON.stringify({
       jsonrpc: "2.0",
@@ -317,7 +323,7 @@ for (const line of lines) {
         },
       },
     }) + "\\n");
-    continue;
+    return;
   }
   if (req.method === "config/batchWrite") {
     if (!fixture.dropBatchWrite) {
@@ -329,8 +335,51 @@ for (const line of lines) {
       writeConfig(config);
     }
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\\n");
-    continue;
+    return;
   }
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "unknown method: " + req.method } }) + "\\n");
 }
+
+let buffer = "";
+let closed = false;
+const pendingLines = [];
+let scheduled = null;
+
+function flushNext() {
+  scheduled = null;
+  if (closed) return;
+  const line = pendingLines.shift();
+  if (line === undefined) return;
+  handleLine(line);
+  if (!closed && pendingLines.length > 0) {
+    scheduled = setTimeout(flushNext, 10);
+  }
+}
+
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  if (closed) return;
+  buffer += chunk;
+  let newlineIndex;
+  while ((newlineIndex = buffer.indexOf("\\n")) >= 0) {
+    const line = buffer.slice(0, newlineIndex).trim();
+    buffer = buffer.slice(newlineIndex + 1);
+    if (line.length > 0) {
+      pendingLines.push(line);
+    }
+  }
+  if (scheduled === null && pendingLines.length > 0) {
+    scheduled = setTimeout(flushNext, 10);
+  }
+});
+process.stdin.on("end", () => {
+  closed = true;
+  if (scheduled !== null) {
+    clearTimeout(scheduled);
+    scheduled = null;
+  }
+  pendingLines.length = 0;
+  process.exit(0);
+});
+process.stdin.resume();
 `;

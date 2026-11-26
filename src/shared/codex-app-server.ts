@@ -13,6 +13,7 @@
 // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
 
+import { fileURLToPath } from "node:url";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import {
   extractConfigObject,
@@ -81,8 +82,11 @@ type JsonRpcResponse = {
   readonly errorMessage: string | null;
 };
 
-const codexRpcTimeoutMilliseconds = 30_000;
+const codexRpcTimeoutMilliseconds = 60_000;
 const bareKeySegmentPattern = /^[A-Za-z0-9_-]+$/;
+const codexSessionScriptPath = fileURLToPath(
+  new URL("../../scripts/codex-app-server-session.ts", import.meta.url),
+);
 
 function escapeCodexKeySegment(segment: string): string {
   return segment.replaceAll("\\", "\\\\").replaceAll('"', '\\"');
@@ -175,16 +179,6 @@ function requireResponse(
   return { ok: true, result: response.result };
 }
 
-const initRequests: readonly object[] = [
-  {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "initialize",
-    params: { clientInfo: { name: "setup", version: "0" } },
-  },
-  { jsonrpc: "2.0", method: "initialized" },
-];
-
 function parseInitializedResponses(
   exitCode: number | null,
   stdout: string,
@@ -216,12 +210,16 @@ async function runInspectCodexRpc(params: {
   | { readonly ok: true; readonly responses: Map<number, JsonRpcResponse> }
   | { readonly ok: false; readonly error: string }
 > {
-  const input = encodeRpcLines([...initRequests, ...params.requests]);
+  const input = encodeRpcLines(params.requests);
   try {
     const ran = await runInspectProgram(
       params.programs,
-      params.validatePath(params.codexPath),
-      ["app-server"],
+      params.validatePath(process.execPath),
+      [
+        codexSessionScriptPath,
+        params.validatePath(params.codexPath),
+        "app-server",
+      ],
       { CODEX_HOME: params.codexHome },
       params.validatePath,
       input,
@@ -357,7 +355,6 @@ export async function writeCodexAppServerConfig<Effect extends string>(params: {
   readonly signal: AbortSignal;
 }): Promise<CodexBatchWriteResult> {
   const input = encodeRpcLines([
-    ...initRequests,
     {
       jsonrpc: "2.0",
       id: 2,
@@ -368,8 +365,12 @@ export async function writeCodexAppServerConfig<Effect extends string>(params: {
   const ran = await runDomainProgram(
     params.programs,
     params.recorded,
-    params.validatePath(params.codexPath),
-    ["app-server"],
+    params.validatePath(process.execPath),
+    [
+      codexSessionScriptPath,
+      params.validatePath(params.codexPath),
+      "app-server",
+    ],
     { CODEX_HOME: params.codexHome },
     params.validatePath,
     codexRpcTimeoutMilliseconds,

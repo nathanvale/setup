@@ -15,7 +15,7 @@
     "config/crossnote/**",
     "config/lnav/**"
   ],
-  "entry": ["tests/cli.test.ts"],
+  "entry": ["tests/cli.test.ts", "scripts/codex-app-server-session.ts"],
   "typeAware": {
     "enabled": true,
     "projects": ["tsconfig.json"],

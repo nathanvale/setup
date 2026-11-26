@@ -164,34 +164,32 @@ describe("Codex round 3 fixes: real Codex 0.171.0 plugin/list and plugin/read sh
         fx.commit,
       );
 
-      const rpcLines = [
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { clientInfo: { name: "test", version: "0" } },
+      const rpcLines = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "plugin/read",
+        params: {
+          pluginName: "nathanvale-skills",
+          marketplacePath: fx.marketplaceDir,
         },
-        { jsonrpc: "2.0", method: "initialized" },
-        {
-          jsonrpc: "2.0",
-          id: 2,
-          method: "plugin/read",
-          params: {
-            pluginName: "nathanvale-skills",
-            marketplacePath: fx.marketplaceDir,
-          },
-        },
-      ]
-        .map((msg) => JSON.stringify(msg))
-        .join("\n");
-
-      const child = Bun.spawnSync([join(binDir, "codex"), "app-server"], {
-        env,
-        stdin: new TextEncoder().encode(`${rpcLines}\n`),
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 15_000,
       });
+      const sessionScript = join(
+        import.meta.dir,
+        "..",
+        "scripts",
+        "codex-app-server-session.ts",
+      );
+
+      const child = Bun.spawnSync(
+        [process.execPath, sessionScript, join(binDir, "codex"), "app-server"],
+        {
+          env,
+          stdin: new TextEncoder().encode(`${rpcLines}\n`),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
       expect(child.exitCode).toBe(0);
       const responses: unknown[] = child.stdout
         .toString()

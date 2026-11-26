@@ -6,6 +6,7 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
+import { createMigrationScanCommand } from "./migration/scan.ts";
 import { causes } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
@@ -60,6 +61,7 @@ export type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly platform: string;
+  readonly now?: () => Date;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -173,9 +175,17 @@ export function setupCli(options: SetupCliOptions) {
     platform: options.platform,
   });
 
+  const migrationScan = createMigrationScanCommand({
+    repoRoot: options.repoRoot,
+    home: options.home,
+    stateRoot: options.stateRoot,
+    validatePath,
+    now: options.now ?? (() => new Date()),
+  });
+
   const contract = contractFor({
     cli: "setup",
-    commands: [status, install, check, plan],
+    commands: [status, install, check, plan, migrationScan],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

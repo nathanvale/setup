@@ -6,7 +6,7 @@ import {
   statSync,
 } from "node:fs";
 import { mkdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type {
   CheckItemResult,
   CheckItemStatus,
@@ -219,4 +219,52 @@ export async function writeProfileState(
   const tempPath = `${filePath}.setup-tmp`;
   await writeFile(tempPath, `${profile}\n`, "utf8");
   await rename(tempPath, filePath);
+}
+
+const maxSymlinkHops = 40;
+
+function pushPathComponents(stack: string[], pathValue: string): void {
+  const parts = pathValue.split("/");
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index];
+    if (part !== undefined && part.length > 0) {
+      stack.push(part);
+    }
+  }
+}
+
+export function resolvePathSafely(fullPath: string): string {
+  const absoluteStart = isAbsolute(fullPath) ? fullPath : resolve(fullPath);
+  const resolvedParts: string[] = [];
+  const pending: string[] = [];
+  pushPathComponents(pending, absoluteStart);
+  let hops = 0;
+
+  while (pending.length > 0) {
+    const part = pending.pop();
+    if (part === undefined || part === ".") continue;
+    if (part === "..") {
+      resolvedParts.pop();
+      continue;
+    }
+    const candidate = `/${[...resolvedParts, part].join("/")}`;
+    try {
+      const stat = lstatSync(candidate);
+      if (stat.isSymbolicLink() && hops < maxSymlinkHops) {
+        hops += 1;
+        const target = readlinkSync(candidate);
+        if (target.startsWith("/")) {
+          resolvedParts.length = 0;
+        }
+        pushPathComponents(pending, target);
+        continue;
+      }
+    } catch {
+      resolvedParts.push(part);
+      continue;
+    }
+    resolvedParts.push(part);
+  }
+
+  return `/${resolvedParts.join("/")}`;
 }

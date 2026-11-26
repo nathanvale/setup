@@ -1,12 +1,19 @@
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import { applyAtomicSymlink, inspectLinkStatus } from "../shared/filesystem.ts";
+import { applyAtomicPointerFile } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import {
   isConfirmedProgramResult,
   runDomainProgram,
 } from "../shared/programs.ts";
-import type { InstallItemStatus, LinkEntry, Profile } from "./rules.ts";
+import type {
+  InstallItemStatus,
+  LinkEntry,
+  PointerEntry,
+  PointerInstallResult,
+  Profile,
+} from "./rules.ts";
 import { expandHomePath } from "./rules.ts";
 
 export type InstallItemResult = {
@@ -86,6 +93,17 @@ export async function applyLinksStep(
       status: applied.status,
       changed: applied.changed,
     });
+  }
+}
+
+export async function applyPointersStep(
+  activePointers: readonly PointerEntry[],
+  home: string,
+  repoRoot: string,
+  appliedPointers: PointerInstallResult[],
+): Promise<void> {
+  for (const entry of activePointers) {
+    appliedPointers.push(await applyAtomicPointerFile(entry, home, repoRoot));
   }
 }
 

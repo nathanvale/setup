@@ -11,13 +11,20 @@ import {
   loadProfilePlan,
   writeProfileState,
 } from "../shared/filesystem.ts";
+import {
+  allPointersInPlace,
+  findConflictingPointerPaths,
+  findLinkedHarnessDestinations,
+} from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable } from "../shared/programs.ts";
-import { profileOption } from "./rules.ts";
+import type { PointerInstallResult } from "./rules.ts";
+import { pointersForProfile, profileOption } from "./rules.ts";
 import type { InstallItemResult, ToolsStepOutcome } from "./steps.ts";
 import {
   allLinksInPlace,
   applyLinksStep,
+  applyPointersStep,
   findMissingTools,
   nonRanCause,
   runToolsStep,
@@ -85,7 +92,12 @@ export function createInstallCommand(options: InstallCommandOptions) {
     },
     capabilities: { programs: true },
     effectClass: "external",
-    effects: ["install.tools", "links.apply", "profile.write"],
+    effects: [
+      "install.tools",
+      "links.apply",
+      "pointers.apply",
+      "profile.write",
+    ],
     ifNoResult: options.state.descriptor.ifNoResult,
     heldLockCause: "DOMAIN_SETUP_INSTALL_HELD",
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
@@ -117,9 +129,24 @@ export function createInstallCommand(options: InstallCommandOptions) {
       station(causes, {
         ...stationWords,
         commandIdentity: "setup.install",
-        causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+        causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
         trigger:
-          "A destination holds a real file or directory instead of a symlink.",
+          "A harness destination or one of its ancestors between HOME and it is a symlink.",
+        repairAction:
+          "Convert each linked harness destination with setup migration harness-cutover before running setup install again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Convert each linked harness destination with setup migration harness-cutover, then run setup install again.",
+          },
+        },
+        independentObservable: "setup.install:harness-linked",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.install",
+        causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+        trigger: "A destination holds a conflicting file or directory type.",
         repairAction:
           "Move or back up each conflicting destination, then run setup install again.",
         guidance: {
@@ -235,7 +262,29 @@ export function createInstallCommand(options: InstallCommandOptions) {
         );
       }
 
-      const conflicts = findConflictingRealPaths(activeLinks, options.home);
+      const activePointers = pointersForProfile(profile);
+      const linkedHarnesses = findLinkedHarnessDestinations(
+        activePointers,
+        options.home,
+      );
+      if (linkedHarnesses.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.install",
+            causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
+          },
+          {
+            message: `Refused: ${String(linkedHarnesses.length)} harness destination(s) or ancestor(s) are symlinks.`,
+            data: { profile, linkedHarnesses },
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      const conflicts = [
+        ...findConflictingRealPaths(activeLinks, options.home),
+        ...findConflictingPointerPaths(activePointers, options.home),
+      ];
       if (conflicts.length > 0) {
         return context.result(
           {
@@ -273,6 +322,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         miseExitCode: null,
       };
       const appliedItems: InstallItemResult[] = [];
+      const appliedPointers: PointerInstallResult[] = [];
 
       const outcome = await options.state.transaction(
         context.state,
@@ -312,6 +362,25 @@ export function createInstallCommand(options: InstallCommandOptions) {
             () =>
               Promise.resolve(
                 allLinksInPlace(activeLinks, options.home, options.repoRoot),
+              ),
+          );
+
+          await transaction.record(
+            "pointers.apply",
+            () =>
+              applyPointersStep(
+                activePointers,
+                options.home,
+                options.repoRoot,
+                appliedPointers,
+              ),
+            () =>
+              Promise.resolve(
+                allPointersInPlace(
+                  activePointers,
+                  options.home,
+                  options.repoRoot,
+                ),
               ),
           );
 
@@ -386,8 +455,11 @@ export function createInstallCommand(options: InstallCommandOptions) {
         );
       }
 
-      const changedCount = appliedItems.filter((item) => item.changed).length;
-      const unchangedCount = appliedItems.length - changedCount;
+      const changedCount =
+        appliedItems.filter((item) => item.changed).length +
+        appliedPointers.filter((item) => item.changed).length;
+      const unchangedCount =
+        appliedItems.length + appliedPointers.length - changedCount;
       return context.result(
         {
           commandIdentity: "setup.install",
@@ -408,6 +480,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
               exitCode: tools.miseExitCode,
             },
             items: appliedItems,
+            pointers: appliedPointers,
           },
           transaction: outcome.proof,
         },

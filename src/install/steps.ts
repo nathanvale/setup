@@ -224,6 +224,19 @@ export function toolFailed(tools: ToolsStepOutcome): boolean {
   );
 }
 
+export function toolFailureMessage(
+  profile: Profile,
+  tools: ToolsStepOutcome,
+): string {
+  if (tools.brewExitCode !== null && tools.brewExitCode !== 0) {
+    return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).`;
+  }
+  if (tools.miseExitCode !== null && tools.miseExitCode !== 0) {
+    return `Install step mise install failed for ${profile} (exit ${String(tools.miseExitCode)}).`;
+  }
+  return `Install for ${profile} stopped after completing an earlier effect.`;
+}
+
 export type InstallPreflightRefusal = {
   readonly ok: false;
   readonly causeCode:

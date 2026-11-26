@@ -22,6 +22,7 @@ import {
   runInstallPreflight,
   runToolsStep,
   toolFailed,
+  toolFailureMessage,
 } from "./steps.ts";
 
 const stationWords = {
@@ -44,7 +45,7 @@ const statusStep = {
 } as const;
 
 const unresolvedRepair =
-  "Run status to inspect unfinished setup operations, check the affected files and tools by hand, and resolve them before running install again.";
+  "Run setup status to inspect unfinished setup operations, check the affected tools and files by hand, then run setup install again.";
 
 const migrationRepair =
   "Move the live Mac over with the gated migration steps (config-split, harness-cutover, layer-cutover) before running setup install.";
@@ -182,7 +183,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
         commandIdentity: "setup.install",
         causeCode: "DOMAIN_SETUP_INSTALL_HELD",
         trigger: "Another setup install is running for this profile.",
-        repairAction: "Wait for that install to finish, then run again.",
+        repairAction:
+          "Run setup status to inspect the running operation, wait for it to finish, then run setup install again.",
         guidance: handoffGuidance(
           "Another setup install is running for this profile.",
         ),
@@ -205,7 +207,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         causeCode: "DOMAIN_SETUP_INSTALL_UNAVAILABLE",
         trigger: "The setup state folder cannot accept a new transaction.",
         repairAction:
-          "Inspect the state folder permissions and run status before retrying.",
+          "Inspect the state folder permissions and run setup status before retrying.",
         guidance: handoffGuidance(
           "The setup state folder cannot accept a new transaction.",
         ),
@@ -294,6 +296,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
           command: "setup.install",
           scope: { resources: [{ resource: "profile", key: profile }] },
           facts: { profile },
+          supersedeUnresolved: true,
         },
         async (transaction) => {
           tools = await transaction.record(
@@ -397,16 +400,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
       }
 
       if (outcome.proof.transactionState === "partially-completed") {
-        const message = toolFailed(tools)
-          ? `Install tool failed for ${profile} (brew=${String(tools.brewExitCode)}, mise=${String(tools.miseExitCode)}).`
-          : `Install for ${profile} stopped after completing an earlier effect.`;
         return context.result(
           {
             commandIdentity: "setup.install",
             causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
           },
           {
-            message,
+            message: toolFailureMessage(profile, tools),
             data: null,
             transaction: outcome.proof,
           },

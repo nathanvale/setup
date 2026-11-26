@@ -1,0 +1,276 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
+import { testFolder } from "./support/test-folder.ts";
+
+setDefaultTimeout(30_000);
+
+function writeKilledBrewStub(binDir: string): void {
+  writeFileSync(join(binDir, "brew"), "#!/bin/sh\nkill -9 $$\n");
+  chmodSync(join(binDir, "brew"), 0o755);
+}
+
+function writeWorkingBrewStub(binDir: string): void {
+  writeFileSync(join(binDir, "brew"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(binDir, "brew"), 0o755);
+}
+
+function readUnfinishedEntry(parsed: unknown): {
+  readonly operationId: string;
+  readonly commandIdentity: string;
+  readonly effects: readonly string[];
+} {
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("Expected JSON object envelope.");
+  }
+  const result: unknown = Reflect.get(parsed, "result");
+  if (typeof result !== "object" || result === null) {
+    throw new Error("Expected result object.");
+  }
+  const data: unknown = Reflect.get(result, "data");
+  if (typeof data !== "object" || data === null) {
+    throw new Error("Expected data object.");
+  }
+  const unfinished: unknown = Reflect.get(data, "unfinished");
+  if (!Array.isArray(unfinished) || unfinished.length === 0) {
+    throw new Error("Expected at least one unfinished entry.");
+  }
+  const first: unknown = unfinished[0];
+  if (typeof first !== "object" || first === null) {
+    throw new Error("Expected unfinished entry object.");
+  }
+  const operationId: unknown = Reflect.get(first, "operationId");
+  const commandIdentity: unknown = Reflect.get(first, "commandIdentity");
+  const effects: unknown = Reflect.get(first, "effects");
+  if (
+    typeof operationId !== "string" ||
+    typeof commandIdentity !== "string" ||
+    !Array.isArray(effects)
+  ) {
+    throw new Error("Malformed unfinished entry.");
+  }
+  const effectNames: string[] = [];
+  for (const entry of effects) {
+    if (typeof entry === "string") effectNames.push(entry);
+  }
+  return {
+    operationId,
+    commandIdentity,
+    effects: effectNames,
+  };
+}
+
+describe("setup install recovery and status reporting", () => {
+  test("fake brew exiting 1 reports a failed brew bundle step with exit 1 and a later clean install succeeds", () => {
+    const root = testFolder("install-brew-exit-1-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      const { binDir } = makeInstallStubBin(root);
+      const failingEnv = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+        STUB_BREW_FAIL: "1",
+      };
+
+      const failed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        failingEnv,
+      );
+      expect(failed.exitCode).toBe(3);
+      expect(failed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+          transactionState: "partially-completed",
+        },
+      });
+      expect(failed.stdout).not.toContain("DOMAIN_SETUP_INSTALL_UNCONFIRMED");
+      expect(failed.stdout).toContain("brew bundle");
+      expect(failed.stdout).toContain("exit 1");
+      expect(failed.stdout).toContain("status");
+
+      const workingEnv = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+      const healed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        workingEnv,
+      );
+      expect({ exitCode: healed.exitCode, stderr: healed.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(healed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "SUCCESS_COMPLETED",
+        },
+      });
+
+      const second = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        workingEnv,
+      );
+      expect({ exitCode: second.exitCode, stderr: second.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(second.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "SUCCESS_COMPLETED",
+          data: { changedCount: 0 },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("fake brew killed mid-run leaves an unresolved case named by status human output and healed on the next install", () => {
+    const root = testFolder("install-brew-killed-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      const { binDir } = makeInstallStubBin(root);
+      writeKilledBrewStub(binDir);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+
+      const killed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(killed.exitCode).toBe(3);
+      expect(killed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+          transactionState: "unknown",
+        },
+      });
+      expect(killed.stdout).toContain("status");
+
+      const statusJson = runSetupCli(["status", "--json"], env);
+      expect(statusJson.exitCode).toBe(0);
+      const entry = readUnfinishedEntry(statusJson.parsed);
+      expect(entry.commandIdentity).toBe("setup.install");
+      expect(entry.effects).toContain("install.tools");
+
+      const statusHuman = runSetupCli(["status"], env);
+      expect(statusHuman.exitCode).toBe(0);
+      const firstLine = statusHuman.stdout.split("\n")[0] ?? "";
+      expect(firstLine).not.toBe("The command-line tool runs.");
+      expect(firstLine).toContain(entry.operationId);
+      expect(firstLine).toContain("setup.install");
+      expect(firstLine).toContain("install.tools");
+
+      writeWorkingBrewStub(binDir);
+      const healed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({ exitCode: healed.exitCode, stderr: healed.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(healed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "SUCCESS_COMPLETED",
+        },
+      });
+
+      const statusAfter = runSetupCli(["status", "--json"], env);
+      expect(statusAfter.parsed).toMatchObject({
+        result: {
+          data: { unfinished: [] },
+        },
+      });
+
+      const second = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({ exitCode: second.exitCode, stderr: second.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(second.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "SUCCESS_COMPLETED",
+          data: { changedCount: 0 },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an unresolved desktop install does not block an unrelated shell profile install", () => {
+    const root = testFolder("install-scope-isolation-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      const { binDir } = makeInstallStubBin(root);
+      writeKilledBrewStub(binDir);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+
+      const killedDesktop = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(killedDesktop.exitCode).toBe(3);
+      expect(killedDesktop.parsed).toMatchObject({
+        result: {
+          causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+        },
+      });
+
+      const shellInstall = runSetupCli(
+        ["install", "--profile", "shell", "--json"],
+        env,
+      );
+      expect({
+        exitCode: shellInstall.exitCode,
+        stderr: shellInstall.stderr,
+      }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(shellInstall.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "SUCCESS_COMPLETED",
+        },
+      });
+
+      const statusJson = runSetupCli(["status", "--json"], env);
+      const entry = readUnfinishedEntry(statusJson.parsed);
+      expect(entry.commandIdentity).toBe("setup.install");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

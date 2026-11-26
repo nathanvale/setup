@@ -395,10 +395,12 @@ exit 0
     const root = testFolder("codex-r2-link-source-");
     try {
       const fx = createPinnedPluginFixture(root);
-      const outsideLinkTarget = join(root, "outside-hooks.json");
-      writeFileSync(outsideLinkTarget, '{"hooks":[]}\n');
-      const linkedHookPath = join(root, "linked-hooks.json");
-      symlinkSync(fx.hookSourcePath, linkedHookPath);
+      const linkedHookPath = join(
+        fx.installedDir,
+        "hooks",
+        "claude",
+        "linked-hooks.json",
+      );
 
       const { codexFixtureFile, env } = makeCliCodexHarness(
         root,
@@ -421,6 +423,7 @@ exit 0
         reviewedHookHash,
       );
 
+      symlinkSync(fx.hookSourcePath, linkedHookPath);
       writeFileSync(
         codexFixtureFile,
         `${JSON.stringify(makeSingleHookConfig(linkedHookPath, fx.marketplaceDir), null, 2)}\n`,
@@ -435,6 +438,7 @@ exit 0
         stderr: "",
       });
       expect(second.stdout).toContain("untrusted-now");
+      expect(second.stdout.toLowerCase()).toContain("symlink");
       expect(
         readFileSync(join(fx.codexHome, "config.toml"), "utf8"),
       ).not.toContain(reviewedHookHash);

@@ -164,6 +164,12 @@ export function verifyHookSourcePath(params: {
       reason: `Refused hook source path: not absolute (${sourcePath}).`,
     };
   }
+  if (sourcePath.split(sep).includes("..")) {
+    return {
+      ok: false,
+      reason: `Refused hook source path: parent traversal not allowed (${sourcePath}).`,
+    };
+  }
   const matchedRoot = isStrictlyInside(installedRealPath, sourcePath)
     ? installedRealPath
     : installedPath !== undefined && isStrictlyInside(installedPath, sourcePath)

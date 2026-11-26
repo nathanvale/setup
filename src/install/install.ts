@@ -197,11 +197,10 @@ export function createInstallCommand(options: InstallCommandOptions) {
           backupResult = await transaction.record(
             "backup.apply",
             () =>
-              backup &&
-              (backupCandidates.length > 0 ||
-                hasUnfinishedBackupRun(options.home, options.xdgDataHome))
+              (backup && backupCandidates.length > 0) ||
+              hasUnfinishedBackupRun(options.home, options.xdgDataHome)
                 ? applyBackupRun({
-                    candidates: backupCandidates,
+                    candidates: backup ? backupCandidates : [],
                     home: options.home,
                     ...(options.xdgDataHome === undefined
                       ? {}

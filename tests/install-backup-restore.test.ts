@@ -4,7 +4,6 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
@@ -12,52 +11,22 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
+  gitconfigContent,
+  listBackupRuns,
+  makeBackupTestFixture,
+  seedConflictingDotfiles,
+  zprofileContent,
+} from "./support/backup-fixture.ts";
+import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
+import { runSetupCli } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
 
 const repoRoot = join(import.meta.dir, "..");
-const zprofileContent = 'eval "$(/opt/homebrew/bin/brew shellenv)"\n';
-const gitconfigContent = "[user]\n\tname = Ada Lovelace\n";
-
-function makeFixture(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  const { binDir, logFile } = makeInstallStubBin(root);
-  return {
-    home,
-    stateHome,
-    logFile,
-    env: {
-      HOME: home,
-      XDG_STATE_HOME: stateHome,
-      PATH: `${binDir}:/usr/bin:/bin`,
-    },
-  };
-}
-
-function seedConflictingDotfiles(home: string) {
-  const zprofilePath = join(home, ".zprofile");
-  const gitconfigPath = join(home, ".gitconfig");
-  writeFileSync(zprofilePath, zprofileContent, { mode: 0o600 });
-  chmodSync(zprofilePath, 0o600);
-  writeFileSync(gitconfigPath, gitconfigContent, { mode: 0o644 });
-  chmodSync(gitconfigPath, 0o644);
-  return { zprofilePath, gitconfigPath };
-}
-
-function listBackupRuns(backupsRoot: string): string[] {
-  if (!existsSync(backupsRoot)) return [];
-  return readdirSync(backupsRoot)
-    .filter((name) => name.startsWith("backup-"))
-    .sort();
-}
 
 function readLedgerRows(
   ledgerPath: string,
@@ -81,7 +50,7 @@ describe("setup install --backup and setup restore (issue 15)", () => {
   test("install without --backup refuses regular ~/.zprofile and ~/.gitconfig with nothing changed and repair naming setup install --backup", () => {
     const root = testFolder("backup-refuse-");
     try {
-      const { home, stateHome, env } = makeFixture(root);
+      const { home, stateHome, env } = makeBackupTestFixture(root);
       seedConflictingDotfiles(home);
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
@@ -118,7 +87,7 @@ describe("setup install --backup and setup restore (issue 15)", () => {
   test("plan lists ~/.zprofile and ~/.gitconfig as files --backup would move and changes nothing", () => {
     const root = testFolder("backup-plan-");
     try {
-      const { home, stateHome, env } = makeFixture(root);
+      const { home, stateHome, env } = makeBackupTestFixture(root);
       seedConflictingDotfiles(home);
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
@@ -157,7 +126,7 @@ describe("setup install --backup and setup restore (issue 15)", () => {
   test("install --backup moves both regular files into one 0700 backup run with done ledger rows, links both, and restore puts originals back byte-for-byte with mode then declines a second restore", () => {
     const root = testFolder("backup-roundtrip-");
     try {
-      const { home, stateHome, env } = makeFixture(root);
+      const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
 
       const installed = runSetupCli(
@@ -257,7 +226,7 @@ describe("setup install --backup and setup restore (issue 15)", () => {
   test("restore declines and names the row without touching the file when the user replaced a setup link with their own file", () => {
     const root = testFolder("backup-restore-conflict-");
     try {
-      const { home, stateHome, env } = makeFixture(root);
+      const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath } = seedConflictingDotfiles(home);
 
       const installed = runSetupCli(
@@ -299,7 +268,7 @@ describe("setup install --backup and setup restore (issue 15)", () => {
   test("install --backup declines a directory at a link destination and never moves it", () => {
     const root = testFolder("backup-dir-conflict-");
     try {
-      const { home, stateHome, env } = makeFixture(root);
+      const { home, stateHome, env } = makeBackupTestFixture(root);
       const zshConfigDir = join(home, ".config", "zsh");
       mkdirSync(zshConfigDir, { recursive: true });
       writeFileSync(join(zshConfigDir, "custom.zsh"), "# keep\n", "utf8");

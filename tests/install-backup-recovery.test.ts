@@ -1,54 +1,25 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { backupCrashWorkerPath } from "./support/backup-crash-worker.ts";
-import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
+import {
+  gitconfigContent,
+  listBackupRuns,
+  makeBackupTestFixture,
+  seedConflictingDotfiles,
+  zprofileContent,
+} from "./support/backup-fixture.ts";
+import { runSetupCli } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
 
 const repoRoot = join(import.meta.dir, "..");
-const zprofileContent = 'eval "$(/opt/homebrew/bin/brew shellenv)"\n';
-const gitconfigContent = "[user]\n\tname = Ada Lovelace\n";
 
 function setupRecoveryHome(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  const { binDir } = makeInstallStubBin(root);
-  const zprofilePath = join(home, ".zprofile");
-  const gitconfigPath = join(home, ".gitconfig");
-  writeFileSync(zprofilePath, zprofileContent, { mode: 0o600 });
-  chmodSync(zprofilePath, 0o600);
-  writeFileSync(gitconfigPath, gitconfigContent, { mode: 0o644 });
-  chmodSync(gitconfigPath, 0o644);
-  return {
-    home,
-    zprofilePath,
-    gitconfigPath,
-    env: {
-      HOME: home,
-      XDG_STATE_HOME: stateHome,
-      PATH: `${binDir}:/usr/bin:/bin`,
-    },
-  };
-}
-
-function listRunDirs(backupsRoot: string): string[] {
-  if (!existsSync(backupsRoot)) return [];
-  return readdirSync(backupsRoot)
-    .filter((name) => name.startsWith("backup-"))
-    .sort();
+  const { home, env } = makeBackupTestFixture(root);
+  const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+  return { home, zprofilePath, gitconfigPath, env };
 }
 
 function runCrashWorker(
@@ -110,7 +81,7 @@ describe("setup install --backup XDG and crash recovery (issue 15)", () => {
           "setup",
           "backups",
         );
-        expect(listRunDirs(defaultBackupsRoot).length).toBe(1);
+        expect(listBackupRuns(defaultBackupsRoot).length).toBe(1);
         expect(existsSync(outsideData)).toBe(false);
 
         const restored = runSetupCli(["restore", "--json"], xdgEnv);
@@ -155,7 +126,7 @@ describe("setup install --backup XDG and crash recovery (issue 15)", () => {
         "setup",
         "backups",
       );
-      expect(listRunDirs(customBackupsRoot).length).toBe(1);
+      expect(listBackupRuns(customBackupsRoot).length).toBe(1);
       expect(lstatSync(customBackupsRoot).mode & 0o777).toBe(0o700);
 
       const restored = runSetupCli(["restore", "--json"], xdgEnv);
@@ -193,7 +164,7 @@ describe("setup install --backup XDG and crash recovery (issue 15)", () => {
           "setup",
           "backups",
         );
-        const runsAfterCrash = listRunDirs(backupsRoot);
+        const runsAfterCrash = listBackupRuns(backupsRoot);
         expect(runsAfterCrash.length).toBe(1);
         const runDir = join(backupsRoot, runsAfterCrash[0] ?? "");
 
@@ -225,7 +196,7 @@ describe("setup install --backup XDG and crash recovery (issue 15)", () => {
         });
         expect(lstatSync(zprofilePath).isSymbolicLink()).toBe(true);
         expect(lstatSync(gitconfigPath).isSymbolicLink()).toBe(true);
-        expect(listRunDirs(backupsRoot).length).toBe(1);
+        expect(listBackupRuns(backupsRoot).length).toBe(1);
 
         const restored = runSetupCli(["restore", "--json"], env);
         expect({

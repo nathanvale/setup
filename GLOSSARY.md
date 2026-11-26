@@ -72,6 +72,10 @@ A single JSON Pointer path declared in an `owned-key/*.json` file whose exact va
 
 The machine target selected by `--profile` (`desktop`, `server`, or `shell`) that determines which tools and link-map entries `setup install`, `setup check`, and `setup plan` apply. Defaults to `desktop` on macOS and `shell` on Linux; `server` targets the Mac Mini.
 
+## Reviewed plugin
+
+A Codex plugin pinned to a reviewed commit SHA in `reviewed-plugin.json` (mapping `<plugin>@<marketplace>` to a 40-character commit hash). `setup install` trusts a hook from `codex app-server` `hooks/list` only when its key begins `<plugin>@<marketplace>:`, `plugin/read` resolves a local marketplace clone inside `$CODEX_HOME/.tmp/marketplaces/` without traversing a symlink, `git rev-parse HEAD` equals the pinned commit, and `git status --porcelain` is empty. Any other hook stays untrusted and fails closed.
+
 ## Route file
 
 A startup Markdown file listed in `migration.json` (such as `$HOME/code/wiki-personal/startup.md` or `$HOME/code/agent-home/startup.md`) whose backticked `$HOME/...` and `~/...` routes must resolve on disk and must not point into the old checkout or graveyard.

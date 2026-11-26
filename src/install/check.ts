@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../shared/causes.ts";
+import { inspectCodexState } from "../shared/codex-trust.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
@@ -187,6 +188,13 @@ export function createCheckCommand(options: CheckCommandOptions) {
         home: options.home,
         repoRoot: options.repoRoot,
       });
+      const codex = await inspectCodexState({
+        profile,
+        repoRoot: options.repoRoot,
+        home: options.home,
+        programs: context.programs,
+        validatePath: options.validatePath,
+      });
       const profileState = inspectProfileState(options.home, profile);
       const brewOk =
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
@@ -194,6 +202,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const linksOk = items.every((item) => item.status === "in-place");
       const pointersOk = pointers.every((item) => item.status === "in-place");
       const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
+      const codexOk = codex.status === "in-place" || codex.status === "skipped";
       const profileOk = profileState.status === "in-place";
 
       if (
@@ -202,6 +211,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         linksOk &&
         pointersOk &&
         ownedKeysOk &&
+        codexOk &&
         profileOk
       ) {
         return context.result(
@@ -220,6 +230,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
               items,
               pointers,
               ownedKeys,
+              codex,
             },
             effects: nothingChanged,
           },
@@ -239,7 +250,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place, codex: ${codex.status}).`,
           data: {
             profile,
             ok: false,
@@ -249,6 +260,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             items,
             pointers,
             ownedKeys,
+            codex,
           },
           effects: nothingChanged,
         },

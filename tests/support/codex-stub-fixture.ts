@@ -1,0 +1,344 @@
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type StubHookFixture = {
+  readonly key: string;
+  readonly sourcePath: string;
+  readonly enabled: boolean;
+  readonly currentHash: string;
+};
+
+export type StubPluginFixture =
+  | {
+      readonly ok: true;
+      readonly sourceType: string;
+      readonly sourcePath: string;
+    }
+  | {
+      readonly ok: false;
+      readonly error: string;
+    };
+
+export type CodexStubConfig = {
+  readonly hooks: readonly StubHookFixture[];
+  readonly plugins: Readonly<Record<string, StubPluginFixture>>;
+  readonly hooksListError?: string;
+  readonly configReadError?: string;
+};
+
+const stubServerScript = `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const logFile = process.env.CODEX_STUB_LOG ?? "";
+const fixtureFile = process.env.CODEX_STUB_FIXTURE ?? "";
+const codexHome = process.env.CODEX_HOME || join(process.env.HOME || "", ".codex");
+const configPath = join(codexHome, "config.toml");
+
+function isPlainObject(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readFixture() {
+  if (!fixtureFile || !existsSync(fixtureFile)) {
+    return { hooks: [], plugins: {} };
+  }
+  return JSON.parse(readFileSync(fixtureFile, "utf8"));
+}
+
+function readConfig() {
+  if (!existsSync(configPath)) return {};
+  const raw = readFileSync(configPath, "utf8");
+  if (raw.trim() === "") return {};
+  return Bun.TOML.parse(raw);
+}
+
+function parseKeyPath(keyPath) {
+  const tokens = [];
+  let index = 0;
+  while (index < keyPath.length) {
+    if (keyPath[index] === ".") {
+      index += 1;
+      continue;
+    }
+    if (keyPath[index] === '"') {
+      index += 1;
+      let token = "";
+      while (index < keyPath.length && keyPath[index] !== '"') {
+        if (keyPath[index] === "\\\\" && index + 1 < keyPath.length) {
+          index += 1;
+          token += keyPath[index];
+          index += 1;
+        } else {
+          token += keyPath[index];
+          index += 1;
+        }
+      }
+      index += 1;
+      tokens.push(token);
+    } else {
+      let token = "";
+      while (index < keyPath.length && keyPath[index] !== ".") {
+        token += keyPath[index];
+        index += 1;
+      }
+      tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+function setKeyPath(root, keyPath, value) {
+  const tokens = parseKeyPath(keyPath);
+  let current = root;
+  for (let i = 0; i < tokens.length - 1; i += 1) {
+    const seg = tokens[i];
+    if (!isPlainObject(current[seg])) {
+      current[seg] = {};
+    }
+    current = current[seg];
+  }
+  const leaf = tokens[tokens.length - 1];
+  if (leaf !== undefined) {
+    current[leaf] = value;
+  }
+}
+
+function formatTomlKey(segment) {
+  if (/^[A-Za-z0-9_-]+$/.test(segment)) return segment;
+  const escaped = segment.replaceAll("\\\\", "\\\\\\\\").replaceAll('"', '\\\\"');
+  return '"' + escaped + '"';
+}
+
+function formatTomlValue(value) {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "boolean" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return "[" + value.map(formatTomlValue).join(", ") + "]";
+  if (isPlainObject(value)) {
+    const entries = Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => formatTomlKey(k) + " = " + formatTomlValue(v));
+    return "{ " + entries.join(", ") + " }";
+  }
+  return '""';
+}
+
+function serializeToml(obj, prefix = []) {
+  const lines = [];
+  const entries = Object.entries(obj).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const scalars = entries.filter(([, v]) => !isPlainObject(v));
+  const tables = entries.filter(([, v]) => isPlainObject(v));
+  if (prefix.length > 0 && scalars.length > 0) {
+    lines.push("[" + prefix.map(formatTomlKey).join(".") + "]");
+  }
+  for (const [k, v] of scalars) {
+    lines.push(formatTomlKey(k) + " = " + formatTomlValue(v));
+  }
+  if (scalars.length > 0 && tables.length > 0) {
+    lines.push("");
+  }
+  for (const [k, v] of tables) {
+    const sub = serializeToml(v, [...prefix, k]);
+    if (sub.length > 0) {
+      lines.push(sub);
+    }
+  }
+  return lines.join("\\n");
+}
+
+function writeConfig(config) {
+  mkdirSync(dirname(configPath), { recursive: true });
+  const text = serializeToml(config).trimEnd() + "\\n";
+  writeFileSync(configPath, text, "utf8");
+}
+
+function appendLog(entry) {
+  if (!logFile) return;
+  const existing = existsSync(logFile) ? readFileSync(logFile, "utf8") : "";
+  writeFileSync(logFile, existing + JSON.stringify(entry) + "\\n", "utf8");
+}
+
+const input = await new Response(Bun.stdin.stream()).text();
+const lines = input.split("\\n").map((line) => line.trim()).filter((line) => line.length > 0);
+const fixture = readFixture();
+
+for (const line of lines) {
+  const req = JSON.parse(line);
+  appendLog({ method: req.method, params: req.params ?? null });
+  if (req.id === undefined) continue;
+  if (req.method === "initialize") {
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { userAgent: "codex-stub/0.171.0" } }) + "\\n");
+    continue;
+  }
+  if (req.method === "config/read") {
+    if (fixture.configReadError) {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: fixture.configReadError } }) + "\\n");
+      continue;
+    }
+    const cfg = readConfig();
+    if (isPlainObject(cfg.marketplaces)) {
+      for (const [name, entry] of Object.entries(cfg.marketplaces)) {
+        if (isPlainObject(entry)) {
+          cfg.marketplaces[name] = { ref: null, last_revision: null, ...entry };
+        }
+      }
+    }
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { config: cfg } }) + "\\n");
+    continue;
+  }
+  if (req.method === "hooks/list") {
+    if (fixture.hooksListError) {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks: [], errors: [{ message: fixture.hooksListError }] }] } }) + "\\n");
+      continue;
+    }
+    const config = readConfig();
+    const state = isPlainObject(config.hooks) && isPlainObject(config.hooks.state) ? config.hooks.state : {};
+    const hooks = fixture.hooks.map((hook) => {
+      const record = isPlainObject(state[hook.key]) ? state[hook.key] : null;
+      const trustedHash = record && typeof record.trusted_hash === "string" ? record.trusted_hash : null;
+      const trustStatus =
+        trustedHash === null
+          ? "untrusted"
+          : trustedHash === hook.currentHash
+            ? "trusted"
+            : "modified";
+      return {
+        key: hook.key,
+        sourcePath: hook.sourcePath,
+        enabled: hook.enabled,
+        currentHash: hook.currentHash,
+        trustStatus,
+      };
+    });
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { data: [{ hooks, errors: [] }] } }) + "\\n");
+    continue;
+  }
+  if (req.method === "plugin/read") {
+    const pluginName = req.params && typeof req.params.pluginName === "string" ? req.params.pluginName : "";
+    const entry = fixture.plugins[pluginName];
+    if (!entry) {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32004, message: "plugin not found: " + pluginName } }) + "\\n");
+      continue;
+    }
+    if (!entry.ok) {
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: entry.error } }) + "\\n");
+      continue;
+    }
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: req.id,
+      result: {
+        version: null,
+        localVersion: null,
+        installedAt: null,
+        source: { type: entry.sourceType, path: entry.sourcePath },
+      },
+    }) + "\\n");
+    continue;
+  }
+  if (req.method === "config/batchWrite") {
+    const config = readConfig();
+    const edits = Array.isArray(req.params?.edits) ? req.params.edits : [];
+    for (const edit of edits) {
+      setKeyPath(config, edit.keyPath, edit.value);
+    }
+    writeConfig(config);
+    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\\n");
+    continue;
+  }
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, error: { code: -32601, message: "unknown method: " + req.method } }) + "\\n");
+}
+`;
+
+export function installCodexStub(
+  root: string,
+  binDir: string,
+  config: CodexStubConfig,
+): {
+  readonly codexLogFile: string;
+  readonly codexFixtureFile: string;
+} {
+  const codexLogFile = join(root, "codex-requests.jsonl");
+  const codexFixtureFile = join(root, "codex-fixture.json");
+  const serverScriptPath = join(root, "codex-stub-server.ts");
+  writeFileSync(codexLogFile, "");
+  writeFileSync(codexFixtureFile, `${JSON.stringify(config, null, 2)}\n`);
+  writeFileSync(serverScriptPath, stubServerScript);
+
+  const wrapper = `#!/bin/sh
+if [ "$1" = "app-server" ]; then
+  CODEX_STUB_LOG="${codexLogFile}" CODEX_STUB_FIXTURE="${codexFixtureFile}" exec "${process.execPath}" run "${serverScriptPath}"
+fi
+printf 'unexpected codex args: %s\\n' "$*" >&2
+exit 2
+`;
+  const codexBin = join(binDir, "codex");
+  writeFileSync(codexBin, wrapper);
+  chmodSync(codexBin, 0o755);
+
+  return { codexLogFile, codexFixtureFile };
+}
+
+export type RecordedCodexRequest = {
+  readonly method: string;
+  readonly params: unknown;
+};
+
+export function readCodexRequests(
+  codexLogFile: string,
+): readonly RecordedCodexRequest[] {
+  const raw = readFileSync(codexLogFile, "utf8").trim();
+  if (raw === "") return [];
+  return raw.split("\n").map((line) => {
+    const parsed: unknown = JSON.parse(line);
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new Error(`Invalid recorded codex request: ${line}`);
+    }
+    const method: unknown = Reflect.get(parsed, "method");
+    const params: unknown = Reflect.get(parsed, "params");
+    return {
+      method: typeof method === "string" ? method : "",
+      params,
+    };
+  });
+}
+
+export function createCodexMarketplaceClone(marketplaceDir: string): {
+  readonly commit: string;
+} {
+  mkdirSync(marketplaceDir, { recursive: true });
+  writeFileSync(join(marketplaceDir, "README.md"), "# skills\n");
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  for (const args of [
+    ["init", "--quiet", "--initial-branch=main"],
+    ["add", "README.md"],
+    ["commit", "--quiet", "-m", "initial"],
+  ]) {
+    const res = Bun.spawnSync(["git", ...args], {
+      cwd: marketplaceDir,
+      env: gitEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (res.exitCode !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
+    }
+  }
+  const head = Bun.spawnSync(["git", "rev-parse", "HEAD"], {
+    cwd: marketplaceDir,
+    env: gitEnv,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (head.exitCode !== 0) {
+    throw new Error(`git rev-parse HEAD failed: ${head.stderr.toString()}`);
+  }
+  return { commit: head.stdout.toString().trim() };
+}

@@ -66,6 +66,7 @@ export function runInspectProgram(
   args: readonly string[],
   envOverrides?: Readonly<Record<string, string>>,
   validatePath?: PathValidator,
+  input?: Uint8Array,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
     executable,
@@ -76,6 +77,7 @@ export function runInspectProgram(
   return programs.inspect({
     executable: resolved.executable,
     args: resolved.args,
+    ...(input === undefined ? {} : { input }),
     timeoutMilliseconds: defaultTimeoutMilliseconds,
     outputLimitBytes: defaultOutputLimitBytes,
     shutdownMilliseconds: defaultShutdownMilliseconds,
@@ -90,6 +92,7 @@ export function runDomainProgram<Effect extends string>(
   envOverrides?: Readonly<Record<string, string>>,
   validatePath?: PathValidator,
   timeoutMilliseconds: number = defaultTimeoutMilliseconds,
+  input?: Uint8Array,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
     executable,
@@ -100,6 +103,7 @@ export function runDomainProgram<Effect extends string>(
   return programs.domain(recorded).start({
     executable: resolved.executable,
     args: resolved.args,
+    ...(input === undefined ? {} : { input }),
     timeoutMilliseconds,
     outputLimitBytes: defaultOutputLimitBytes,
     shutdownMilliseconds: defaultShutdownMilliseconds,

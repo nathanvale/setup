@@ -166,7 +166,14 @@ export function resolveProfile(
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
     ? ["mise install", "link-map"]
-    : ["brew bundle", "mise install", "link-map", "pointers", "owned-keys"];
+    : [
+        "brew bundle",
+        "mise install",
+        "link-map",
+        "pointers",
+        "owned-keys",
+        "codex-trust",
+      ];
 }
 
 export function pointersForProfile(profile: Profile): readonly PointerEntry[] {

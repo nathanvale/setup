@@ -115,6 +115,7 @@ describe("harness instruction pointers (AC-04)", () => {
               "link-map",
               "pointers",
               "owned-keys",
+              "codex-trust",
             ],
             pointers: expectedPointers.map((entry) => ({
               harness: entry.harness,

@@ -267,6 +267,7 @@ describe("setup install, check, and plan (AC-02)", () => {
               "link-map",
               "pointers",
               "owned-keys",
+              "codex-trust",
             ],
           },
         },

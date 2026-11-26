@@ -1,0 +1,16 @@
+{
+  "file": "~/.codex/config.toml",
+  "keys": {
+    "/marketplaces/nathanvale": {
+      "source_type": "git",
+      "source": "git@github.com:nathanvale/skills.git"
+    },
+    "/marketplaces/nathanvale-private": {
+      "source_type": "git",
+      "source": "git@github.com:nathanvale/skills-private.git"
+    },
+    "/plugins/nathanvale-skills@nathanvale/enabled": true,
+    "/plugins/nathanvale-skills-private@nathanvale-private/enabled": true
+  },
+  "hooks": []
+}

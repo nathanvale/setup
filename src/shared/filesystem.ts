@@ -23,7 +23,8 @@ import {
   resolveProfile,
   seedsForProfile,
 } from "../install/rules.ts";
-import { readSeedMapFile } from "./seeds.ts";
+import type { SeedValidationError } from "./seeds.ts";
+import { readSeedMapFile, validateSeedEntries } from "./seeds.ts";
 
 export function isMissingError(error: unknown): boolean {
   const code: unknown = Reflect.get(Object(error), "code");
@@ -68,6 +69,7 @@ export type ProfilePlanContext = {
   readonly profile: Profile;
   readonly activeLinks: readonly LinkEntry[];
   readonly activeSeeds: readonly SeedEntry[];
+  readonly seedErrors: readonly SeedValidationError[];
   readonly brewfilePath: string;
 };
 
@@ -77,14 +79,17 @@ export function brewfilePathForRepo(repoRoot: string): string {
 
 export function loadProfilePlan(
   repoRoot: string,
+  home: string,
   rawProfile: string | undefined,
   platform: string,
 ): ProfilePlanContext {
   const profile = resolveProfile(rawProfile, platform);
   const activeLinks = linksForProfile(readLinkMapFile(repoRoot), profile);
-  const activeSeeds = seedsForProfile(readSeedMapFile(repoRoot), profile);
+  const allSeeds = readSeedMapFile(repoRoot);
+  const seedErrors = validateSeedEntries(allSeeds, home, repoRoot);
+  const activeSeeds = seedsForProfile(allSeeds, profile);
   const brewfilePath = brewfilePathForRepo(repoRoot);
-  return { profile, activeLinks, activeSeeds, brewfilePath };
+  return { profile, activeLinks, activeSeeds, seedErrors, brewfilePath };
 }
 
 function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {

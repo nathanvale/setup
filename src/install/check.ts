@@ -7,6 +7,7 @@ import { causes } from "../shared/causes.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
+import { formatSeedValidationMessage } from "../shared/seeds.ts";
 import { profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -126,10 +127,46 @@ export function createCheckCommand(options: CheckCommandOptions) {
         },
         independentObservable: "setup.check:drift",
       }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode:
+          "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+        trigger:
+          "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+        repairAction:
+          "Fix the invalid destination or source in config/seeds.json, then run setup check again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup check again.",
+          },
+        },
+        independentObservable: "setup.check:invalid-seeds",
+      }),
     ],
     run: async (input, context) => {
-      const { profile, activeLinks, activeSeeds, brewfilePath } =
-        loadProfilePlan(options.repoRoot, input["--profile"], options.platform);
+      const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
+        loadProfilePlan(
+          options.repoRoot,
+          options.home,
+          input["--profile"],
+          options.platform,
+        );
+      if (seedErrors.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode:
+              "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: formatSeedValidationMessage(seedErrors),
+            data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
 
       let brewCheck: CheckToolResult = { status: "skipped", exitCode: null };
       if (profile !== "shell") {

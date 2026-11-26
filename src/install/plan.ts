@@ -1,15 +1,10 @@
 import type { commonCauses } from "agent-cli-kernel";
-import { command } from "agent-cli-kernel";
+import { command, station } from "agent-cli-kernel";
+import { causes, nothingChanged, stationWords } from "../shared/causes.ts";
 import { loadProfilePlan } from "../shared/filesystem.ts";
+import { formatSeedValidationMessage } from "../shared/seeds.ts";
 import { plannedStepsForProfile, profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
-
-const nothingChanged = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
 
 export type PlanCommandOptions = {
   readonly repoRoot: string;
@@ -32,12 +27,55 @@ export function createPlanCommand(options: PlanCommandOptions) {
       additionalOptions: false,
     },
     capabilities: {},
+    stations: [
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.plan",
+        causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+        trigger: "The install plan was built from valid repository manifests.",
+        repairAction: null,
+        guidance: { next: { kind: "done" } },
+        independentObservable: "setup.plan:planned",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.plan",
+        causeCode:
+          "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+        trigger:
+          "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+        repairAction:
+          "Fix the invalid destination or source in config/seeds.json, then run setup plan again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup plan again.",
+          },
+        },
+        independentObservable: "setup.plan:invalid-seeds",
+      }),
+    ],
     run: (input, context) => {
-      const { profile, activeLinks, activeSeeds } = loadProfilePlan(
+      const { profile, activeLinks, activeSeeds, seedErrors } = loadProfilePlan(
         options.repoRoot,
+        options.home,
         input["--profile"],
         options.platform,
       );
+      if (seedErrors.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.plan",
+            causeCode:
+              "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: formatSeedValidationMessage(seedErrors),
+            data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
       const steps = plannedStepsForProfile(profile);
       const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,

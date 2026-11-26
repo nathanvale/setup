@@ -11,6 +11,7 @@ import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
 import { allPointersInPlace } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { allSeedsPresent } from "../shared/seeds.ts";
+import { runInstallPreflight } from "./preflight.ts";
 import type {
   OwnedKeyInstallResult,
   PointerInstallResult,
@@ -29,7 +30,6 @@ import {
   findSupersededIncompleteTools,
   formatSupersededToolsWarning,
   nonRanCause,
-  runInstallPreflight,
   runToolsStep,
   toolFailed,
   toolFailureMessage,
@@ -76,8 +76,13 @@ export function createInstallCommand(options: InstallCommandOptions) {
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
     stations: installStations(options.repoRoot),
     run: async (input, context) => {
-      const { profile, activeLinks, activeSeeds, brewfilePath } =
-        loadProfilePlan(options.repoRoot, input["--profile"], options.platform);
+      const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
+        loadProfilePlan(
+          options.repoRoot,
+          options.home,
+          input["--profile"],
+          options.platform,
+        );
 
       const preflight = runInstallPreflight({
         profile,
@@ -86,8 +91,26 @@ export function createInstallCommand(options: InstallCommandOptions) {
         stateRoot: options.stateRoot,
         activeLinks,
         activeSeeds,
+        seedErrors,
       });
       if (!preflight.ok) {
+        if (
+          preflight.causeCode ===
+          ("DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses)
+        ) {
+          return context.result(
+            {
+              commandIdentity: "setup.install",
+              causeCode:
+                "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+            },
+            {
+              message: preflight.message,
+              data: null,
+              effects: nothingChanged,
+            },
+          );
+        }
         return context.result(
           {
             commandIdentity: "setup.install",

@@ -1,6 +1,12 @@
-import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import { chmod, copyFile, mkdir, rename, rm, symlink } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   SeedCheckResult,
   SeedCheckStatus,
@@ -15,6 +21,12 @@ export type LinkedSeedDestination = {
   readonly linkedPath: string;
 };
 
+export type SeedValidationError = {
+  readonly destination: string;
+  readonly source: string;
+  readonly reason: string;
+};
+
 function isMissingError(error: unknown): boolean {
   const code: unknown = Reflect.get(Object(error), "code");
   return code === "ENOENT" || code === "ENOTDIR";
@@ -27,6 +39,108 @@ function lstatOrNull(filePath: string) {
     if (isMissingError(error)) return null;
     throw error;
   }
+}
+
+function isStrictlyInside(candidate: string, root: string): boolean {
+  const rel = relative(root, candidate);
+  return (
+    rel.length > 0 &&
+    rel !== "." &&
+    rel !== ".." &&
+    !rel.startsWith(`..${sep}`) &&
+    !isAbsolute(rel)
+  );
+}
+
+function resolveSeedDestination(template: string, home: string): string | null {
+  const resolvedHome = resolve(home);
+  let candidate: string;
+  if (template.startsWith("~/")) {
+    candidate = resolve(resolvedHome, template.slice(2));
+  } else if (isAbsolute(template)) {
+    candidate = resolve(template);
+  } else {
+    return null;
+  }
+  return isStrictlyInside(candidate, resolvedHome) ? candidate : null;
+}
+
+function resolveSeedSourceCandidate(
+  source: string,
+  repoRoot: string,
+): string | null {
+  if (source.length === 0 || isAbsolute(source)) return null;
+  const resolvedRepo = resolve(repoRoot);
+  const candidate = resolve(resolvedRepo, source);
+  return isStrictlyInside(candidate, resolvedRepo) ? candidate : null;
+}
+
+function validateSeedSource(
+  entry: SeedEntry,
+  repoRoot: string,
+): SeedValidationError | null {
+  const candidate = resolveSeedSourceCandidate(entry.source, repoRoot);
+  if (candidate === null) {
+    return {
+      destination: entry.destination,
+      source: entry.source,
+      reason: `Seed source resolves outside repository root: ${entry.source}`,
+    };
+  }
+  const stat = lstatOrNull(candidate);
+  if (stat === null) {
+    return {
+      destination: entry.destination,
+      source: entry.source,
+      reason: `Seed source does not exist: ${entry.source}`,
+    };
+  }
+  if (!stat.isFile() && !stat.isDirectory()) {
+    return {
+      destination: entry.destination,
+      source: entry.source,
+      reason: `Seed source must be a regular file or directory: ${entry.source}`,
+    };
+  }
+  const realRepo = realpathSync(resolve(repoRoot));
+  const realSource = realpathSync(candidate);
+  if (!isStrictlyInside(realSource, realRepo)) {
+    return {
+      destination: entry.destination,
+      source: entry.source,
+      reason: `Seed source resolves outside repository root: ${entry.source}`,
+    };
+  }
+  return null;
+}
+
+export function validateSeedEntries(
+  entries: readonly SeedEntry[],
+  home: string,
+  repoRoot: string,
+): readonly SeedValidationError[] {
+  const errors: SeedValidationError[] = [];
+  for (const entry of entries) {
+    if (resolveSeedDestination(entry.destination, home) === null) {
+      errors.push({
+        destination: entry.destination,
+        source: entry.source,
+        reason: `Seed destination resolves outside HOME: ${entry.destination}`,
+      });
+    }
+    const sourceError = validateSeedSource(entry, repoRoot);
+    if (sourceError !== null) {
+      errors.push(sourceError);
+    }
+  }
+  return errors;
+}
+
+export function formatSeedValidationMessage(
+  errors: readonly SeedValidationError[],
+): string {
+  const details = errors.map((entry) => entry.reason).join("; ");
+  return `Refused: ${String(errors.length)} invalid seed entry issue(s) in config/seeds.json: ${details}`;
 }
 
 export function readSeedMapFile(repoRoot: string): readonly SeedEntry[] {
@@ -142,7 +256,20 @@ export async function applySeedEntry(
   home: string,
   repoRoot: string,
 ): Promise<SeedInstallResult> {
-  const destination = expandHomePath(entry.destination, home);
+  const destination = resolveSeedDestination(entry.destination, home);
+  if (destination === null) {
+    throw new Error(`Refused to copy seed outside HOME: ${entry.destination}`);
+  }
+  const sourceError = validateSeedSource(entry, repoRoot);
+  if (sourceError !== null) {
+    throw new Error(sourceError.reason);
+  }
+  const source = resolveSeedSourceCandidate(entry.source, repoRoot);
+  if (source === null) {
+    throw new Error(
+      `Refused to copy seed from outside repository root: ${entry.source}`,
+    );
+  }
   const linkedPath = findLinkedPathInHome(destination, home);
   if (linkedPath !== null) {
     throw new Error(`Refused to copy seed through link: ${linkedPath}`);
@@ -155,7 +282,6 @@ export async function applySeedEntry(
       changed: false,
     };
   }
-  const source = join(repoRoot, entry.source);
   await mkdir(dirname(destination), { recursive: true });
   const tempPath = `${destination}.setup-tmp`;
   await rm(tempPath, { recursive: true, force: true });

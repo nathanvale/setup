@@ -3,7 +3,7 @@ import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { OwnedKeyFileSpec, Profile } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
-import { readCodexPlugin } from "./codex-app-server.ts";
+import { listCodexMarketplaces, readCodexPlugin } from "./codex-app-server.ts";
 import {
   gitNoOptionalLocksEnv,
   verifyInstalledPluginCopy,
@@ -12,6 +12,7 @@ import {
   describeVerificationError,
   lstatOrNull,
   verifyConfinedDirectory,
+  verifyConfinedFile,
 } from "./codex-path-confinement.ts";
 import type { OwnedKeyValidationError } from "./owned-keys.ts";
 import { loadOwnedKeySpecs } from "./owned-keys.ts";
@@ -273,18 +274,49 @@ export async function verifyReviewedPlugin(params: {
         reason: `Invalid reviewed plugin key: ${params.pluginKey}`,
       };
     }
-    const marketplacePath = join(
-      params.codexHome,
-      ".tmp",
-      "marketplaces",
-      marketplaceName,
+    const listed = await listCodexMarketplaces({
+      programs: params.programs,
+      codexPath: params.codexPath,
+      codexHome: params.codexHome,
+      validatePath: params.validatePath,
+    });
+    if (!listed.ok) {
+      return { ok: false, reason: listed.error };
+    }
+    const matchingMarketplaces = listed.marketplaces.filter(
+      (entry) => entry.name === marketplaceName,
     );
+    if (matchingMarketplaces.length === 0) {
+      return {
+        ok: false,
+        reason: `Marketplace ${marketplaceName} is not listed by codex plugin/list.`,
+      };
+    }
+    if (
+      matchingMarketplaces.length > 1 ||
+      matchingMarketplaces[0] === undefined
+    ) {
+      return {
+        ok: false,
+        reason: `Marketplace ${marketplaceName} is listed multiple times by codex plugin/list.`,
+      };
+    }
+    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
+    const manifestCheck = verifyConfinedFile({
+      codexHome: params.codexHome,
+      rootDir: join(marketplacesRoot, marketplaceName),
+      targetPath: matchingMarketplaces[0].path,
+      label: "marketplace manifest",
+    });
+    if (!manifestCheck.ok) {
+      return { ok: false, reason: manifestCheck.reason };
+    }
     const pluginRead = await readCodexPlugin({
       programs: params.programs,
       codexPath: params.codexPath,
       codexHome: params.codexHome,
       pluginName,
-      marketplacePath,
+      marketplacePath: manifestCheck.realPath,
       validatePath: params.validatePath,
     });
     if (!pluginRead.ok) {
@@ -296,7 +328,6 @@ export async function verifyReviewedPlugin(params: {
         reason: `Refused plugin source type ${pluginRead.sourceType} (expected local).`,
       };
     }
-    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
     const pathCheck = verifyConfinedDirectory({
       codexHome: params.codexHome,
       rootDir: marketplacesRoot,

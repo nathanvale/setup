@@ -16,6 +16,7 @@ import {
   createCodexMarketplaceClone,
   installCodexStub,
   installPinnedGitShim,
+  makeLocalPluginFixture,
   populateInstalledPluginCopy,
   readCodexRequests,
 } from "./support/codex-stub-fixture.ts";
@@ -56,6 +57,30 @@ function makeCliCodexHarness(
     CODEX_STUB_FIXTURE: codexFixtureFile,
   };
   return { home, stateHome, codexHome, binDir, codexLogFile, env };
+}
+
+function makeSingleHookStubConfig(
+  sourcePath: string,
+  manifestPath: string,
+  marketplaceDir: string,
+): CodexStubConfig {
+  return {
+    hooks: [
+      {
+        key: reviewedHookKey,
+        sourcePath,
+        enabled: true,
+        currentHash: reviewedHookHash,
+      },
+    ],
+    plugins: {
+      "nathanvale-skills": makeLocalPluginFixture(
+        "nathanvale",
+        manifestPath,
+        marketplaceDir,
+      ),
+    },
+  };
 }
 
 function sha256File(filePath: string): string {
@@ -114,16 +139,14 @@ describe("Codex round 1 fixes via spawned CLI", () => {
     try {
       const home = join(root, "home");
       const codexHome = join(home, ".codex");
-      const marketplaceDir = join(
-        codexHome,
-        ".tmp",
-        "marketplaces",
-        "nathanvale",
+      const marketplaceDir = join(codexHome, ".tmp/marketplaces/nathanvale");
+      const { commit, manifestPath } = createCodexMarketplaceClone(
+        marketplaceDir,
+        {
+          "README.md": "# skills\n",
+          "hooks/hooks.json": '{"command":"echo safe"}\n',
+        },
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir, {
-        "README.md": "# skills\n",
-        "hooks/hooks.json": '{"command":"echo safe"}\n',
-      });
       const installedDir = populateInstalledPluginCopy(
         codexHome,
         "nathanvale",
@@ -135,23 +158,14 @@ describe("Codex round 1 fixes via spawned CLI", () => {
         '{"command":"echo tampered"}\n',
       );
 
-      const { binDir, env } = makeCliCodexHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(installedDir, "hooks", "hooks.json"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { binDir, env } = makeCliCodexHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(installedDir, "hooks", "hooks.json"),
+          manifestPath,
+          marketplaceDir,
+        ),
+      );
       installPinnedGitShim(binDir, commit, repoPinnedCommit);
 
       const installed = runSetupCli(
@@ -176,16 +190,14 @@ describe("Codex round 1 fixes via spawned CLI", () => {
     try {
       const home = join(root, "home");
       const codexHome = join(home, ".codex");
-      const marketplaceDir = join(
-        codexHome,
-        ".tmp",
-        "marketplaces",
-        "nathanvale",
+      const marketplaceDir = join(codexHome, ".tmp/marketplaces/nathanvale");
+      const { commit, manifestPath } = createCodexMarketplaceClone(
+        marketplaceDir,
+        {
+          "README.md": "# skills\n",
+          "hooks/hooks.json": '{"command":"echo safe"}\n',
+        },
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir, {
-        "README.md": "# skills\n",
-        "hooks/hooks.json": '{"command":"echo safe"}\n',
-      });
       const installedDir = populateInstalledPluginCopy(
         codexHome,
         "nathanvale",
@@ -193,23 +205,14 @@ describe("Codex round 1 fixes via spawned CLI", () => {
         marketplaceDir,
       );
 
-      const { binDir, env } = makeCliCodexHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(installedDir, "hooks", "hooks.json"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { binDir, env } = makeCliCodexHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(installedDir, "hooks", "hooks.json"),
+          manifestPath,
+          marketplaceDir,
+        ),
+      );
       installPinnedGitShim(binDir, commit, repoPinnedCommit);
 
       const first = runSetupCli(
@@ -349,15 +352,13 @@ describe("Codex round 1 fixes via spawned CLI", () => {
     try {
       const home = join(root, "home");
       const codexHome = join(home, ".codex");
-      const marketplaceDir = join(
-        codexHome,
-        ".tmp",
-        "marketplaces",
-        "nathanvale",
+      const marketplaceDir = join(codexHome, ".tmp/marketplaces/nathanvale");
+      const { commit, manifestPath } = createCodexMarketplaceClone(
+        marketplaceDir,
+        {
+          "README.md": "# skills\n",
+        },
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir, {
-        "README.md": "# skills\n",
-      });
       const installedDir = populateInstalledPluginCopy(
         codexHome,
         "nathanvale",
@@ -365,23 +366,14 @@ describe("Codex round 1 fixes via spawned CLI", () => {
         marketplaceDir,
       );
 
-      const { binDir, env } = makeCliCodexHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(installedDir, "README.md"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { binDir, env } = makeCliCodexHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(installedDir, "README.md"),
+          manifestPath,
+          marketplaceDir,
+        ),
+      );
       installPinnedGitShim(binDir, commit, repoPinnedCommit);
 
       const installed = runSetupCli(

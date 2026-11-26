@@ -14,6 +14,7 @@ import {
   type CodexStubConfig,
   createCodexMarketplaceClone,
   installCodexStub,
+  makeLocalPluginFixture,
   populateInstalledPluginCopy,
   readCodexRequests,
 } from "./support/codex-stub-fixture.ts";
@@ -102,6 +103,23 @@ function makeFixtureHarness(root: string, stubConfig: CodexStubConfig) {
   return { home, stateHome, codexHome, binDir, codexLogFile, env };
 }
 
+function makeSingleHookStubConfig(
+  sourcePath: string,
+  plugin: CodexStubConfig["plugins"][string],
+): CodexStubConfig {
+  return {
+    hooks: [
+      {
+        key: reviewedHookKey,
+        sourcePath,
+        enabled: true,
+        currentHash: reviewedHookHash,
+      },
+    ],
+    plugins: { "nathanvale-skills": plugin },
+  };
+}
+
 function hasBatchWrite(codexLogFile: string): boolean {
   return readCodexRequests(codexLogFile).some(
     (req) => req.method === "config/batchWrite",
@@ -120,10 +138,13 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         "marketplaces",
         "nathanvale",
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir, {
-        "README.md": "# skills\n",
-        "hooks/claude/hooks.json": '{"hooks":[]}\n',
-      });
+      const { commit, manifestPath } = createCodexMarketplaceClone(
+        marketplaceDir,
+        {
+          "README.md": "# skills\n",
+          "hooks/claude/hooks.json": '{"hooks":[]}\n',
+        },
+      );
       const installedDir = populateInstalledPluginCopy(
         codexHome,
         "nathanvale",
@@ -131,23 +152,13 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         marketplaceDir,
       );
       const fixtureRepo = createFixtureRepoWithPin(root, commit);
-      const { stateHome, codexLogFile, env } = makeFixtureHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(installedDir, "hooks", "claude", "hooks.json"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { stateHome, codexLogFile, env } = makeFixtureHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(installedDir, "hooks", "claude", "hooks.json"),
+          makeLocalPluginFixture("nathanvale", manifestPath, marketplaceDir),
+        ),
+      );
 
       await withScopedEnv(env, async () => {
         const { contract, setup } = setupCli({
@@ -233,27 +244,17 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         "marketplaces",
         "nathanvale",
       );
-      const { commit: actualCommit } =
+      const { commit: actualCommit, manifestPath } =
         createCodexMarketplaceClone(marketplaceDir);
       const expectedCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
       const fixtureRepo = createFixtureRepoWithPin(root, expectedCommit);
-      const { stateHome, codexLogFile, env } = makeFixtureHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(marketplaceDir, "hooks.json"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { stateHome, codexLogFile, env } = makeFixtureHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(marketplaceDir, "hooks.json"),
+          makeLocalPluginFixture("nathanvale", manifestPath, marketplaceDir),
+        ),
+      );
 
       await withScopedEnv(env, async () => {
         const { contract, setup } = setupCli({
@@ -310,26 +311,17 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         "marketplaces",
         "nathanvale",
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir);
+      const { commit, manifestPath } =
+        createCodexMarketplaceClone(marketplaceDir);
       writeFileSync(join(marketplaceDir, "README.md"), "# dirty edit\n");
       const fixtureRepo = createFixtureRepoWithPin(root, commit);
-      const { stateHome, codexLogFile, env } = makeFixtureHarness(root, {
-        hooks: [
-          {
-            key: reviewedHookKey,
-            sourcePath: join(marketplaceDir, "hooks.json"),
-            enabled: true,
-            currentHash: reviewedHookHash,
-          },
-        ],
-        plugins: {
-          "nathanvale-skills": {
-            ok: true,
-            sourceType: "local",
-            sourcePath: marketplaceDir,
-          },
-        },
-      });
+      const { stateHome, codexLogFile, env } = makeFixtureHarness(
+        root,
+        makeSingleHookStubConfig(
+          join(marketplaceDir, "hooks.json"),
+          makeLocalPluginFixture("nathanvale", manifestPath, marketplaceDir),
+        ),
+      );
 
       await withScopedEnv(env, async () => {
         const { contract, setup } = setupCli({
@@ -386,11 +378,11 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
             },
           ],
           plugins: {
-            "nathanvale-skills": {
-              ok: true,
-              sourceType: "local",
-              sourcePath: candidatePath,
-            },
+            "nathanvale-skills": makeLocalPluginFixture(
+              "nathanvale",
+              join(candidatePath, ".claude-plugin", "marketplace.json"),
+              candidatePath,
+            ),
           },
         });
 
@@ -432,6 +424,13 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
     try {
       const home = join(root, "home");
       const codexHome = join(home, ".codex");
+      const marketplaceDir = join(
+        codexHome,
+        ".tmp",
+        "marketplaces",
+        "nathanvale",
+      );
+      const { manifestPath } = createCodexMarketplaceClone(marketplaceDir);
       const fixtureRepo = createFixtureRepoWithPin(
         root,
         "70f29004fdcc211f9b41047cb58fdca7a295064e",
@@ -448,6 +447,8 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         plugins: {
           "nathanvale-skills": {
             ok: false,
+            marketplaceName: "nathanvale",
+            marketplacePath: manifestPath,
             error: "plugin metadata unavailable",
           },
         },

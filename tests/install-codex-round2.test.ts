@@ -36,7 +36,7 @@ function createPinnedPluginFixture(root: string) {
   const codexHome = join(home, ".codex");
   const marketplaceDir = join(codexHome, ".tmp", "marketplaces", "nathanvale");
   mkdirSync(stateHome, { recursive: true });
-  const { commit } = createCodexMarketplaceClone(marketplaceDir, {
+  const { commit, manifestPath } = createCodexMarketplaceClone(marketplaceDir, {
     "README.md": "# skills\n",
     "hooks/claude/hooks.json": '{"hooks":[]}\n',
     "hooks/coordinator/compaction-reground.sh": "#!/bin/sh\necho safe\n",
@@ -59,6 +59,7 @@ function createPinnedPluginFixture(root: string) {
     stateHome,
     codexHome,
     marketplaceDir,
+    manifestPath,
     installedDir,
     hookSourcePath,
     hookScriptPath,
@@ -69,6 +70,7 @@ function createPinnedPluginFixture(root: string) {
 function makeSingleHookConfig(
   sourcePath: string,
   marketplaceDir: string,
+  manifestPath: string,
 ): CodexStubConfig {
   return {
     hooks: [
@@ -82,6 +84,8 @@ function makeSingleHookConfig(
     plugins: {
       "nathanvale-skills": {
         ok: true,
+        marketplaceName: "nathanvale",
+        marketplacePath: manifestPath,
         sourceType: "local",
         sourcePath: marketplaceDir,
       },
@@ -198,7 +202,11 @@ describe("Codex round 2 fixes via spawned CLI", () => {
         fx.home,
         fx.stateHome,
         fx.codexHome,
-        makeSingleHookConfig(fx.hookSourcePath, fx.marketplaceDir),
+        makeSingleHookConfig(
+          fx.hookSourcePath,
+          fx.marketplaceDir,
+          fx.manifestPath,
+        ),
         fx.commit,
       );
 
@@ -247,7 +255,11 @@ exit 0
         fx.home,
         fx.stateHome,
         fx.codexHome,
-        makeSingleHookConfig(fx.hookSourcePath, fx.marketplaceDir),
+        makeSingleHookConfig(
+          fx.hookSourcePath,
+          fx.marketplaceDir,
+          fx.manifestPath,
+        ),
         fx.commit,
       );
 
@@ -285,7 +297,11 @@ exit 0
         fx.home,
         fx.stateHome,
         fx.codexHome,
-        makeSingleHookConfig(fx.hookSourcePath, fx.marketplaceDir),
+        makeSingleHookConfig(
+          fx.hookSourcePath,
+          fx.marketplaceDir,
+          fx.manifestPath,
+        ),
         fx.commit,
       );
 
@@ -353,7 +369,11 @@ exit 0
         fx.home,
         fx.stateHome,
         fx.codexHome,
-        makeSingleHookConfig(fx.hookSourcePath, fx.marketplaceDir),
+        makeSingleHookConfig(
+          fx.hookSourcePath,
+          fx.marketplaceDir,
+          fx.manifestPath,
+        ),
         fx.commit,
       );
 
@@ -371,7 +391,7 @@ exit 0
 
       writeFileSync(
         codexFixtureFile,
-        `${JSON.stringify(makeSingleHookConfig(otherHookSourcePath, fx.marketplaceDir), null, 2)}\n`,
+        `${JSON.stringify(makeSingleHookConfig(otherHookSourcePath, fx.marketplaceDir, fx.manifestPath), null, 2)}\n`,
       );
 
       const second = runSetupCli(
@@ -407,7 +427,11 @@ exit 0
         fx.home,
         fx.stateHome,
         fx.codexHome,
-        makeSingleHookConfig(fx.hookSourcePath, fx.marketplaceDir),
+        makeSingleHookConfig(
+          fx.hookSourcePath,
+          fx.marketplaceDir,
+          fx.manifestPath,
+        ),
         fx.commit,
       );
 
@@ -426,7 +450,7 @@ exit 0
       symlinkSync(fx.hookSourcePath, linkedHookPath);
       writeFileSync(
         codexFixtureFile,
-        `${JSON.stringify(makeSingleHookConfig(linkedHookPath, fx.marketplaceDir), null, 2)}\n`,
+        `${JSON.stringify(makeSingleHookConfig(linkedHookPath, fx.marketplaceDir, fx.manifestPath), null, 2)}\n`,
       );
 
       const second = runSetupCli(

@@ -14,7 +14,13 @@
 // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
 
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
-import { isPlainObject } from "./owned-key-doc.ts";
+import {
+  extractConfigObject,
+  extractInstalledPluginPath,
+  extractPluginSource,
+  parseCodexHooksList,
+  parseCodexMarketplaceList,
+} from "./codex-rpc-parsers.ts";
 import type { PathValidator } from "./programs.ts";
 import {
   isConfirmedProgramResult,
@@ -50,6 +56,18 @@ export type CodexPluginReadResult =
       readonly sourceType: string;
       readonly sourcePath: string;
       readonly installedPath?: string;
+    }
+  | { readonly ok: false; readonly error: string };
+
+export type CodexMarketplaceEntry = {
+  readonly name: string;
+  readonly path: string;
+};
+
+export type CodexMarketplaceListResult =
+  | {
+      readonly ok: true;
+      readonly marketplaces: readonly CodexMarketplaceEntry[];
     }
   | { readonly ok: false; readonly error: string };
 
@@ -157,106 +175,6 @@ function requireResponse(
   return { ok: true, result: response.result };
 }
 
-function parseSingleCodexHook(item: unknown): CodexHookEntry | null {
-  if (typeof item !== "object" || item === null || Array.isArray(item)) {
-    return null;
-  }
-  const key: unknown = Reflect.get(item, "key");
-  const sourcePath: unknown = Reflect.get(item, "sourcePath");
-  const enabled: unknown = Reflect.get(item, "enabled");
-  const currentHash: unknown = Reflect.get(item, "currentHash");
-  const trustStatus: unknown = Reflect.get(item, "trustStatus");
-  if (
-    typeof key !== "string" ||
-    typeof sourcePath !== "string" ||
-    typeof currentHash !== "string" ||
-    typeof trustStatus !== "string"
-  ) {
-    return null;
-  }
-  return {
-    key,
-    sourcePath,
-    enabled: enabled === true,
-    currentHash,
-    trustStatus,
-  };
-}
-
-function collectEntryErrors(rawErrors: unknown, problems: string[]): void {
-  if (!Array.isArray(rawErrors)) return;
-  for (const entry of rawErrors) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const message: unknown = Reflect.get(entry, "message");
-    if (typeof message === "string" && message.length > 0) {
-      problems.push(message);
-    }
-  }
-}
-
-function collectHooksFromEntry(
-  entry: unknown,
-  hooks: CodexHookEntry[],
-  problems: string[],
-): void {
-  if (typeof entry !== "object" || entry === null) return;
-  const rawHooks: unknown = Reflect.get(entry, "hooks");
-  if (Array.isArray(rawHooks)) {
-    for (const item of rawHooks) {
-      const parsed = parseSingleCodexHook(item);
-      if (parsed !== null) hooks.push(parsed);
-    }
-  }
-  collectEntryErrors(Reflect.get(entry, "errors"), problems);
-}
-
-function parseCodexHooksList(
-  raw: unknown,
-):
-  | { readonly ok: true; readonly hooks: readonly CodexHookEntry[] }
-  | { readonly ok: false; readonly error: string } {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return {
-      ok: false,
-      error: "codex app-server hooks/list returned non-object.",
-    };
-  }
-  const data: unknown = Reflect.get(raw, "data");
-  if (!Array.isArray(data)) {
-    return {
-      ok: false,
-      error: "codex app-server hooks/list missing data array.",
-    };
-  }
-  const hooks: CodexHookEntry[] = [];
-  const problems: string[] = [];
-  for (const entry of data) {
-    collectHooksFromEntry(entry, hooks, problems);
-  }
-  if (hooks.length === 0 && problems.length > 0) {
-    return {
-      ok: false,
-      error: `Codex could not load its hooks: ${problems.join("; ")}`,
-    };
-  }
-  return { ok: true, hooks };
-}
-
-function asObject(value: unknown): object | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value
-    : null;
-}
-
-function extractConfigObject(raw: unknown): object | null {
-  const obj = asObject(raw);
-  if (obj === null) return null;
-  const nested: unknown = Object.hasOwn(obj, "config")
-    ? Reflect.get(obj, "config")
-    : undefined;
-  return asObject(nested) ?? obj;
-}
-
 const initRequests: readonly object[] = [
   {
     jsonrpc: "2.0",
@@ -360,37 +278,21 @@ export async function readCodexAppServerState(params: {
     : parsedHooks;
 }
 
-function extractPluginSource(raw: unknown): object | null {
-  const obj = asObject(raw);
-  if (obj === null) return null;
-  const direct = asObject(
-    Object.hasOwn(obj, "source") ? Reflect.get(obj, "source") : undefined,
-  );
-  if (direct !== null && isPlainObject(direct)) return direct;
-  const plugin = asObject(
-    Object.hasOwn(obj, "plugin") ? Reflect.get(obj, "plugin") : undefined,
-  );
-  if (plugin === null) return null;
-  const nested = asObject(
-    Object.hasOwn(plugin, "source") ? Reflect.get(plugin, "source") : undefined,
-  );
-  return nested !== null && isPlainObject(nested) ? nested : null;
-}
-
-function extractInstalledPluginPath(raw: unknown): string | undefined {
-  const obj = asObject(raw);
-  if (obj === null) return undefined;
-  const plugin = asObject(
-    Object.hasOwn(obj, "plugin") ? Reflect.get(obj, "plugin") : undefined,
-  );
-  for (const container of plugin !== null ? [obj, plugin] : [obj]) {
-    for (const key of ["installedPath", "installPath", "cachePath"]) {
-      if (!Object.hasOwn(container, key)) continue;
-      const value: unknown = Reflect.get(container, key);
-      if (typeof value === "string" && value.length > 0) return value;
-    }
-  }
-  return undefined;
+export async function listCodexMarketplaces(params: {
+  readonly programs: ProgramsCapability;
+  readonly codexPath: string;
+  readonly codexHome: string;
+  readonly validatePath: PathValidator;
+}): Promise<CodexMarketplaceListResult> {
+  const rpc = await runInspectCodexRpc({
+    ...params,
+    label: "plugin/list",
+    requests: [{ jsonrpc: "2.0", id: 2, method: "plugin/list", params: {} }],
+  });
+  if (!rpc.ok) return rpc;
+  const listResp = requireResponse(rpc.responses, 2, "plugin/list");
+  if (!listResp.ok) return listResp;
+  return parseCodexMarketplaceList(listResp.result);
 }
 
 export async function readCodexPlugin(params: {

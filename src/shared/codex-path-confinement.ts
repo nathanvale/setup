@@ -152,74 +152,124 @@ export function verifyConfinedDirectory(params: {
   }
 }
 
-export function verifyHookSourcePath(params: {
-  readonly installedRealPath: string;
-  readonly installedPath?: string;
-  readonly sourcePath: string;
-}): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  const { installedRealPath, installedPath, sourcePath } = params;
-  if (!isAbsolute(sourcePath)) {
+function verifyRegularFileInsideRoot(params: {
+  readonly realRoot: string;
+  readonly rootAlias?: string | undefined;
+  readonly targetPath: string;
+  readonly label: string;
+  readonly outsideDescription: string;
+}):
+  | { readonly ok: true; readonly realPath: string }
+  | { readonly ok: false; readonly reason: string } {
+  const { realRoot, rootAlias, targetPath, label, outsideDescription } = params;
+  if (!isAbsolute(targetPath)) {
     return {
       ok: false,
-      reason: `Refused hook source path: not absolute (${sourcePath}).`,
+      reason: `Refused ${label}: not absolute (${targetPath}).`,
     };
   }
-  if (sourcePath.split(sep).includes("..")) {
+  if (targetPath.split(sep).includes("..")) {
     return {
       ok: false,
-      reason: `Refused hook source path: parent traversal not allowed (${sourcePath}).`,
+      reason: `Refused ${label}: parent traversal not allowed (${targetPath}).`,
     };
   }
-  const matchedRoot = isStrictlyInside(installedRealPath, sourcePath)
-    ? installedRealPath
-    : installedPath !== undefined && isStrictlyInside(installedPath, sourcePath)
-      ? installedPath
+  const matchedRoot = isStrictlyInside(realRoot, targetPath)
+    ? realRoot
+    : rootAlias !== undefined && isStrictlyInside(rootAlias, targetPath)
+      ? rootAlias
       : null;
   if (matchedRoot === null) {
     return {
       ok: false,
-      reason: `Refused hook source path: ${sourcePath} is outside verified installed copy (${installedRealPath}).`,
+      reason: `Refused ${label}: ${targetPath} is outside ${outsideDescription}.`,
     };
   }
-  const linkCheck = checkSymlinkSegment(
-    matchedRoot,
-    sourcePath,
-    "hook source path",
-  );
+  const linkCheck = checkSymlinkSegment(matchedRoot, targetPath, label);
   if (!linkCheck.ok) return linkCheck;
   if (linkCheck.hasSymlink) {
     return {
       ok: false,
-      reason: `Refused hook source path: symlink detected (${sourcePath}).`,
+      reason: `Refused ${label}: symlink detected (${targetPath}).`,
     };
   }
-  const stat = lstatSafely(sourcePath, "hook source path");
+  const stat = lstatSafely(targetPath, label);
   if (!stat.ok) return stat;
   if (stat.stat === null) {
     return {
       ok: false,
-      reason: `Refused hook source path: missing file (${sourcePath}).`,
+      reason: `Refused ${label}: missing file (${targetPath}).`,
     };
   }
   if (stat.stat.isSymbolicLink() || !stat.stat.isFile()) {
     return {
       ok: false,
-      reason: `Refused hook source path: not a regular file (${sourcePath}).`,
+      reason: `Refused ${label}: not a regular file (${targetPath}).`,
     };
   }
   try {
-    const realSource = realpathSync(sourcePath);
-    if (!realSource.startsWith(`${installedRealPath}${sep}`)) {
+    const realTarget = realpathSync(targetPath);
+    if (!realTarget.startsWith(`${realRoot}${sep}`)) {
       return {
         ok: false,
-        reason: `Refused hook source path: ${sourcePath} resolves outside verified installed copy (${installedRealPath}).`,
+        reason: `Refused ${label}: ${targetPath} resolves outside ${outsideDescription}.`,
       };
     }
-    return { ok: true };
+    return { ok: true, realPath: realTarget };
   } catch (error) {
     return {
       ok: false,
-      reason: `Refused hook source path: cannot resolve ${sourcePath} (${describeVerificationError(error)}).`,
+      reason: `Refused ${label}: cannot resolve ${targetPath} (${describeVerificationError(error)}).`,
     };
   }
+}
+
+export function verifyConfinedFile(params: {
+  readonly codexHome: string;
+  readonly rootDir: string;
+  readonly targetPath: string;
+  readonly label: string;
+}):
+  | { readonly ok: true; readonly realPath: string }
+  | { readonly ok: false; readonly reason: string } {
+  const { codexHome, rootDir, targetPath, label } = params;
+  const rootCheck = verifyRealDirectory(
+    codexHome,
+    rootDir,
+    `${label} root`,
+    `Refused ${label} root: missing folder (${rootDir}).`,
+    `Refused ${label} root: not a real directory (${rootDir}).`,
+  );
+  if (!rootCheck.ok) return rootCheck;
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(rootDir);
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Refused ${label} root: cannot resolve ${rootDir} (${describeVerificationError(error)}).`,
+    };
+  }
+  return verifyRegularFileInsideRoot({
+    realRoot,
+    rootAlias: rootDir,
+    targetPath,
+    label: `${label} path`,
+    outsideDescription: rootDir,
+  });
+}
+
+export function verifyHookSourcePath(params: {
+  readonly installedRealPath: string;
+  readonly installedPath?: string;
+  readonly sourcePath: string;
+}): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+  const verified = verifyRegularFileInsideRoot({
+    realRoot: params.installedRealPath,
+    rootAlias: params.installedPath,
+    targetPath: params.sourcePath,
+    label: "hook source path",
+    outsideDescription: `verified installed copy (${params.installedRealPath})`,
+  });
+  return verified.ok ? { ok: true } : verified;
 }

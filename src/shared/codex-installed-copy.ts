@@ -1,6 +1,11 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
+import {
+  describeVerificationError,
+  lstatSafely,
+  verifyConfinedDirectory,
+} from "./codex-path-confinement.ts";
 import type { PathValidator } from "./programs.ts";
 import { runInspectProgram } from "./programs.ts";
 
@@ -8,102 +13,8 @@ export const gitNoOptionalLocksEnv = { GIT_OPTIONAL_LOCKS: "0" } as const;
 
 const hashBatchSize = 100;
 
-function isMissingError(error: unknown): boolean {
-  const code: unknown = Reflect.get(Object(error), "code");
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-export function lstatOrNull(filePath: string) {
-  try {
-    return lstatSync(filePath);
-  } catch (error) {
-    if (isMissingError(error)) return null;
-    throw error;
-  }
-}
-
 function compareStrings(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function hasSymlinkSegment(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  if (rel.startsWith("..")) return false;
-  let current = root;
-  if (lstatOrNull(current)?.isSymbolicLink()) return true;
-  if (rel === "") return false;
-  for (const segment of rel.split(sep).filter((part) => part.length > 0)) {
-    current = join(current, segment);
-    const stat = lstatOrNull(current);
-    if (stat === null) return false;
-    if (stat.isSymbolicLink()) return true;
-  }
-  return false;
-}
-
-export function verifyConfinedDirectory(params: {
-  readonly codexHome: string;
-  readonly rootDir: string;
-  readonly targetPath: string;
-  readonly label: string;
-}):
-  | { readonly ok: true; readonly realPath: string }
-  | { readonly ok: false; readonly reason: string } {
-  const { codexHome, rootDir, targetPath, label } = params;
-  if (!isAbsolute(targetPath)) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: not absolute (${targetPath}).`,
-    };
-  }
-  const relToRoot = relative(rootDir, targetPath);
-  if (relToRoot === "" || relToRoot.startsWith("..") || isAbsolute(relToRoot)) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: ${targetPath} is outside ${rootDir}.`,
-    };
-  }
-  if (hasSymlinkSegment(codexHome, rootDir)) {
-    return {
-      ok: false,
-      reason: `Refused ${label} root: symlink detected under ${codexHome}.`,
-    };
-  }
-  const rootStat = lstatOrNull(rootDir);
-  if (rootStat === null || !rootStat.isDirectory()) {
-    return {
-      ok: false,
-      reason: `Refused ${label} root: missing folder (${rootDir}).`,
-    };
-  }
-  if (hasSymlinkSegment(codexHome, targetPath)) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: symlink detected (${targetPath}).`,
-    };
-  }
-  const targetStat = lstatOrNull(targetPath);
-  if (targetStat === null) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: missing folder (${targetPath}).`,
-    };
-  }
-  if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: not a real directory (${targetPath}).`,
-    };
-  }
-  const realRoot = realpathSync(rootDir);
-  const realTarget = realpathSync(targetPath);
-  if (!realTarget.startsWith(`${realRoot}${sep}`)) {
-    return {
-      ok: false,
-      reason: `Refused ${label} path: ${targetPath} resolves outside ${realRoot}.`,
-    };
-  }
-  return { ok: true, realPath: realTarget };
 }
 
 function parseLsTreeEntries(
@@ -151,23 +62,31 @@ async function readTrackedBlobs(params: {
   | { readonly ok: true; readonly blobs: ReadonlyMap<string, string> }
   | { readonly ok: false; readonly reason: string }
 > {
-  const listed = await runInspectProgram(
-    params.programs,
-    params.validatePath(params.gitPath),
-    [
-      "--no-optional-locks",
-      "-C",
-      params.realClonePath,
-      "ls-tree",
-      "-r",
-      "-z",
-      "HEAD",
-      "--",
-      ".",
-    ],
-    gitNoOptionalLocksEnv,
-    params.validatePath,
-  );
+  let listed: Awaited<ReturnType<typeof runInspectProgram>>;
+  try {
+    listed = await runInspectProgram(
+      params.programs,
+      params.validatePath(params.gitPath),
+      [
+        "--no-optional-locks",
+        "-C",
+        params.realClonePath,
+        "ls-tree",
+        "-r",
+        "-z",
+        "HEAD",
+        "--",
+        ".",
+      ],
+      gitNoOptionalLocksEnv,
+      params.validatePath,
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Failed to list tracked files in ${params.realClonePath}: ${describeVerificationError(error)}`,
+    };
+  }
   if (listed.exitCode !== 0) {
     return {
       ok: false,
@@ -177,31 +96,53 @@ async function readTrackedBlobs(params: {
   return parseLsTreeEntries(listed.stdout);
 }
 
+function inspectInstalledEntry(
+  rootDir: string,
+  fullPath: string,
+  files: string[],
+): string | null {
+  const relPath = relative(rootDir, fullPath).split(sep).join("/");
+  const statResult = lstatSafely(fullPath, "installed plugin copy");
+  if (!statResult.ok) return statResult.reason;
+  const stat = statResult.stat;
+  if (stat === null) {
+    return `Refused installed plugin copy: unreadable entry (${relPath}).`;
+  }
+  if (stat.isSymbolicLink()) {
+    return `Refused installed plugin copy: symlink detected (${relPath}).`;
+  }
+  if (stat.isDirectory()) {
+    return walkInstalledDirectory(rootDir, fullPath, files);
+  }
+  if (!stat.isFile()) {
+    return `Refused installed plugin copy: unsupported file type (${relPath}).`;
+  }
+  files.push(relPath);
+  return null;
+}
+
 function walkInstalledDirectory(
   rootDir: string,
   currentDir: string,
   files: string[],
 ): string | null {
-  const entries = readdirSync(currentDir).sort(compareStrings);
+  let entries: string[];
+  try {
+    entries = readdirSync(currentDir).sort(compareStrings);
+  } catch (error) {
+    const relDir =
+      currentDir === rootDir
+        ? "."
+        : relative(rootDir, currentDir).split(sep).join("/");
+    return `Refused installed plugin copy: cannot read directory ${relDir} (${describeVerificationError(error)}).`;
+  }
   for (const name of entries) {
-    const fullPath = join(currentDir, name);
-    const relPath = relative(rootDir, fullPath).split(sep).join("/");
-    const stat = lstatOrNull(fullPath);
-    if (stat === null) {
-      return `Refused installed plugin copy: unreadable entry (${relPath}).`;
-    }
-    if (stat.isSymbolicLink()) {
-      return `Refused installed plugin copy: symlink detected (${relPath}).`;
-    }
-    if (stat.isDirectory()) {
-      const nestedError = walkInstalledDirectory(rootDir, fullPath, files);
-      if (nestedError !== null) return nestedError;
-      continue;
-    }
-    if (!stat.isFile()) {
-      return `Refused installed plugin copy: unsupported file type (${relPath}).`;
-    }
-    files.push(relPath);
+    const entryError = inspectInstalledEntry(
+      rootDir,
+      join(currentDir, name),
+      files,
+    );
+    if (entryError !== null) return entryError;
   }
   return null;
 }
@@ -223,21 +164,29 @@ async function hashInstalledFiles(params: {
     const fullPaths = chunk.map((relPath) =>
       join(params.realInstalledPath, ...relPath.split("/")),
     );
-    const hashed = await runInspectProgram(
-      params.programs,
-      params.validatePath(params.gitPath),
-      [
-        "--no-optional-locks",
-        "-C",
-        params.realClonePath,
-        "hash-object",
-        "--no-filters",
-        "--",
-        ...fullPaths,
-      ],
-      gitNoOptionalLocksEnv,
-      params.validatePath,
-    );
+    let hashed: Awaited<ReturnType<typeof runInspectProgram>>;
+    try {
+      hashed = await runInspectProgram(
+        params.programs,
+        params.validatePath(params.gitPath),
+        [
+          "--no-optional-locks",
+          "-C",
+          params.realClonePath,
+          "hash-object",
+          "--no-filters",
+          "--",
+          ...fullPaths,
+        ],
+        gitNoOptionalLocksEnv,
+        params.validatePath,
+      );
+    } catch (error) {
+      return {
+        ok: false,
+        reason: `Failed to hash installed plugin files: ${describeVerificationError(error)}`,
+      };
+    }
     if (hashed.exitCode !== 0) {
       return {
         ok: false,
@@ -293,7 +242,12 @@ export async function verifyInstalledPluginCopy(params: {
   readonly expectedCommit: string;
   readonly validatePath: PathValidator;
 }): Promise<
-  | { readonly ok: true; readonly commit: string }
+  | {
+      readonly ok: true;
+      readonly commit: string;
+      readonly installedRealPath: string;
+      readonly installedPath: string;
+    }
   | { readonly ok: false; readonly reason: string }
 > {
   const cacheRoot = join(params.codexHome, "plugins", "cache");
@@ -345,5 +299,10 @@ export async function verifyInstalledPluginCopy(params: {
       };
     }
   }
-  return { ok: true, commit: params.expectedCommit };
+  return {
+    ok: true,
+    commit: params.expectedCommit,
+    installedRealPath: confined.realPath,
+    installedPath: params.installedPath,
+  };
 }

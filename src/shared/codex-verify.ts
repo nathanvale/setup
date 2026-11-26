@@ -6,10 +6,13 @@ import { expandHomePath } from "../install/rules.ts";
 import { readCodexPlugin } from "./codex-app-server.ts";
 import {
   gitNoOptionalLocksEnv,
-  lstatOrNull,
-  verifyConfinedDirectory,
   verifyInstalledPluginCopy,
 } from "./codex-installed-copy.ts";
+import {
+  describeVerificationError,
+  lstatOrNull,
+  verifyConfinedDirectory,
+} from "./codex-path-confinement.ts";
 import type { OwnedKeyValidationError } from "./owned-keys.ts";
 import { loadOwnedKeySpecs } from "./owned-keys.ts";
 import type { LinkedHarnessDestination } from "./pointers.ts";
@@ -26,7 +29,12 @@ const reviewedPluginsSource = "reviewed-plugin.json";
 export type ReviewedPluginPins = Readonly<Record<string, string>>;
 
 export type PluginVerification =
-  | { readonly ok: true; readonly commit: string }
+  | {
+      readonly ok: true;
+      readonly commit: string;
+      readonly installedRealPath: string;
+      readonly installedPath: string;
+    }
   | { readonly ok: false; readonly reason: string };
 
 const commitShaPattern = /^[0-9a-f]{40}$/;
@@ -181,14 +189,25 @@ async function verifyGitCloneCommit(params: {
   readonly realClonePath: string;
   readonly expectedCommit: string;
   readonly validatePath: PathValidator;
-}): Promise<PluginVerification> {
-  const revParse = await runInspectProgram(
-    params.programs,
-    params.validatePath(params.gitPath),
-    ["--no-optional-locks", "-C", params.realClonePath, "rev-parse", "HEAD"],
-    gitNoOptionalLocksEnv,
-    params.validatePath,
-  );
+}): Promise<
+  | { readonly ok: true; readonly commit: string }
+  | { readonly ok: false; readonly reason: string }
+> {
+  let revParse: Awaited<ReturnType<typeof runInspectProgram>>;
+  try {
+    revParse = await runInspectProgram(
+      params.programs,
+      params.validatePath(params.gitPath),
+      ["--no-optional-locks", "-C", params.realClonePath, "rev-parse", "HEAD"],
+      gitNoOptionalLocksEnv,
+      params.validatePath,
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Failed to read git commit for ${params.realClonePath}: ${describeVerificationError(error)}`,
+    };
+  }
   if (revParse.exitCode !== 0) {
     return {
       ok: false,
@@ -202,19 +221,27 @@ async function verifyGitCloneCommit(params: {
       reason: `Commit mismatch: expected ${params.expectedCommit}, actual ${actualCommit}.`,
     };
   }
-  const status = await runInspectProgram(
-    params.programs,
-    params.validatePath(params.gitPath),
-    [
-      "--no-optional-locks",
-      "-C",
-      params.realClonePath,
-      "status",
-      "--porcelain",
-    ],
-    gitNoOptionalLocksEnv,
-    params.validatePath,
-  );
+  let status: Awaited<ReturnType<typeof runInspectProgram>>;
+  try {
+    status = await runInspectProgram(
+      params.programs,
+      params.validatePath(params.gitPath),
+      [
+        "--no-optional-locks",
+        "-C",
+        params.realClonePath,
+        "status",
+        "--porcelain",
+      ],
+      gitNoOptionalLocksEnv,
+      params.validatePath,
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Failed to check git status for ${params.realClonePath}: ${describeVerificationError(error)}`,
+    };
+  }
   if (status.exitCode !== 0) {
     return {
       ok: false,
@@ -238,76 +265,83 @@ export async function verifyReviewedPlugin(params: {
   readonly expectedCommit: string;
   readonly validatePath: PathValidator;
 }): Promise<PluginVerification> {
-  const [pluginName, marketplaceName] = params.pluginKey.split("@");
-  if (!pluginName || !marketplaceName) {
-    return {
-      ok: false,
-      reason: `Invalid reviewed plugin key: ${params.pluginKey}`,
-    };
-  }
-  const marketplacePath = join(
-    params.codexHome,
-    ".tmp",
-    "marketplaces",
-    marketplaceName,
-  );
-  const pluginRead = await readCodexPlugin({
-    programs: params.programs,
-    codexPath: params.codexPath,
-    codexHome: params.codexHome,
-    pluginName,
-    marketplacePath,
-    validatePath: params.validatePath,
-  });
-  if (!pluginRead.ok) {
-    return { ok: false, reason: pluginRead.error };
-  }
-  if (pluginRead.sourceType !== "local") {
-    return {
-      ok: false,
-      reason: `Refused plugin source type ${pluginRead.sourceType} (expected local).`,
-    };
-  }
-  const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
-  const pathCheck = verifyConfinedDirectory({
-    codexHome: params.codexHome,
-    rootDir: marketplacesRoot,
-    targetPath: pluginRead.sourcePath,
-    label: "marketplace clone",
-  });
-  if (!pathCheck.ok) {
-    return { ok: false, reason: pathCheck.reason };
-  }
-  const gitPath = resolveExecutable("git");
-  if (gitPath === null) {
-    return { ok: false, reason: "git is not available on PATH." };
-  }
-  const cloneVerified = await verifyGitCloneCommit({
-    programs: params.programs,
-    gitPath,
-    realClonePath: pathCheck.realPath,
-    expectedCommit: params.expectedCommit,
-    validatePath: params.validatePath,
-  });
-  if (!cloneVerified.ok) return cloneVerified;
-
-  const installedPath =
-    pluginRead.installedPath ??
-    join(
+  try {
+    const [pluginName, marketplaceName] = params.pluginKey.split("@");
+    if (!pluginName || !marketplaceName) {
+      return {
+        ok: false,
+        reason: `Invalid reviewed plugin key: ${params.pluginKey}`,
+      };
+    }
+    const marketplacePath = join(
       params.codexHome,
-      "plugins",
-      "cache",
+      ".tmp",
+      "marketplaces",
       marketplaceName,
-      pluginName,
-      "local",
     );
-  return verifyInstalledPluginCopy({
-    programs: params.programs,
-    gitPath,
-    codexHome: params.codexHome,
-    realClonePath: pathCheck.realPath,
-    installedPath,
-    expectedCommit: params.expectedCommit,
-    validatePath: params.validatePath,
-  });
+    const pluginRead = await readCodexPlugin({
+      programs: params.programs,
+      codexPath: params.codexPath,
+      codexHome: params.codexHome,
+      pluginName,
+      marketplacePath,
+      validatePath: params.validatePath,
+    });
+    if (!pluginRead.ok) {
+      return { ok: false, reason: pluginRead.error };
+    }
+    if (pluginRead.sourceType !== "local") {
+      return {
+        ok: false,
+        reason: `Refused plugin source type ${pluginRead.sourceType} (expected local).`,
+      };
+    }
+    const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
+    const pathCheck = verifyConfinedDirectory({
+      codexHome: params.codexHome,
+      rootDir: marketplacesRoot,
+      targetPath: pluginRead.sourcePath,
+      label: "marketplace clone",
+    });
+    if (!pathCheck.ok) {
+      return { ok: false, reason: pathCheck.reason };
+    }
+    const gitPath = resolveExecutable("git");
+    if (gitPath === null) {
+      return { ok: false, reason: "git is not available on PATH." };
+    }
+    const cloneVerified = await verifyGitCloneCommit({
+      programs: params.programs,
+      gitPath,
+      realClonePath: pathCheck.realPath,
+      expectedCommit: params.expectedCommit,
+      validatePath: params.validatePath,
+    });
+    if (!cloneVerified.ok) return cloneVerified;
+
+    const installedPath =
+      pluginRead.installedPath ??
+      join(
+        params.codexHome,
+        "plugins",
+        "cache",
+        marketplaceName,
+        pluginName,
+        "local",
+      );
+    return await verifyInstalledPluginCopy({
+      programs: params.programs,
+      gitPath,
+      codexHome: params.codexHome,
+      realClonePath: pathCheck.realPath,
+      installedPath,
+      expectedCommit: params.expectedCommit,
+      validatePath: params.validatePath,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Failed to verify reviewed plugin ${params.pluginKey}: ${describeVerificationError(error)}`,
+    };
+  }
 }

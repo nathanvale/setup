@@ -242,30 +242,30 @@ function parseCodexHooksList(
   return { ok: true, hooks };
 }
 
-function extractConfigObject(raw: unknown): object | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const nested: unknown = Object.hasOwn(raw, "config")
-    ? Reflect.get(raw, "config")
-    : undefined;
-  if (typeof nested === "object" && nested !== null && !Array.isArray(nested)) {
-    return nested;
-  }
-  return raw;
+function asObject(value: unknown): object | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value
+    : null;
 }
 
-function initializeMessages(): readonly object[] {
-  return [
-    {
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: { clientInfo: { name: "setup", version: "0" } },
-    },
-    { jsonrpc: "2.0", method: "initialized" },
-  ];
+function extractConfigObject(raw: unknown): object | null {
+  const obj = asObject(raw);
+  if (obj === null) return null;
+  const nested: unknown = Object.hasOwn(obj, "config")
+    ? Reflect.get(obj, "config")
+    : undefined;
+  return asObject(nested) ?? obj;
 }
+
+const initRequests: readonly object[] = [
+  {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { clientInfo: { name: "setup", version: "0" } },
+  },
+  { jsonrpc: "2.0", method: "initialized" },
+];
 
 function parseInitializedResponses(
   exitCode: number | null,
@@ -298,21 +298,29 @@ async function runInspectCodexRpc(params: {
   | { readonly ok: true; readonly responses: Map<number, JsonRpcResponse> }
   | { readonly ok: false; readonly error: string }
 > {
-  const input = encodeRpcLines([...initializeMessages(), ...params.requests]);
-  const ran = await runInspectProgram(
-    params.programs,
-    params.validatePath(params.codexPath),
-    ["app-server"],
-    { CODEX_HOME: params.codexHome },
-    params.validatePath,
-    input,
-  );
-  return parseInitializedResponses(
-    ran.exitCode,
-    ran.stdout,
-    ran.stderr,
-    params.label,
-  );
+  const input = encodeRpcLines([...initRequests, ...params.requests]);
+  try {
+    const ran = await runInspectProgram(
+      params.programs,
+      params.validatePath(params.codexPath),
+      ["app-server"],
+      { CODEX_HOME: params.codexHome },
+      params.validatePath,
+      input,
+    );
+    return parseInitializedResponses(
+      ran.exitCode,
+      ran.stdout,
+      ran.stderr,
+      params.label,
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `codex app-server ${params.label} failed to run: ${message}`,
+    };
+  }
 }
 
 export async function readCodexAppServerState(params: {
@@ -339,7 +347,6 @@ export async function readCodexAppServerState(params: {
   if (!configResp.ok) return configResp;
   const hooksResp = requireResponse(rpc.responses, 3, "hooks/list");
   if (!hooksResp.ok) return hooksResp;
-
   const config = extractConfigObject(configResp.result);
   if (config === null) {
     return {
@@ -348,46 +355,35 @@ export async function readCodexAppServerState(params: {
     };
   }
   const parsedHooks = parseCodexHooksList(hooksResp.result);
-  if (!parsedHooks.ok) return parsedHooks;
-  return { ok: true, config, hooks: parsedHooks.hooks };
+  return parsedHooks.ok
+    ? { ok: true, config, hooks: parsedHooks.hooks }
+    : parsedHooks;
 }
 
 function extractPluginSource(raw: unknown): object | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const direct: unknown = Object.hasOwn(raw, "source")
-    ? Reflect.get(raw, "source")
-    : undefined;
-  if (isPlainObject(direct) && typeof direct === "object" && direct !== null) {
-    return direct;
-  }
-  const plugin: unknown = Object.hasOwn(raw, "plugin")
-    ? Reflect.get(raw, "plugin")
-    : undefined;
-  if (typeof plugin !== "object" || plugin === null || Array.isArray(plugin)) {
-    return null;
-  }
-  const nested: unknown = Object.hasOwn(plugin, "source")
-    ? Reflect.get(plugin, "source")
-    : undefined;
-  return isPlainObject(nested) && typeof nested === "object" && nested !== null
-    ? nested
-    : null;
+  const obj = asObject(raw);
+  if (obj === null) return null;
+  const direct = asObject(
+    Object.hasOwn(obj, "source") ? Reflect.get(obj, "source") : undefined,
+  );
+  if (direct !== null && isPlainObject(direct)) return direct;
+  const plugin = asObject(
+    Object.hasOwn(obj, "plugin") ? Reflect.get(obj, "plugin") : undefined,
+  );
+  if (plugin === null) return null;
+  const nested = asObject(
+    Object.hasOwn(plugin, "source") ? Reflect.get(plugin, "source") : undefined,
+  );
+  return nested !== null && isPlainObject(nested) ? nested : null;
 }
 
 function extractInstalledPluginPath(raw: unknown): string | undefined {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return undefined;
-  }
-  const plugin: unknown = Object.hasOwn(raw, "plugin")
-    ? Reflect.get(raw, "plugin")
-    : undefined;
-  const sources =
-    typeof plugin === "object" && plugin !== null && !Array.isArray(plugin)
-      ? [raw, plugin]
-      : [raw];
-  for (const container of sources) {
+  const obj = asObject(raw);
+  if (obj === null) return undefined;
+  const plugin = asObject(
+    Object.hasOwn(obj, "plugin") ? Reflect.get(obj, "plugin") : undefined,
+  );
+  for (const container of plugin !== null ? [obj, plugin] : [obj]) {
     for (const key of ["installedPath", "installPath", "cachePath"]) {
       if (!Object.hasOwn(container, key)) continue;
       const value: unknown = Reflect.get(container, key);
@@ -459,7 +455,7 @@ export async function writeCodexAppServerConfig<Effect extends string>(params: {
   readonly signal: AbortSignal;
 }): Promise<CodexBatchWriteResult> {
   const input = encodeRpcLines([
-    ...initializeMessages(),
+    ...initRequests,
     {
       jsonrpc: "2.0",
       id: 2,

@@ -270,102 +270,139 @@ export async function prepareCodexPlan(params: {
   };
 }
 
+export type CodexStepOutcome = {
+  readonly result: CodexInstallResult;
+  readonly plan: CodexPreparedPlan;
+};
+
 export async function applyCodexStep<Effect extends string>(params: {
   readonly spec: OwnedKeyFileSpec | null;
+  readonly pins: ReviewedPluginPins;
   readonly home: string;
   readonly codexPath: string | null;
-  readonly plan: CodexPreparedPlan;
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
   readonly validatePath: PathValidator;
   readonly signal: AbortSignal;
-}): Promise<CodexInstallResult> {
+}): Promise<CodexStepOutcome> {
   if (params.spec === null) {
-    return makeSkippedInstallResult(
-      "~/.codex/config.toml",
-      codexConfigManifestSource,
-    );
+    return {
+      result: makeSkippedInstallResult(
+        "~/.codex/config.toml",
+        codexConfigManifestSource,
+      ),
+      plan: { kind: "skip" },
+    };
   }
   if (params.codexPath === null) {
     return {
-      ok: false,
-      confirmed: true,
-      status: "failed",
-      destination: params.spec.file,
-      source: params.spec.source,
-      changed: false,
-      hooks: [],
-      error: "Required tool codex is missing from PATH.",
+      result: {
+        ok: false,
+        confirmed: true,
+        status: "failed",
+        destination: params.spec.file,
+        source: params.spec.source,
+        changed: false,
+        hooks: [],
+        error: "Required tool codex is missing from PATH.",
+      },
+      plan: { kind: "skip" },
     };
   }
-  if (params.plan.kind === "skip") {
-    return makeSkippedInstallResult(params.spec.file, params.spec.source);
-  }
-  if (params.plan.kind === "read-error") {
+  const freshPlan = await prepareCodexPlan({
+    spec: params.spec,
+    pins: params.pins,
+    home: params.home,
+    codexPath: params.codexPath,
+    programs: params.programs,
+    validatePath: params.validatePath,
+  });
+  if (freshPlan.kind === "skip") {
     return {
-      ok: false,
-      confirmed: true,
-      status: "failed",
-      destination: params.spec.file,
-      source: params.spec.source,
-      changed: false,
-      hooks: [],
-      error: params.plan.error,
+      result: makeSkippedInstallResult(params.spec.file, params.spec.source),
+      plan: freshPlan,
     };
   }
-  if (params.plan.edits.length === 0) {
+  if (freshPlan.kind === "read-error") {
     return {
-      ok: true,
-      confirmed: true,
-      status: "unchanged",
-      destination: params.spec.file,
-      source: params.spec.source,
-      changed: false,
-      hooks: params.plan.hookResults,
+      result: {
+        ok: false,
+        confirmed: true,
+        status: "failed",
+        destination: params.spec.file,
+        source: params.spec.source,
+        changed: false,
+        hooks: [],
+        error: freshPlan.error,
+      },
+      plan: freshPlan,
+    };
+  }
+  if (freshPlan.edits.length === 0) {
+    return {
+      result: {
+        ok: true,
+        confirmed: true,
+        status: "unchanged",
+        destination: params.spec.file,
+        source: params.spec.source,
+        changed: false,
+        hooks: freshPlan.hookResults,
+      },
+      plan: freshPlan,
     };
   }
   const linked = findLinkedCodexDestination(params.spec, params.home);
   if (linked.length > 0) {
     return {
-      ok: false,
-      confirmed: true,
-      status: "failed",
-      destination: params.spec.file,
-      source: params.spec.source,
-      changed: false,
-      hooks: params.plan.hookResults,
-      error: `Refused to write Codex config through link: ${linked[0]?.linkedPath ?? params.spec.file}`,
+      result: {
+        ok: false,
+        confirmed: true,
+        status: "failed",
+        destination: params.spec.file,
+        source: params.spec.source,
+        changed: false,
+        hooks: freshPlan.hookResults,
+        error: `Refused to write Codex config through link: ${linked[0]?.linkedPath ?? params.spec.file}`,
+      },
+      plan: freshPlan,
     };
   }
   const write = await writeCodexAppServerConfig({
     programs: params.programs,
     recorded: params.recorded,
     codexPath: params.codexPath,
-    codexHome: params.plan.codexHome,
-    edits: params.plan.edits,
+    codexHome: freshPlan.codexHome,
+    edits: freshPlan.edits,
     validatePath: params.validatePath,
     signal: params.signal,
   });
   if (!write.ok) {
     return {
-      ok: false,
-      confirmed: write.confirmed,
-      status: "failed",
-      destination: params.spec.file,
-      source: params.spec.source,
-      changed: false,
-      hooks: params.plan.hookResults,
-      error: write.error,
+      result: {
+        ok: false,
+        confirmed: write.confirmed,
+        status: "failed",
+        destination: params.spec.file,
+        source: params.spec.source,
+        changed: false,
+        hooks: freshPlan.hookResults,
+        error: write.error,
+      },
+      plan: freshPlan,
     };
   }
   return {
-    ok: true,
-    confirmed: true,
-    status: "updated",
-    destination: params.spec.file,
-    source: params.spec.source,
-    changed: true,
-    hooks: params.plan.hookResults,
+    result: {
+      ok: true,
+      confirmed: true,
+      status: "updated",
+      destination: params.spec.file,
+      source: params.spec.source,
+      changed: true,
+      hooks: freshPlan.hookResults,
+    },
+    plan: freshPlan,
   };
 }
 

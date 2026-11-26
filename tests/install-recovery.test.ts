@@ -384,7 +384,7 @@ describe("setup install recovery and status reporting", () => {
 
   test("takeover warning and next text quote a Brewfile path containing spaces", async () => {
     const root = testFolder("install-brewfile-spaces-");
-    const previousPath = process.env.PATH;
+    const previousEnv = new Map<string, string | undefined>();
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
@@ -394,7 +394,19 @@ describe("setup install recovery and status reporting", () => {
       symlinkSync(repoRoot, spacedRepoRoot);
       const { binDir } = makeInstallStubBin(root);
       writeKilledBrewStub(binDir);
-      process.env.PATH = `${binDir}:/usr/bin:/bin`;
+      const scoped: Record<string, string> = {
+        HOME: home,
+        CODEX_HOME: join(home, ".codex"),
+        XDG_STATE_HOME: stateHome,
+        XDG_CONFIG_HOME: join(home, ".config"),
+        XDG_DATA_HOME: join(home, ".local", "share"),
+        XDG_CACHE_HOME: join(home, ".cache"),
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+      for (const [key, value] of Object.entries(scoped)) {
+        previousEnv.set(key, process.env[key]);
+        process.env[key] = value;
+      }
 
       const cliOptions = {
         repoRoot: spacedRepoRoot,
@@ -450,7 +462,10 @@ describe("setup install recovery and status reporting", () => {
       expect(healedText.message).toContain(expectedBrewCheck);
       expect(healedText.nextText).toContain(expectedBrewCheck);
     } finally {
-      process.env.PATH = previousPath;
+      for (const [key, value] of previousEnv.entries()) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
       rmSync(root, { recursive: true, force: true });
     }
   });

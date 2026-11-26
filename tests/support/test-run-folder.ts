@@ -1,6 +1,6 @@
 import { afterAll } from "bun:test";
 import { realpathSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
   insideFolder,
   stopProcess,
@@ -8,12 +8,58 @@ import {
   testRunFolderVariable,
   testRunProcessVariable,
 } from "../../scripts/test-run.ts";
+import { testRootFolder } from "./test-folder.ts";
 
 function real(path: string | undefined): string | undefined {
   try {
     return path === undefined ? undefined : realpathSync.native(path);
   } catch {
     return undefined;
+  }
+}
+
+function resolveWithExistingAncestor(targetPath: string): string {
+  const absolute = resolve(targetPath);
+  const missingSegments: string[] = [];
+  let current = absolute;
+  while (true) {
+    const resolved = real(current);
+    if (resolved !== undefined) {
+      return missingSegments.length === 0
+        ? resolved
+        : join(resolved, ...missingSegments.reverse());
+    }
+    const parent = dirname(current);
+    if (parent === current) return absolute;
+    missingSegments.push(current.slice(parent.length).replace(/^\/+/, ""));
+    current = parent;
+  }
+}
+
+function assertSuiteCodexConfined(allowedRoot: string | undefined): void {
+  if (allowedRoot === undefined) {
+    throw new Error(
+      "Refused to start test suite: could not resolve test temp root.",
+    );
+  }
+  const envCodexHome = process.env.CODEX_HOME;
+  const envHome = process.env.HOME;
+  const candidate =
+    typeof envCodexHome === "string" && envCodexHome.length > 0
+      ? envCodexHome
+      : typeof envHome === "string" && envHome.length > 0
+        ? join(envHome, ".codex")
+        : "";
+  if (candidate.length === 0 || !isAbsolute(candidate)) {
+    throw new Error(
+      `Refused to start test suite: resolved CODEX_HOME (${candidate || "empty"}) is not an absolute path inside ${allowedRoot}.`,
+    );
+  }
+  const resolved = resolveWithExistingAncestor(candidate);
+  if (!insideFolder(resolved, allowedRoot)) {
+    throw new Error(
+      `Refused to start test suite: resolved CODEX_HOME (${resolved}) is outside the test temp root (${allowedRoot}). Run tests through bun run test.`,
+    );
   }
 }
 
@@ -52,6 +98,7 @@ function guard(runFolder: string, testRunProcess: number): void {
 
 const runFolder = real(process.env[testRunFolderVariable]);
 const temp = real(process.env.TMPDIR);
+assertSuiteCodexConfined(runFolder ?? testRootFolder());
 const testRunProcess = Number(process.env[testRunProcessVariable]);
 const inPackageScriptUnderCi =
   process.env.CI === "true" && process.env.npm_lifecycle_event !== undefined;

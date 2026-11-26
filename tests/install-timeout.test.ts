@@ -10,10 +10,30 @@ import type {
 import { runInProcess } from "agent-cli-kernel";
 import { programsAddon } from "agent-cli-kernel/addons/programs";
 import { setupCli } from "../src/commands.ts";
-import { makeInstallStubBin } from "./support/install-fixture.ts";
+import {
+  buildIsolatedCliEnv,
+  makeInstallStubBin,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
+
+function withProcessEnv<T>(
+  overrides: Readonly<Record<string, string>>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(overrides)) {
+    previous.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+  return fn().finally(() => {
+    for (const [key, value] of previous.entries()) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+}
 
 const repoRoot = join(import.meta.dir, "..");
 const twoHoursMilliseconds = 7_200_000;
@@ -67,79 +87,82 @@ function writeSleepingBrewStub(binDir: string): void {
 describe("setup install program timeout limits", () => {
   test("install gives brew bundle and mise install a two-hour limit while check keeps the default limit", async () => {
     const root = testFolder("install-timeout-limits-");
-    const previousPath = process.env.PATH;
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       const { binDir } = makeInstallStubBin(root);
-      process.env.PATH = `${binDir}:/usr/bin:/bin`;
-
-      const calls: RecordedProgramCall[] = [];
-      const { contract, setup } = setupCli({
-        repoRoot,
-        home,
-        stateRoot: join(stateHome, "setup"),
-        platform: "darwin",
-      });
-      const run = runInProcess(contract, {
-        ...setup,
-        addons: { programs: recordingProgramsAddon(calls) },
+      const env = buildIsolatedCliEnv({
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
       });
 
-      const installed = await run([
-        "install",
-        "--profile",
-        "desktop",
-        "--json",
-      ]);
-      expect(installed).toMatchObject({ kind: "envelope", exitCode: 0 });
+      await withProcessEnv(env, async () => {
+        const calls: RecordedProgramCall[] = [];
+        const { contract, setup } = setupCli({
+          repoRoot,
+          home,
+          stateRoot: join(stateHome, "setup"),
+          platform: "darwin",
+        });
+        const run = runInProcess(contract, {
+          ...setup,
+          addons: { programs: recordingProgramsAddon(calls) },
+        });
 
-      const checked = await run(["check", "--profile", "desktop", "--json"]);
-      expect(checked).toMatchObject({ kind: "envelope", exitCode: 0 });
+        const installed = await run([
+          "install",
+          "--profile",
+          "desktop",
+          "--json",
+        ]);
+        expect(installed).toMatchObject({ kind: "envelope", exitCode: 0 });
 
-      const brewInstall = calls.find(
-        (call) =>
-          call.kind === "domain" &&
-          call.request.args.includes("bundle") &&
-          !call.request.args.includes("check"),
-      );
-      const miseInstall = calls.find(
-        (call) =>
-          call.kind === "domain" && call.request.args.includes("install"),
-      );
-      const brewCheck = calls.find(
-        (call) =>
-          call.kind === "inspect" &&
-          call.request.args.includes("bundle") &&
-          call.request.args.includes("check"),
-      );
-      const miseCheck = calls.find(
-        (call) => call.kind === "inspect" && call.request.args.includes("ls"),
-      );
+        const checked = await run(["check", "--profile", "desktop", "--json"]);
+        expect(checked).toMatchObject({ kind: "envelope", exitCode: 0 });
 
-      expect(brewInstall?.request.timeoutMilliseconds).toBe(
-        twoHoursMilliseconds,
-      );
-      expect(miseInstall?.request.timeoutMilliseconds).toBe(
-        twoHoursMilliseconds,
-      );
-      expect(brewCheck?.request.timeoutMilliseconds).toBe(
-        defaultTimeoutMilliseconds,
-      );
-      expect(miseCheck?.request.timeoutMilliseconds).toBe(
-        defaultTimeoutMilliseconds,
-      );
+        const brewInstall = calls.find(
+          (call) =>
+            call.kind === "domain" &&
+            call.request.args.includes("bundle") &&
+            !call.request.args.includes("check"),
+        );
+        const miseInstall = calls.find(
+          (call) =>
+            call.kind === "domain" && call.request.args.includes("install"),
+        );
+        const brewCheck = calls.find(
+          (call) =>
+            call.kind === "inspect" &&
+            call.request.args.includes("bundle") &&
+            call.request.args.includes("check"),
+        );
+        const miseCheck = calls.find(
+          (call) => call.kind === "inspect" && call.request.args.includes("ls"),
+        );
+
+        expect(brewInstall?.request.timeoutMilliseconds).toBe(
+          twoHoursMilliseconds,
+        );
+        expect(miseInstall?.request.timeoutMilliseconds).toBe(
+          twoHoursMilliseconds,
+        );
+        expect(brewCheck?.request.timeoutMilliseconds).toBe(
+          defaultTimeoutMilliseconds,
+        );
+        expect(miseCheck?.request.timeoutMilliseconds).toBe(
+          defaultTimeoutMilliseconds,
+        );
+      });
     } finally {
-      process.env.PATH = previousPath;
       rmSync(root, { recursive: true, force: true });
     }
   });
 
   test("fake brew sleeping past a small injected limit is reported as timed out naming brew bundle", async () => {
     const root = testFolder("install-brew-timeout-");
-    const previousPath = process.env.PATH;
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
@@ -147,41 +170,46 @@ describe("setup install program timeout limits", () => {
       mkdirSync(stateHome, { recursive: true });
       const { binDir } = makeInstallStubBin(root);
       writeSleepingBrewStub(binDir);
-      process.env.PATH = `${binDir}:/usr/bin:/bin`;
-
-      const cliOptions = {
-        repoRoot,
-        home,
-        stateRoot: join(stateHome, "setup"),
-        platform: "darwin",
-        installToolsTimeoutMilliseconds: 150,
-      };
-      const { contract, setup } = setupCli(cliOptions);
-      const timedOut = await runInProcess(
-        contract,
-        setup,
-      )(["install", "--profile", "desktop", "--json"]);
-
-      expect(timedOut).toMatchObject({
-        kind: "envelope",
-        exitCode: 3,
-        envelope: {
-          result: {
-            commandIdentity: "setup.install",
-            outcome: "failed",
-            causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
-            transactionState: "unknown",
-          },
-        },
+      const env = buildIsolatedCliEnv({
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
       });
-      if (timedOut.kind !== "envelope") {
-        throw new Error("Expected envelope result.");
-      }
-      expect(timedOut.envelope.message).toContain("timed out");
-      expect(timedOut.envelope.message).toContain("brew bundle");
-      expect(timedOut.envelope.message).not.toContain("was not confirmed");
+
+      await withProcessEnv(env, async () => {
+        const cliOptions = {
+          repoRoot,
+          home,
+          stateRoot: join(stateHome, "setup"),
+          platform: "darwin",
+          installToolsTimeoutMilliseconds: 150,
+        };
+        const { contract, setup } = setupCli(cliOptions);
+        const timedOut = await runInProcess(
+          contract,
+          setup,
+        )(["install", "--profile", "desktop", "--json"]);
+
+        expect(timedOut).toMatchObject({
+          kind: "envelope",
+          exitCode: 3,
+          envelope: {
+            result: {
+              commandIdentity: "setup.install",
+              outcome: "failed",
+              causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+              transactionState: "unknown",
+            },
+          },
+        });
+        if (timedOut.kind !== "envelope") {
+          throw new Error("Expected envelope result.");
+        }
+        expect(timedOut.envelope.message).toContain("timed out");
+        expect(timedOut.envelope.message).toContain("brew bundle");
+        expect(timedOut.envelope.message).not.toContain("was not confirmed");
+      });
     } finally {
-      process.env.PATH = previousPath;
       rmSync(root, { recursive: true, force: true });
     }
   });

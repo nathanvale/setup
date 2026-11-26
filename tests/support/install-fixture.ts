@@ -1,9 +1,104 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { insideFolder } from "../../scripts/test-run.ts";
 import { installCodexStub } from "./codex-stub-fixture.ts";
+import { testRootFolder } from "./test-folder.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..");
 const cliPath = join(repoRoot, "src/cli.ts");
+
+const isolatedEnvKeys = [
+  "HOME",
+  "CODEX_HOME",
+  "XDG_STATE_HOME",
+  "XDG_CONFIG_HOME",
+  "XDG_DATA_HOME",
+  "XDG_CACHE_HOME",
+] as const;
+
+function resolveDeepestExistingPath(targetPath: string): string {
+  const absolute = resolve(targetPath);
+  const tail: string[] = [];
+  let current = absolute;
+  while (true) {
+    try {
+      const real = realpathSync.native(current);
+      return tail.length === 0 ? real : join(real, ...tail.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      tail.push(current.slice(parent.length).replace(/^\/+/, ""));
+      current = parent;
+    }
+  }
+}
+
+function resolveAllowedTestRoot(): string {
+  return testRootFolder();
+}
+
+function assertPathInsideTestRoot(
+  targetPath: string,
+  label: string,
+  allowedRoot: string,
+): void {
+  if (!isAbsolute(targetPath)) {
+    throw new Error(
+      `Refused test CLI run: ${label} (${targetPath}) must be absolute and inside ${allowedRoot}.`,
+    );
+  }
+  const resolved = resolveDeepestExistingPath(targetPath);
+  if (!insideFolder(resolved, allowedRoot)) {
+    throw new Error(
+      `Refused test CLI run: ${label} (${resolved}) is outside the test temp root (${allowedRoot}).`,
+    );
+  }
+}
+
+export function buildIsolatedCliEnv(
+  env: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const allowedRoot = resolveAllowedTestRoot();
+  const base: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) {
+      base[key] = value;
+    }
+  }
+  for (const key of isolatedEnvKeys) {
+    delete base[key];
+  }
+  const home = env.HOME;
+  if (typeof home !== "string" || home.length === 0) {
+    throw new Error(
+      "Refused test CLI run: HOME must be bound inside a test temp folder.",
+    );
+  }
+  const merged: Record<string, string> = {
+    ...base,
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+    ...env,
+    HOME: home,
+    CODEX_HOME: env.CODEX_HOME ?? join(home, ".codex"),
+    XDG_STATE_HOME: env.XDG_STATE_HOME ?? join(home, ".local", "state"),
+    XDG_CONFIG_HOME: env.XDG_CONFIG_HOME ?? join(home, ".config"),
+    XDG_DATA_HOME: env.XDG_DATA_HOME ?? join(home, ".local", "share"),
+    XDG_CACHE_HOME: env.XDG_CACHE_HOME ?? join(home, ".cache"),
+  };
+  for (const key of isolatedEnvKeys) {
+    const value = merged[key];
+    if (value !== undefined) {
+      assertPathInsideTestRoot(value, key, allowedRoot);
+    }
+  }
+  return merged;
+}
 
 export type CliRun = {
   readonly exitCode: number;
@@ -60,11 +155,7 @@ export function runSetupCli(
 ): CliRun {
   const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
+    env: buildIsolatedCliEnv(env),
     stdout: "pipe",
     stderr: "pipe",
     timeout: 20_000,

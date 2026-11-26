@@ -4,6 +4,7 @@ import {
   existsSync,
   fstatSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
@@ -252,10 +253,21 @@ function startBunTest(
   options: TestRunOptions,
   runFolder: string,
 ) {
+  const suiteHome = join(runFolder, "suite-home");
+  const suiteCodexHome = join(suiteHome, ".codex");
+  const suiteXdg = join(runFolder, "suite-xdg");
+  mkdirSync(suiteHome, { recursive: true });
+  mkdirSync(suiteXdg, { recursive: true });
   return Bun.spawn([process.execPath, "test", ...args], {
     cwd: options.cwd,
     env: {
       ...options.env,
+      HOME: suiteHome,
+      CODEX_HOME: suiteCodexHome,
+      XDG_STATE_HOME: join(suiteXdg, "state"),
+      XDG_CONFIG_HOME: join(suiteXdg, "config"),
+      XDG_DATA_HOME: join(suiteXdg, "data"),
+      XDG_CACHE_HOME: join(suiteXdg, "cache"),
       STATE_TEST_DIR: runFolder,
       TMP: runFolder,
       TEMP: runFolder,

@@ -21,7 +21,10 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { makeInstallStubBin } from "./support/install-fixture.ts";
+import {
+  buildIsolatedCliEnv,
+  makeInstallStubBin,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -88,15 +91,21 @@ function makeFixtureHarness(root: string, stubConfig: CodexStubConfig) {
     binDir,
     stubConfig,
   );
-  const env = {
+  const env = buildIsolatedCliEnv({
     HOME: home,
     CODEX_HOME: codexHome,
     XDG_STATE_HOME: stateHome,
     PATH: `${binDir}:/usr/bin:/bin`,
     CODEX_STUB_LOG: codexLogFile,
     CODEX_STUB_FIXTURE: codexFixtureFile,
-  };
+  });
   return { home, stateHome, codexHome, binDir, codexLogFile, env };
+}
+
+function hasBatchWrite(codexLogFile: string): boolean {
+  return readCodexRequests(codexLogFile).some(
+    (req) => req.method === "config/batchWrite",
+  );
 }
 
 describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
@@ -111,8 +120,11 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         "marketplaces",
         "nathanvale",
       );
-      const { commit } = createCodexMarketplaceClone(marketplaceDir);
-      populateInstalledPluginCopy(
+      const { commit } = createCodexMarketplaceClone(marketplaceDir, {
+        "README.md": "# skills\n",
+        "hooks/claude/hooks.json": '{"hooks":[]}\n',
+      });
+      const installedDir = populateInstalledPluginCopy(
         codexHome,
         "nathanvale",
         "nathanvale-skills",
@@ -123,7 +135,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         hooks: [
           {
             key: reviewedHookKey,
-            sourcePath: join(marketplaceDir, "hooks.json"),
+            sourcePath: join(installedDir, "hooks", "claude", "hooks.json"),
             enabled: true,
             currentHash: reviewedHookHash,
           },
@@ -188,11 +200,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
           setup,
         )(["check", "--profile", "desktop", "--json"]);
         expect(checked).toMatchObject({ kind: "envelope", exitCode: 0 });
-        expect(
-          readCodexRequests(codexLogFile).some(
-            (req) => req.method === "config/batchWrite",
-          ),
-        ).toBe(false);
+        expect(hasBatchWrite(codexLogFile)).toBe(false);
         expect(
           compareFingerprints(beforeCheckHome, captureFingerprint(home)).equal,
         ).toBe(true);
@@ -207,11 +215,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
           setup,
         )(["install", "--profile", "desktop", "--json"]);
         expect(second).toMatchObject({ kind: "envelope", exitCode: 0 });
-        expect(
-          readCodexRequests(codexLogFile).some(
-            (req) => req.method === "config/batchWrite",
-          ),
-        ).toBe(false);
+        expect(hasBatchWrite(codexLogFile)).toBe(false);
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -282,11 +286,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         expect(checkText).toContain(reviewedHookKey);
         expect(checkText).toContain(expectedCommit);
         expect(checkText).toContain(actualCommit);
-        expect(
-          readCodexRequests(codexLogFile).some(
-            (req) => req.method === "config/batchWrite",
-          ),
-        ).toBe(false);
+        expect(hasBatchWrite(codexLogFile)).toBe(false);
         expect(
           compareFingerprints(beforeHome, captureFingerprint(home)).equal,
         ).toBe(true);
@@ -355,11 +355,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         )(["check", "--profile", "desktop", "--json"]);
         expect(checked).toMatchObject({ kind: "envelope", exitCode: 3 });
         expect(JSON.stringify(checked).toLowerCase()).toContain("dirty");
-        expect(
-          readCodexRequests(codexLogFile).some(
-            (req) => req.method === "config/batchWrite",
-          ),
-        ).toBe(false);
+        expect(hasBatchWrite(codexLogFile)).toBe(false);
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -423,11 +419,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
             setup,
           )(["check", "--profile", "desktop", "--json"]);
           expect(checked).toMatchObject({ kind: "envelope", exitCode: 3 });
-          expect(
-            readCodexRequests(codexLogFile).some(
-              (req) => req.method === "config/batchWrite",
-            ),
-          ).toBe(false);
+          expect(hasBatchWrite(codexLogFile)).toBe(false);
         });
       }
     } finally {
@@ -486,11 +478,7 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         expect(JSON.stringify(checked)).toContain(
           "plugin metadata unavailable",
         );
-        expect(
-          readCodexRequests(codexLogFile).some(
-            (req) => req.method === "config/batchWrite",
-          ),
-        ).toBe(false);
+        expect(hasBatchWrite(codexLogFile)).toBe(false);
       });
     } finally {
       rmSync(root, { recursive: true, force: true });

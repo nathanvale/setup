@@ -1,6 +1,7 @@
 import type { OwnedKeyFileSpec } from "../install/rules.ts";
 import type { CodexConfigEdit, CodexHookEntry } from "./codex-app-server.ts";
 import { toCodexHookTrustKeyPath, toCodexKeyPath } from "./codex-app-server.ts";
+import { verifyHookSourcePath } from "./codex-path-confinement.ts";
 import type { PluginVerification, ReviewedPluginPins } from "./codex-verify.ts";
 import {
   deepJsonEqual,
@@ -142,6 +143,22 @@ export function evaluateHooksForCheck(
         reason: verified.reason,
       };
     }
+    if (verified !== undefined && verified.ok) {
+      const sourceCheck = verifyHookSourcePath({
+        installedRealPath: verified.installedRealPath,
+        installedPath: verified.installedPath,
+        sourcePath: hook.sourcePath,
+      });
+      if (!sourceCheck.ok) {
+        return {
+          key: hook.key,
+          plugin,
+          trustStatus: hook.trustStatus,
+          trusted: false,
+          reason: sourceCheck.reason,
+        };
+      }
+    }
     return {
       key: hook.key,
       plugin,
@@ -199,6 +216,14 @@ function evaluateSingleHookForInstall(
     const reason =
       verified?.reason ?? "Installed plugin commit could not be verified.";
     return evaluateRefusedReviewedHook(hook, plugin, reason);
+  }
+  const sourceCheck = verifyHookSourcePath({
+    installedRealPath: verified.installedRealPath,
+    installedPath: verified.installedPath,
+    sourcePath: hook.sourcePath,
+  });
+  if (!sourceCheck.ok) {
+    return evaluateRefusedReviewedHook(hook, plugin, sourceCheck.reason);
   }
   if (hook.trustStatus === "trusted") {
     return { result: { key: hook.key, plugin, status: "unchanged" } };

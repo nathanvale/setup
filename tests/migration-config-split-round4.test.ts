@@ -19,6 +19,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { buildIsolatedCliEnv } from "./support/install-fixture.ts";
 import { migrationApplyPauseWorkerPath } from "./support/migration-apply-pause-worker.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -137,11 +138,7 @@ describe("migration config-split round 4 recovery gaps (MAG-227)", () => {
       const child = Bun.spawn(
         [process.execPath, "run", migrationApplyPauseWorkerPath, killPoint],
         {
-          env: {
-            ...process.env,
-            BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-            ...fx.env,
-          },
+          env: buildIsolatedCliEnv(fx.env),
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",
@@ -185,11 +182,7 @@ describe("migration config-split round 4 recovery gaps (MAG-227)", () => {
         "revert:root-reverted",
       ],
       {
-        env: {
-          ...process.env,
-          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-          ...fx.env,
-        },
+        env: buildIsolatedCliEnv(fx.env),
         stdin: "pipe",
         stdout: "pipe",
         stderr: "pipe",

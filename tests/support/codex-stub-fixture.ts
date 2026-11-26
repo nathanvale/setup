@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -42,13 +43,40 @@ export type CodexStubConfig = {
   readonly swapLinkOnMethod?: StubSwapLinkConfig;
 };
 
-const stubServerScript = `import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+const stubServerScript = `import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 const logFile = process.env.CODEX_STUB_LOG ?? "";
 const fixtureFile = process.env.CODEX_STUB_FIXTURE ?? "";
+const stubRoot = process.env.CODEX_STUB_ROOT ?? "";
 const codexHome = process.env.CODEX_HOME || join(process.env.HOME || "", ".codex");
 const configPath = join(codexHome, "config.toml");
+
+function resolveDeepest(target) {
+  const abs = resolve(target);
+  const tail = [];
+  for (let cur = abs; ; ) {
+    try { return tail.length === 0 ? realpathSync.native(cur) : join(realpathSync.native(cur), ...tail.reverse()); }
+    catch {
+      const parent = dirname(cur);
+      if (parent === cur) return abs;
+      tail.push(cur.slice(parent.length).replace(/^\\/+/, ""));
+      cur = parent;
+    }
+  }
+}
+
+if (!stubRoot || !isAbsolute(codexHome)) {
+  process.stderr.write("Refused codex stub run: CODEX_HOME or CODEX_STUB_ROOT is invalid.\\n");
+  process.exit(2);
+}
+const realStubRoot = realpathSync.native(stubRoot);
+const resolvedCodexHome = resolveDeepest(codexHome);
+const relCodex = relative(realStubRoot, resolvedCodexHome);
+if (relCodex.startsWith("..") || isAbsolute(relCodex)) {
+  process.stderr.write("Refused codex stub run: CODEX_HOME (" + resolvedCodexHome + ") is outside test root (" + realStubRoot + ").\\n");
+  process.exit(2);
+}
 
 function isPlainObject(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -292,9 +320,10 @@ export function installCodexStub(
   writeFileSync(codexFixtureFile, `${JSON.stringify(config, null, 2)}\n`);
   writeFileSync(serverScriptPath, stubServerScript);
 
+  const realRoot = realpathSync.native(root);
   const wrapper = `#!/bin/sh
 if [ "$1" = "app-server" ]; then
-  CODEX_STUB_LOG="${codexLogFile}" CODEX_STUB_FIXTURE="${codexFixtureFile}" exec "${process.execPath}" run "${serverScriptPath}"
+  CODEX_STUB_ROOT="${realRoot}" CODEX_STUB_LOG="${codexLogFile}" CODEX_STUB_FIXTURE="${codexFixtureFile}" exec "${process.execPath}" run "${serverScriptPath}"
 fi
 printf 'unexpected codex args: %s\\n' "$*" >&2
 exit 2

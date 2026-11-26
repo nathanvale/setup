@@ -113,7 +113,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         misePath,
         codexPath,
       } = preflight;
-      const codexPlan = await prepareCodexPlan({
+      await prepareCodexPlan({
         spec: codexConfigSpec,
         pins: reviewedPlugins,
         home: options.home,
@@ -225,25 +225,25 @@ export function createInstallCommand(options: InstallCommandOptions) {
           );
 
           let codexReadBackError: string | undefined;
-          codexResult = await transaction.record(
+          const codexStep = await transaction.record(
             "preferences.trust",
             (recorded) =>
               applyCodexStep({
                 spec: codexConfigSpec,
+                pins: reviewedPlugins,
                 home: options.home,
                 codexPath,
-                plan: codexPlan,
                 programs: context.programs,
                 recorded,
                 validatePath: options.validatePath,
                 signal: context.signal,
               }),
-            async (result) => {
+            async (step) => {
               const readBack = await confirmCodexReadBack({
                 spec: codexConfigSpec,
                 codexPath,
-                plan: codexPlan,
-                result,
+                plan: step.plan,
+                result: step.result,
                 programs: context.programs,
                 validatePath: options.validatePath,
               });
@@ -253,6 +253,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
               return readBack.confirmed;
             },
           );
+          codexResult = codexStep.result;
           if (codexReadBackError !== undefined) {
             codexResult = {
               ...codexResult,

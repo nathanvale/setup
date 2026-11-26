@@ -31,6 +31,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { buildIsolatedCliEnv } from "./support/install-fixture.ts";
 import { migrationApplyPauseWorkerPath } from "./support/migration-apply-pause-worker.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -77,11 +78,7 @@ async function spawnPausedBeforeTx(
       `before-tx-${action}`,
     ],
     {
-      env: {
-        ...process.env,
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-        ...env,
-      },
+      env: buildIsolatedCliEnv(env),
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",

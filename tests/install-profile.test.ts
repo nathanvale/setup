@@ -8,11 +8,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { installCodexStub } from "./support/codex-stub-fixture.ts";
 import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { installCodexStub } from "./support/codex-stub-fixture.ts";
+import { buildIsolatedCliEnv } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -52,11 +53,7 @@ function runCli(
 } {
   const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
     cwd: repoRoot,
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
+    env: buildIsolatedCliEnv(env),
     stdout: "pipe",
     stderr: "pipe",
     timeout: 20_000,

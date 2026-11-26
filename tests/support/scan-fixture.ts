@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
 import { setupCli } from "../../src/commands.ts";
@@ -71,6 +71,10 @@ export function readEnvelopeResult(parsed: unknown): {
   readonly commandIdentity: string;
   readonly causeCode: string;
   readonly exitCode: number;
+  readonly transactionState: string;
+  readonly effectClass: string;
+  readonly repairAction: string | null;
+  readonly effects: unknown;
   readonly data: unknown;
 } {
   if (typeof parsed !== "object" || parsed === null) {
@@ -83,15 +87,49 @@ export function readEnvelopeResult(parsed: unknown): {
   const commandIdentity: unknown = Reflect.get(result, "commandIdentity");
   const causeCode: unknown = Reflect.get(result, "causeCode");
   const exitCode: unknown = Reflect.get(result, "exitCode");
+  const transactionState: unknown = Reflect.get(result, "transactionState");
+  const effectClass: unknown = Reflect.get(result, "effectClass");
+  const repairAction: unknown = Reflect.get(result, "repairAction");
+  const effects: unknown = Reflect.get(result, "effects");
   const data: unknown = Reflect.get(result, "data");
   if (
     typeof commandIdentity !== "string" ||
     typeof causeCode !== "string" ||
-    typeof exitCode !== "number"
+    typeof exitCode !== "number" ||
+    typeof transactionState !== "string" ||
+    typeof effectClass !== "string" ||
+    (repairAction !== null && typeof repairAction !== "string")
   ) {
     throw new Error("Envelope result missing expected fields.");
   }
-  return { commandIdentity, causeCode, exitCode, data };
+  return {
+    commandIdentity,
+    causeCode,
+    exitCode,
+    transactionState,
+    effectClass,
+    repairAction,
+    effects,
+    data,
+  };
+}
+
+export function readLastScanLogFindings(stateHome: string): readonly {
+  readonly kind: string;
+  readonly path: string;
+  readonly location: string | null;
+}[] {
+  const logPath = join(stateHome, "setup", "scan-log.jsonl");
+  const lines = readFileSync(logPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter((line) => line.length > 0);
+  const lastLine = lines[lines.length - 1];
+  if (lastLine === undefined) {
+    throw new Error("Expected at least one line in scan-log.jsonl.");
+  }
+  const parsed: unknown = JSON.parse(lastLine);
+  return readFindings(parsed);
 }
 
 export function readFindings(data: unknown): readonly {

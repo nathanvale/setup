@@ -12,6 +12,7 @@ import { checkRouteFiles, computeOldCheckoutRoots } from "./route-check.ts";
 import {
   buildOldCheckoutNeedle,
   deduplicateFindings,
+  extractLedgerDestination,
   findClaudeJsonMentions,
   isPathInsideRoots,
   isSecretPath,
@@ -196,13 +197,11 @@ function scanTextLines(
   }
 }
 
-function readSafeRegularFile(
-  ctx: ScanContext,
+function readUnlinkedSecretCheckedFile(
   pathValue: string,
 ): { readonly realPath: string; readonly content: string } | null {
   if (lstatOrNull(pathValue) === null) return null;
   if (isSecretOriginalOrResolved(pathValue)) return null;
-  checkSymlink(ctx, pathValue, "link");
   const realPath = resolvePathSafely(pathValue);
   if (isSecretPath(realPath)) return null;
   const realStat = statOrNull(realPath);
@@ -212,6 +211,20 @@ function readSafeRegularFile(
   } catch {
     return null;
   }
+}
+
+function readSafeRegularFile(
+  ctx: ScanContext,
+  pathValue: string,
+): { readonly realPath: string; readonly content: string } | null {
+  if (
+    lstatOrNull(pathValue) === null ||
+    isSecretOriginalOrResolved(pathValue)
+  ) {
+    return null;
+  }
+  checkSymlink(ctx, pathValue, "link");
+  return readUnlinkedSecretCheckedFile(pathValue);
 }
 
 function checkTextFile(ctx: ScanContext, pathValue: string): void {
@@ -249,13 +262,21 @@ function followShellDirectivesInLine(
     }
     const targetPath = resolveRelativeSourcePath(expanded.resolved, filePath);
     if (isSecretOriginalOrResolved(targetPath)) continue;
+    const resolvedTarget = resolvePathSafely(targetPath);
     if (
       ctx.needle.test(directive.rawTarget) ||
-      isPathInsideRoots(targetPath, ctx.oldRoots)
+      isPathInsideRoots(targetPath, ctx.oldRoots) ||
+      isPathInsideRoots(resolvedTarget, ctx.oldRoots)
     ) {
+      ctx.findings.push({
+        kind: "mentions",
+        path: filePath,
+        location: `line ${String(lineNumber)}`,
+      });
       continue;
     }
-    if (lstatOrNull(targetPath) === null) {
+    const loaded = readSafeRegularFile(ctx, targetPath);
+    if (loaded === null) {
       if (!directive.guarded) {
         ctx.findings.push({
           kind: "unresolved-source",
@@ -265,13 +286,16 @@ function followShellDirectivesInLine(
       }
       continue;
     }
-    scanShellFileRecursive(ctx, targetPath);
+    scanLoadedShellFile(ctx, targetPath, loaded);
   }
 }
 
-function scanShellFileRecursive(ctx: ScanContext, filePath: string): void {
-  const loaded = readSafeRegularFile(ctx, filePath);
-  if (loaded === null || ctx.visitedShellFiles.has(loaded.realPath)) return;
+function scanLoadedShellFile(
+  ctx: ScanContext,
+  filePath: string,
+  loaded: { readonly realPath: string; readonly content: string },
+): void {
+  if (ctx.visitedShellFiles.has(loaded.realPath)) return;
   ctx.visitedShellFiles.add(loaded.realPath);
 
   scanTextLines(ctx, filePath, loaded.content);
@@ -279,6 +303,12 @@ function scanShellFileRecursive(ctx: ScanContext, filePath: string): void {
   for (let index = 0; index < lines.length; index += 1) {
     followShellDirectivesInLine(ctx, filePath, lines[index] ?? "", index + 1);
   }
+}
+
+function scanShellFileRecursive(ctx: ScanContext, filePath: string): void {
+  const loaded = readSafeRegularFile(ctx, filePath);
+  if (loaded === null) return;
+  scanLoadedShellFile(ctx, filePath, loaded);
 }
 
 function collectFilesInDirectory(
@@ -305,27 +335,24 @@ function collectFilesInDirectory(
   }
 }
 
-function extractLedgerDestination(line: string): string | null {
-  const trimmed = line.trim();
-  if (trimmed.length === 0) return null;
-  if (!trimmed.startsWith("{")) return trimmed;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const destination: unknown = Reflect.get(parsed, "destination");
-    if (typeof destination === "string" && destination.length > 0) {
-      return destination;
-    }
-    const dest: unknown = Reflect.get(parsed, "dest");
-    if (typeof dest === "string" && dest.length > 0) return dest;
-  } catch {
-    return null;
+function scanSingleLedgerEntry(ctx: ScanContext, entryPath: string): void {
+  if (isSecretOriginalOrResolved(entryPath)) return;
+  const stat = lstatOrNull(entryPath);
+  if (stat === null) return;
+  const ledgerPath = stat.isDirectory()
+    ? join(entryPath, "ledger.jsonl")
+    : entryPath;
+  const loaded = readUnlinkedSecretCheckedFile(ledgerPath);
+  if (loaded === null) return;
+  for (const line of loaded.content.split("\n")) {
+    const dest = extractLedgerDestination(line);
+    if (dest !== null) checkSymlink(ctx, dest, "inventory-link");
   }
-  return null;
 }
 
 function scanMigrationLedgers(ctx: ScanContext, stateRoot: string): void {
   const migrationDir = join(stateRoot, "migration");
+  if (isSecretOriginalOrResolved(migrationDir)) return;
   let entries: string[];
   try {
     entries = readdirSync(migrationDir);
@@ -333,23 +360,7 @@ function scanMigrationLedgers(ctx: ScanContext, stateRoot: string): void {
     return;
   }
   for (const name of entries) {
-    const entryPath = join(migrationDir, name);
-    const stat = lstatOrNull(entryPath);
-    if (stat === null) continue;
-    const ledgerPath = stat.isDirectory()
-      ? join(entryPath, "ledger.jsonl")
-      : entryPath;
-    if (!existsSync(ledgerPath)) continue;
-    let content: string;
-    try {
-      content = readFileSync(ledgerPath, "utf8");
-    } catch {
-      continue;
-    }
-    for (const line of content.split("\n")) {
-      const dest = extractLedgerDestination(line);
-      if (dest !== null) checkSymlink(ctx, dest, "inventory-link");
-    }
+    scanSingleLedgerEntry(ctx, join(migrationDir, name));
   }
 }
 

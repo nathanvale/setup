@@ -17,6 +17,7 @@ import {
   createScanFixture,
   readEnvelopeResult,
   readFindings,
+  readLastScanLogFindings,
   type ScanFixture,
 } from "./support/scan-fixture.ts";
 
@@ -38,7 +39,7 @@ describe("setup migration scan (AC-07)", () => {
 
       const result = readEnvelopeResult(ran.parsed);
       expect(result.commandIdentity).toBe("setup.migration.scan");
-      expect(result.causeCode).toBe("SUCCESS_UNCHANGED");
+      expect(result.causeCode).toBe("SUCCESS_COMPLETED");
       expect(readFindings(result.data)).toEqual([]);
 
       const afterHome = captureFingerprint(fx.home);
@@ -47,6 +48,7 @@ describe("setup migration scan (AC-07)", () => {
       expect(
         compareFingerprints(beforeState, afterState, {
           allowScanLogAppend: "setup/scan-log.jsonl",
+          allowLedgerFolder: "setup/kernel",
         }).equal,
       ).toBe(true);
 
@@ -84,7 +86,7 @@ describe("setup migration scan (AC-07)", () => {
       expect(redRun.exitCode).toBe(3);
       const result = readEnvelopeResult(redRun.parsed);
       expect(result.causeCode).toBe("DOMAIN_SETUP_SCAN_FINDINGS");
-      const findings = readFindings(result.data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) =>
@@ -263,7 +265,8 @@ describe("setup migration scan (AC-07)", () => {
           exitCode: 3,
         });
         const result = readEnvelopeResult(ran.parsed);
-        const findings = readFindings(result.data);
+        expect(result.causeCode).toBe("DOMAIN_SETUP_SCAN_FINDINGS");
+        const findings = readLastScanLogFindings(fx.stateHome);
         expect(
           findings.some(
             (finding) =>
@@ -306,7 +309,7 @@ describe("setup migration scan (AC-07)", () => {
 
       const red = runSetupCli(["migration", "scan", "--json"], fx.env);
       expect(red.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(red.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) =>
@@ -334,7 +337,7 @@ describe("setup migration scan (AC-07)", () => {
         PATH: `${fx.binDir}:${join(fx.oldCheckout, "bin")}:/usr/bin:/bin`,
       });
       expect(ran.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(ran.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(findings.some((item) => item.kind === "path-entry")).toBe(true);
       expect(findings.some((item) => item.kind === "crontab")).toBe(true);
     } finally {
@@ -356,7 +359,7 @@ describe("setup migration scan (AC-07)", () => {
       );
       const red = runSetupCli(["migration", "scan", "--json"], fx.env);
       expect(red.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(red.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) => item.kind === "mentions" && item.path.endsWith("/.zshrc"),
@@ -440,7 +443,7 @@ describe("setup migration scan (AC-07)", () => {
 
       const ran = runSetupCli(["migration", "scan", "--json"], fx.env);
       expect(ran.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(ran.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) =>

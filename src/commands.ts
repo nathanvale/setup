@@ -7,7 +7,7 @@ import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
 import { createMigrationScanCommand } from "./migration/scan.ts";
-import { causes } from "./shared/causes.ts";
+import { causes, nothingChanged, stationWords } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
 const noInput = {
@@ -17,19 +17,6 @@ const noInput = {
   deadlineSupported: false,
   additionalArguments: false,
   additionalOptions: false,
-} as const;
-
-const noEffects = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
-
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
 } as const;
 
 const succeeded = "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses;
@@ -49,7 +36,7 @@ const standaloneStatus = command({
       {
         message: "The command-line tool runs.",
         data: { ready: true },
-        effects: noEffects,
+        effects: nothingChanged,
       },
     ),
 });
@@ -120,7 +107,7 @@ export function setupCli(options: SetupCliOptions) {
           {
             message: `The setup state is ${report.reason}.`,
             data: null,
-            effects: noEffects,
+            effects: nothingChanged,
           },
         );
       }
@@ -139,7 +126,7 @@ export function setupCli(options: SetupCliOptions) {
         {
           message: "The command-line tool runs.",
           data: { ready: true, unfinished },
-          effects: noEffects,
+          effects: nothingChanged,
         },
       );
     },
@@ -179,6 +166,7 @@ export function setupCli(options: SetupCliOptions) {
     repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
+    state,
     validatePath,
     now: options.now ?? (() => new Date()),
   });

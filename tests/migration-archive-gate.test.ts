@@ -16,6 +16,7 @@ import {
   createScanFixture,
   readEnvelopeResult,
   readFindings,
+  readLastScanLogFindings,
   runInProcessScan,
   writeScanLogEntries,
 } from "./support/scan-fixture.ts";
@@ -47,7 +48,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
 
       const ran = runSetupCli(["migration", "scan", "--json"], fx.env);
       expect(ran.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(ran.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) =>
@@ -96,7 +97,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
 
       const ran = runSetupCli(["migration", "scan", "--json"], fx.env);
       expect(ran.exitCode).toBe(3);
-      const findings = readFindings(readEnvelopeResult(ran.parsed).data);
+      const findings = readLastScanLogFindings(fx.stateHome);
       expect(
         findings.some(
           (item) =>
@@ -150,7 +151,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
       );
       expect(redWhilePresent.exitCode).toBe(3);
       expect(
-        readFindings(readEnvelopeResult(redWhilePresent.parsed).data).some(
+        readLastScanLogFindings(fx.stateHome).some(
           (item) =>
             item.kind === "route-old-checkout" &&
             item.path.endsWith("/wiki-personal/startup.md"),
@@ -299,7 +300,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
         melbourneNow,
       );
       expect(result.exitCode).toBe(0);
-      expect(result.causeCode).toBe("SUCCESS_UNCHANGED");
+      expect(result.causeCode).toBe("SUCCESS_COMPLETED");
 
       const lines = readFileSync(logPath, "utf8").trim().split("\n");
       const lastLine: unknown = JSON.parse(lines[lines.length - 1] ?? "");

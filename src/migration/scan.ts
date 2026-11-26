@@ -1,6 +1,12 @@
 import type { commonCauses } from "agent-cli-kernel";
-import { command, station } from "agent-cli-kernel";
-import { causes } from "../shared/causes.ts";
+import { changing, station } from "agent-cli-kernel";
+import type { stateAddon } from "agent-cli-kernel/addons/state";
+import {
+  causes,
+  handoffGuidance,
+  nothingChanged,
+  stationWords,
+} from "../shared/causes.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import {
@@ -8,36 +14,53 @@ import {
   evaluateArchiveGate,
   melbourneCalendarDay,
   parseScanLog,
+  type ScanFinding,
   type ScanLogEntry,
 } from "./rules.ts";
-import { appendAndReadScanLog } from "./scan-log.ts";
+import {
+  appendScanLogLine,
+  confirmScanLogAppend,
+  inspectScanLogSafety,
+} from "./scan-log.ts";
 import { scanHomeForOldCheckout } from "./scanner.ts";
 
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
-} as const;
+const unresolvedRepair =
+  "Run status to see the scan-log scope and operation id, then check scan-log.jsonl by hand. That scope stays blocked until a qualified close exists.";
 
-const nothingChanged = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
+type SetupStateAddon = ReturnType<typeof stateAddon>;
 
 export type MigrationScanCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly now: () => Date;
 };
 
+function nonRanScanCause(kind: string) {
+  if (kind === "held-lock") return "DOMAIN_SETUP_SCAN_HELD" as const;
+  if (kind === "unresolved-case") {
+    return "DOMAIN_SETUP_SCAN_UNRESOLVED" as const;
+  }
+  return "DOMAIN_SETUP_SCAN_UNAVAILABLE" as const;
+}
+
+function formatFindingsSummary(findings: readonly ScanFinding[]): string {
+  return findings
+    .slice(0, 5)
+    .map((item) =>
+      item.location === null
+        ? `${item.kind}: ${item.path}`
+        : `${item.kind}: ${item.path} (${item.location})`,
+    )
+    .join("; ");
+}
+
 export function createMigrationScanCommand(
   options: MigrationScanCommandOptions,
 ) {
-  return command({
+  return changing({
     identity: "setup.migration.scan",
     route: ["migration", "scan"],
     summary:
@@ -51,13 +74,18 @@ export function createMigrationScanCommand(
       additionalOptions: false,
     },
     capabilities: { programs: true },
+    effectClass: "external",
+    effects: ["scan-log.append"],
+    ifNoResult: options.state.descriptor.ifNoResult,
+    heldLockCause: "DOMAIN_SETUP_SCAN_HELD",
+    unresolvedCaseCause: "DOMAIN_SETUP_SCAN_UNRESOLVED",
     stations: [
       station(causes, {
         ...stationWords,
         commandIdentity: "setup.migration.scan",
-        causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+        causeCode: "SUCCESS_COMPLETED" satisfies keyof typeof commonCauses,
         trigger:
-          "No old-checkout references were found, and if --archive-gate was given the seven-day clean window passed.",
+          "No old-checkout references were found, the scan log line was appended, and if --archive-gate was given the seven-day clean window passed.",
         repairAction: null,
         guidance: { next: { kind: "done" } },
         independentObservable: "setup.migration.scan:clean",
@@ -65,17 +93,30 @@ export function createMigrationScanCommand(
       station(causes, {
         ...stationWords,
         commandIdentity: "setup.migration.scan",
-        causeCode: "DOMAIN_SETUP_SCAN_FINDINGS",
+        causeCode: "DOMAIN_SETUP_SCAN_LOG_UNSAFE",
         trigger:
-          "One or more old-checkout references, unresolved active shell sources, or invalid routes were found.",
+          "The setup state folder or scan-log.jsonl is a symlink, not a regular file, or unreadable.",
         repairAction:
-          "Remove or repoint each reported reference, then run setup migration scan again.",
+          "Replace any symlinked state folder or scan-log.jsonl with a real directory and regular file, then run setup migration scan again.",
         guidance: {
           next: {
             kind: "instruction",
-            text: "Inspect the reported findings, fix each reference, and run setup migration scan again.",
+            text: "Inspect the setup state folder and scan-log.jsonl, remove any symlink or non-regular log path, and run setup migration scan again.",
           },
         },
+        independentObservable: "setup.migration.scan:unsafe-log",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.migration.scan",
+        causeCode: "DOMAIN_SETUP_SCAN_FINDINGS",
+        trigger:
+          "One or more old-checkout references, unresolved active shell sources, or invalid routes were found and recorded in the scan log.",
+        repairAction:
+          "Inspect the scan log entry, remove or repoint each reported reference, then run setup migration scan again.",
+        guidance: handoffGuidance(
+          "Old-checkout references or unresolved active shell sources were recorded in the scan log.",
+        ),
         independentObservable: "setup.migration.scan:findings",
       }),
       station(causes, {
@@ -83,19 +124,72 @@ export function createMigrationScanCommand(
         commandIdentity: "setup.migration.scan",
         causeCode: "DOMAIN_SETUP_ARCHIVE_GATE_DECLINED",
         trigger:
-          "The seven-day archive gate was declined because this scan is red, a day is missing, a logged scan in the window is red, or the scan log is invalid.",
+          "The scan log line was appended, and the seven-day archive gate was declined because this scan is red, a day is missing, a logged scan in the window is red, or the scan log is invalid.",
         repairAction:
           "Resolve any scan findings and record seven consecutive clean Australia/Melbourne days ending today.",
-        guidance: {
-          next: {
-            kind: "instruction",
-            text: "Fix any findings and continue daily clean scans until seven consecutive days pass.",
-          },
-        },
+        guidance: handoffGuidance(
+          "The seven-day archive gate did not pass after recording today's scan.",
+        ),
         independentObservable: "setup.migration.scan:archive-gate-declined",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.migration.scan",
+        causeCode: "DOMAIN_SETUP_SCAN_HELD",
+        trigger: "Another migration scan is running.",
+        repairAction: "Wait for that scan to finish, then run again.",
+        guidance: handoffGuidance("Another migration scan is running."),
+        independentObservable: "setup.migration.scan:held",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.migration.scan",
+        causeCode: "DOMAIN_SETUP_SCAN_UNRESOLVED",
+        trigger: "An earlier migration scan never finished.",
+        repairAction: unresolvedRepair,
+        guidance: handoffGuidance("An earlier migration scan never finished."),
+        independentObservable: "setup.migration.scan:unresolved",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.migration.scan",
+        causeCode: "DOMAIN_SETUP_SCAN_UNAVAILABLE",
+        trigger: "The setup state folder cannot accept a new scan transaction.",
+        repairAction:
+          "Inspect the state folder permissions and run status before retrying.",
+        guidance: handoffGuidance(
+          "The setup state folder cannot accept a new scan transaction.",
+        ),
+        independentObservable: "setup.migration.scan:unavailable",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.migration.scan",
+        causeCode: "DOMAIN_SETUP_SCAN_UNCONFIRMED",
+        trigger: "The scan log append started and could not be confirmed.",
+        repairAction: unresolvedRepair,
+        guidance: handoffGuidance(
+          "The scan log append started and could not be confirmed.",
+        ),
+        independentObservable: "setup.migration.scan:unconfirmed",
       }),
     ],
     run: async (input, context) => {
+      const safety = inspectScanLogSafety(options.stateRoot);
+      if (!safety.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.migration.scan",
+            causeCode: "DOMAIN_SETUP_SCAN_LOG_UNSAFE",
+          },
+          {
+            message: `Refused: unsafe scan log path ${safety.unsafePath} (${safety.reason}).`,
+            data: { unsafePath: safety.unsafePath, reason: safety.reason },
+            effects: nothingChanged,
+          },
+        );
+      }
+
       let crontabStdout = "";
       const crontabPath = resolveExecutable("crontab");
       if (crontabPath !== null) {
@@ -119,10 +213,78 @@ export function createMigrationScanCommand(
       const clean = findings.length === 0;
       const date = melbourneCalendarDay(options.now());
       const logEntry: ScanLogEntry = { date, clean, findings };
-      const { logPath, logContent } = appendAndReadScanLog(
-        options.stateRoot,
-        logEntry,
+      const serializedEntry = JSON.stringify(logEntry);
+
+      let logPath = safety.logPath;
+      let logContent = "";
+
+      const outcome = await options.state.transaction(
+        context.state,
+        {
+          command: "setup.migration.scan",
+          scope: { resources: [{ resource: "scan-log", key: "default" }] },
+          facts: { date },
+        },
+        async (transaction) => {
+          await transaction.record(
+            "scan-log.append",
+            () => {
+              logPath = appendScanLogLine(options.stateRoot, serializedEntry);
+              return Promise.resolve();
+            },
+            () => {
+              const check = confirmScanLogAppend(
+                options.stateRoot,
+                serializedEntry,
+              );
+              logContent = check.content;
+              return Promise.resolve(check.confirmed);
+            },
+          );
+        },
       );
+
+      if (outcome.kind !== "ran") {
+        return context.result(
+          {
+            commandIdentity: "setup.migration.scan",
+            causeCode: nonRanScanCause(outcome.kind),
+          },
+          {
+            message: `Migration scan did not run: ${outcome.kind}.`,
+            data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      if (outcome.proof.transactionState === "unchanged") {
+        return context.result(
+          {
+            commandIdentity: "setup.migration.scan",
+            causeCode: "DOMAIN_SETUP_SCAN_UNAVAILABLE",
+          },
+          {
+            message: `Migration scan did not record a log entry on ${date}.`,
+            data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      if (outcome.proof.transactionState !== "completed") {
+        return context.result(
+          {
+            commandIdentity: "setup.migration.scan",
+            causeCode: "DOMAIN_SETUP_SCAN_UNCONFIRMED",
+          },
+          {
+            message: `Migration scan log append for ${date} could not be confirmed.`,
+            data: null,
+            transaction: outcome.proof,
+          },
+        );
+      }
 
       const archiveGateRequested = input["--archive-gate"] === true;
       if (!archiveGateRequested) {
@@ -131,12 +293,12 @@ export function createMigrationScanCommand(
             {
               commandIdentity: "setup.migration.scan",
               causeCode:
-                "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+                "SUCCESS_COMPLETED" satisfies keyof typeof commonCauses,
             },
             {
               message: `Migration scan is clean for ${date}.`,
               data: { date, clean, findings, scanLog: logPath },
-              effects: nothingChanged,
+              transaction: outcome.proof,
             },
           );
         }
@@ -146,9 +308,9 @@ export function createMigrationScanCommand(
             causeCode: "DOMAIN_SETUP_SCAN_FINDINGS",
           },
           {
-            message: `Migration scan found ${String(findings.length)} reference(s) on ${date}.`,
-            data: { date, clean, findings, scanLog: logPath },
-            effects: nothingChanged,
+            message: `Migration scan found ${String(findings.length)} reference(s) on ${date}: ${formatFindingsSummary(findings)}.`,
+            data: null,
+            transaction: outcome.proof,
           },
         );
       }
@@ -162,18 +324,8 @@ export function createMigrationScanCommand(
           },
           {
             message: `Archive gate declined on ${date}: scan log is invalid.`,
-            data: {
-              date,
-              clean,
-              findings,
-              scanLog: logPath,
-              archiveGate: {
-                passed: false,
-                today: date,
-                reason: "invalid-scan-log",
-              },
-            },
-            effects: nothingChanged,
+            data: null,
+            transaction: outcome.proof,
           },
         );
       }
@@ -183,7 +335,7 @@ export function createMigrationScanCommand(
         return context.result(
           {
             commandIdentity: "setup.migration.scan",
-            causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+            causeCode: "SUCCESS_COMPLETED" satisfies keyof typeof commonCauses,
           },
           {
             message: `Archive gate passed on ${date} (seven consecutive clean days).`,
@@ -194,7 +346,7 @@ export function createMigrationScanCommand(
               scanLog: logPath,
               archiveGate: gate,
             },
-            effects: nothingChanged,
+            transaction: outcome.proof,
           },
         );
       }
@@ -206,14 +358,8 @@ export function createMigrationScanCommand(
         },
         {
           message: `Archive gate declined on ${date} (${gate.reason ?? "unmet"}).`,
-          data: {
-            date,
-            clean,
-            findings,
-            scanLog: logPath,
-            archiveGate: gate,
-          },
-          effects: nothingChanged,
+          data: null,
+          transaction: outcome.proof,
         },
       );
     },

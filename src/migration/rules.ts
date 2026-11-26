@@ -371,6 +371,25 @@ export function findClaudeJsonMentions(
   return [...new Set(matches)];
 }
 
+export function extractLedgerDestination(line: string): string | null {
+  const trimmed = line.trim();
+  if (trimmed.length === 0) return null;
+  if (!trimmed.startsWith("{")) return trimmed;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const destination: unknown = Reflect.get(parsed, "destination");
+    if (typeof destination === "string" && destination.length > 0) {
+      return destination;
+    }
+    const dest: unknown = Reflect.get(parsed, "dest");
+    if (typeof dest === "string" && dest.length > 0) return dest;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function deduplicateFindings(
   findings: readonly ScanFinding[],
 ): readonly ScanFinding[] {

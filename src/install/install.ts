@@ -2,7 +2,12 @@ import { join } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
-import { causes } from "../shared/causes.ts";
+import {
+  causes,
+  handoffGuidance,
+  nothingChanged,
+  stationWords,
+} from "../shared/causes.ts";
 import {
   findConflictingRealPaths,
   hasDoneLayerCutoverLedger,
@@ -31,25 +36,6 @@ import {
   toolFailed,
 } from "./steps.ts";
 
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
-} as const;
-
-const nothingChanged = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
-
-const statusStep = {
-  kind: "command",
-  command: "setup.status",
-  args: [],
-} as const;
-
 const unresolvedRepair =
   "Run status to inspect unfinished setup operations, check the affected files and tools by hand, and resolve them before running install again.";
 
@@ -66,16 +52,6 @@ export type InstallCommandOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
 };
-
-function handoffGuidance(reason: string) {
-  return {
-    handoff: {
-      owner: "human",
-      reason,
-      inspect: [statusStep],
-    },
-  } as const;
-}
 
 export function createInstallCommand(options: InstallCommandOptions) {
   return changing({

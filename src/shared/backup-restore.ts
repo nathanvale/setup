@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readlinkSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
   type BackupFileSummary,
   type BackupLedgerRow,
   moveRegularFileDurable,
   readBackupLedgerFile,
+  validateDestinationAncestorsInHome,
   writeBackupLedgerRows,
 } from "./backup.ts";
 import { resolveSafeBackupsRoot } from "./backup-root.ts";
@@ -104,24 +105,14 @@ function validateRestoreRow(
 ):
   | { readonly ok: true; readonly target: ValidatedBackupRestoreRow }
   | { readonly ok: false; readonly conflict: BackupRestoreConflict } {
-  const resolvedHome = resolve(home);
   const resolvedRunDir = resolve(runDir);
-  if (!isStrictlyInside(resolve(row.destination), resolvedHome)) {
+  const ancestors = validateDestinationAncestorsInHome(row.destination, home);
+  if (!ancestors.ok) {
     return {
       ok: false,
       conflict: {
         destination: row.destination,
-        reason: "Destination resolves outside HOME.",
-      },
-    };
-  }
-  if (findLinkedPathInHome(dirname(row.destination), home) !== null) {
-    return {
-      ok: false,
-      conflict: {
-        destination: row.destination,
-        reason:
-          "An ancestor directory between HOME and destination is a symlink.",
+        reason: ancestors.reason,
       },
     };
   }

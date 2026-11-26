@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -7,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { backupCrashWorkerPath } from "./support/backup-crash-worker.ts";
@@ -323,6 +325,76 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
       expect(lstatSync(backedZprofile).mode & 0o777).toBe(0o600);
       expect(readFileSync(backedGitconfig, "utf8")).toBe(gitconfigContent);
       expect(lstatSync(backedGitconfig).mode & 0o777).toBe(0o644);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("conflicting regular file under a linked ancestor directory is excluded from plan backups and refused by install --backup with nothing moved", () => {
+    const root = testFolder("backup-linked-ancestor-");
+    try {
+      const { home, stateHome, env } = makeBackupTestFixture(root);
+      const outsideConfig = join(root, "outside-config");
+      mkdirSync(outsideConfig, { recursive: true });
+      const originalContent = "# custom git file under linked .config\n";
+      const outsideGitFile = join(outsideConfig, "git");
+      writeFileSync(outsideGitFile, originalContent, { mode: 0o640 });
+      chmodSync(outsideGitFile, 0o640);
+      symlinkSync(outsideConfig, join(home, ".config"));
+
+      const beforeHome = captureFingerprint(home);
+      const beforeState = captureFingerprint(stateHome);
+      const beforeOutside = captureFingerprint(outsideConfig);
+
+      const planned = runSetupCli(
+        ["plan", "--profile", "shell", "--json"],
+        env,
+      );
+      expect({ exitCode: planned.exitCode, stderr: planned.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(planned.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.plan",
+          causeCode: "SUCCESS_UNCHANGED",
+          data: {
+            backups: [],
+          },
+        },
+      });
+
+      const installed = runSetupCli(
+        ["install", "--profile", "shell", "--backup", "--json"],
+        env,
+      );
+      expect(installed.exitCode).toBe(3);
+      expect(installed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+        },
+      });
+
+      expect(lstatSync(outsideGitFile).isFile()).toBe(true);
+      expect(lstatSync(outsideGitFile).isSymbolicLink()).toBe(false);
+      expect(readFileSync(outsideGitFile, "utf8")).toBe(originalContent);
+      expect(lstatSync(outsideGitFile).mode & 0o777).toBe(0o640);
+      expect(
+        listBackupRuns(
+          join(home, ".local", "share", "my-agent-dojo", "setup", "backups"),
+        ),
+      ).toEqual([]);
+      expect(
+        compareFingerprints(beforeHome, captureFingerprint(home)).equal,
+      ).toBe(true);
+      expect(
+        compareFingerprints(beforeState, captureFingerprint(stateHome)).equal,
+      ).toBe(true);
+      expect(
+        compareFingerprints(beforeOutside, captureFingerprint(outsideConfig))
+          .equal,
+      ).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -12,7 +12,7 @@ import {
   unlinkSync,
   utimesSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { expandHomePath, type LinkEntry } from "../install/rules.ts";
 import { backupDirPrefix, resolveSafeBackupsRoot } from "./backup-root.ts";
 import {
@@ -73,6 +73,53 @@ export type BackupRunResult = {
   readonly files: readonly BackupFileSummary[];
 };
 
+export type DestinationAncestorsCheck =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+function checkAncestorDirectory(dirPath: string): string | null {
+  try {
+    const stat = lstatSync(dirPath);
+    if (stat.isSymbolicLink()) {
+      return "An ancestor directory between HOME and destination is a symlink.";
+    }
+    if (!stat.isDirectory()) {
+      return "An ancestor path between HOME and destination is not a real directory.";
+    }
+    return null;
+  } catch (error) {
+    if (isMissingFsError(error)) {
+      return "An ancestor directory between HOME and destination is missing.";
+    }
+    throw error;
+  }
+}
+
+export function validateDestinationAncestorsInHome(
+  destination: string,
+  home: string,
+): DestinationAncestorsCheck {
+  const resolvedHome = resolve(home);
+  const resolvedDest = resolve(destination);
+  if (!isStrictlyInside(resolvedDest, resolvedHome)) {
+    return { ok: false, reason: "Destination resolves outside HOME." };
+  }
+  const parentDir = dirname(resolvedDest);
+  if (parentDir === resolvedHome) return { ok: true };
+  const relParent = relative(resolvedHome, parentDir);
+  let current = resolvedHome;
+  for (const segment of relParent
+    .split(sep)
+    .filter((part) => part.length > 0)) {
+    current = join(current, segment);
+    const reason = checkAncestorDirectory(current);
+    if (reason !== null) {
+      return { ok: false, reason };
+    }
+  }
+  return { ok: true };
+}
+
 export function findBackupableLinkConflicts(
   entries: readonly LinkEntry[],
   home: string,
@@ -90,7 +137,10 @@ export function findBackupableLinkConflicts(
       const stat = lstatSync(destination);
       if (stat.isSymbolicLink()) continue;
       const resolvedDest = resolve(destination);
-      if (stat.isFile() && isStrictlyInside(resolvedDest, resolvedHome)) {
+      if (
+        stat.isFile() &&
+        validateDestinationAncestorsInHome(destination, home).ok
+      ) {
         regularFiles.push({
           destination,
           templateDestination: entry.destination,
@@ -263,7 +313,17 @@ export function moveRegularFileDurable(
   }
 }
 
-function settleRowMove(row: BackupLedgerRow, backupPath: string): void {
+function settleRowMove(
+  row: BackupLedgerRow,
+  backupPath: string,
+  home: string,
+): void {
+  const ancestors = validateDestinationAncestorsInHome(row.destination, home);
+  if (!ancestors.ok) {
+    throw new Error(
+      `Backup refused for ${row.destination}: ${ancestors.reason}`,
+    );
+  }
   const destStatus = inspectRegularFileStatus(row.destination);
   const backupStatus = inspectRegularFileStatus(backupPath);
   if (destStatus === "regular" && backupStatus === "missing") {
@@ -308,6 +368,7 @@ function appendMissingCandidates(
 async function processBackupRow(params: {
   readonly rows: BackupLedgerRow[];
   readonly index: number;
+  readonly home: string;
   readonly runDir: string;
   readonly ledgerPath: string;
   readonly onBackupProgress?: BackupProgressHook;
@@ -331,7 +392,7 @@ async function processBackupRow(params: {
     destination: row.destination,
     backupPath,
   });
-  settleRowMove(row, backupPath);
+  settleRowMove(row, backupPath, params.home);
   await params.onBackupProgress?.({
     stage: "after-move",
     runDir: params.runDir,
@@ -362,6 +423,17 @@ export async function applyBackupRun(params: {
     );
   }
   const { backupsRoot, runDirs } = resolved;
+  for (const candidate of params.candidates) {
+    const ancestors = validateDestinationAncestorsInHome(
+      candidate.destination,
+      params.home,
+    );
+    if (!ancestors.ok) {
+      throw new Error(
+        `Backup refused for ${candidate.destination}: ${ancestors.reason}`,
+      );
+    }
+  }
   const unfinished = findUnfinishedBackupRun(runDirs);
   if (unfinished === null && params.candidates.length === 0) {
     return null;
@@ -380,6 +452,7 @@ export async function applyBackupRun(params: {
     const summary = await processBackupRow({
       rows,
       index,
+      home: params.home,
       runDir,
       ledgerPath,
       ...(params.onBackupProgress === undefined

@@ -226,7 +226,15 @@ export function setupCli(options: SetupCliOptions) {
 
   const contract = contractFor({
     cli: "setup",
-    commands: [status, install, check, plan, migrationPlan, migration, migrationScan],
+    commands: [
+      status,
+      install,
+      check,
+      plan,
+      migrationPlan,
+      migration,
+      migrationScan,
+    ],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

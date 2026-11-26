@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
-MISE_VERSION="v2026.9.10"
+MISE_VERSION="v2026.11.13"
 
 install_pinned_mise() {
   local os arch platform archive base_url tmp_dir expected_sha256
@@ -26,16 +26,16 @@ install_pinned_mise() {
   platform="${os}-${arch}"
   case "$platform" in
     linux-x64)
-      expected_sha256="cf6c0d4713932cf47da67f4f753348bc1ccf9a22d4d1e3c76d3c23a6187a853c"
+      expected_sha256="22a2c32160a152d170261586dc124644d2ac2ab36c0afb48ef2b5d275c485a60"
       ;;
     linux-arm64)
-      expected_sha256="efbfab6beaac07f933b63a95cb8746bbb7b2d48b70f636c19eb03a38f5786361"
+      expected_sha256="31361f75c9b4ad38bfd4f8ca1a9e1cd8e8f40c5cdba432cc552adb48ac21a683"
       ;;
     macos-arm64)
-      expected_sha256="7d0c48e10a46a9cd6cf466303827cec34af6e5ed526c34d9348944eca9bcec99"
+      expected_sha256="a0e14cc11a63fe2ace99eefdcab05cbe526b28d92a7c80fe66bbac2d52482cfd"
       ;;
     macos-x64)
-      expected_sha256="6704c8986e60d1b03e3b2e95e88bc24b20e94bb762f26d6ec88755115638fc53"
+      expected_sha256="73337cbd363a567036ed77374f83b506c1c31a7aca65b957353d29686656f30b"
       ;;
     *)
       printf 'Unsupported platform for pinned mise %s: %s\n' "$MISE_VERSION" "$platform" >&2

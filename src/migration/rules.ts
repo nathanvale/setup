@@ -52,7 +52,7 @@ export const oldCheckoutRelativeDirs = [
 ] as const;
 
 export const secretPathPattern =
-  /(^|\/)(\.env[^/]*|op|hosts\.yml|gcloud|.*\.keychain(-db)?)(\/|$)/;
+  /(^|\/)(\.env[^/]*|\.ssh|\.gnupg|id_[^/]*|op|hosts\.yml|gcloud|[^/]*\.(keychain(-db)?|pem|key|p12|pfx|keystore|kdbx))(\/|$)/;
 
 const melbourneTimeZone = "Australia/Melbourne";
 const calendarDayPattern = /^(\d{4})-(\d{2})-(\d{2})$/;

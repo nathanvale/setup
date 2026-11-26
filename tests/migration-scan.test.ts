@@ -366,4 +366,97 @@ describe("setup migration scan (AC-07)", () => {
       rmSync(fx.root, { recursive: true, force: true });
     }
   });
+
+  test("skips sourced SSH keys, certificate files, and symlinks resolving into .ssh or .gnupg", () => {
+    const fx = createScanFixture("scan-secret-files-");
+    try {
+      mkdirSync(join(fx.home, ".ssh"), { recursive: true });
+      mkdirSync(join(fx.home, ".gnupg"), { recursive: true });
+      mkdirSync(join(fx.home, ".claude", "rules"), { recursive: true });
+
+      writeFileSync(
+        join(fx.home, ".ssh", "id_ed25519"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      writeFileSync(join(fx.home, ".zshrc"), "source ~/.ssh/id_ed25519\n");
+
+      writeFileSync(
+        join(fx.home, ".claude", "rules", "cert.pem"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      writeFileSync(
+        join(fx.home, ".claude", "rules", "server.key"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+
+      writeFileSync(
+        join(fx.home, ".ssh", "config"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      symlinkSync(
+        join(fx.home, ".ssh", "config"),
+        join(fx.home, ".claude", "rules", "notes"),
+      );
+
+      writeFileSync(
+        join(fx.home, ".gnupg", "secring.gpg"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      symlinkSync(
+        join(fx.home, ".gnupg", "secring.gpg"),
+        join(fx.home, ".claude", "rules", "keyring"),
+      );
+
+      const ran = runSetupCli(["migration", "scan", "--json"], fx.env);
+      expect({ exitCode: ran.exitCode, stderr: ran.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      const result = readEnvelopeResult(ran.parsed);
+      expect(readFindings(result.data)).toEqual([]);
+    } finally {
+      rmSync(fx.root, { recursive: true, force: true });
+    }
+  });
+
+  test("still reads non-secret lookalike paths such as keynotes.md and dotfiles-private", () => {
+    const fx = createScanFixture("scan-non-secret-lookalikes-");
+    try {
+      mkdirSync(join(fx.home, ".claude", "rules"), { recursive: true });
+      mkdirSync(join(fx.home, "code", "dotfiles-private"), { recursive: true });
+
+      writeFileSync(
+        join(fx.home, ".claude", "rules", "keynotes.md"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      writeFileSync(
+        join(fx.home, "code", "dotfiles-private", "x"),
+        "~/code/dotfiles/bin/tool\n",
+      );
+      writeFileSync(
+        join(fx.home, ".zshrc"),
+        "source ~/code/dotfiles-private/x\n",
+      );
+
+      const ran = runSetupCli(["migration", "scan", "--json"], fx.env);
+      expect(ran.exitCode).toBe(3);
+      const findings = readFindings(readEnvelopeResult(ran.parsed).data);
+      expect(
+        findings.some(
+          (item) =>
+            item.kind === "mentions" &&
+            item.path.endsWith("/.claude/rules/keynotes.md"),
+        ),
+      ).toBe(true);
+      expect(
+        findings.some(
+          (item) =>
+            item.kind === "mentions" &&
+            item.path.endsWith("/code/dotfiles-private/x"),
+        ),
+      ).toBe(true);
+    } finally {
+      rmSync(fx.root, { recursive: true, force: true });
+    }
+  });
 });

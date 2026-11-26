@@ -1,0 +1,181 @@
+export type Profile = "desktop" | "server" | "shell";
+
+export type CheckItemStatus = "in-place" | "missing" | "different" | "linked";
+
+export type InstallItemStatus = "created" | "updated" | "unchanged";
+
+export type LinkEntry = {
+  readonly profiles: readonly Profile[];
+  readonly destination: string;
+  readonly source: string;
+};
+
+export type CheckItemResult = {
+  readonly destination: string;
+  readonly source: string;
+  readonly status: CheckItemStatus;
+};
+
+export const profileOption = {
+  name: "--profile",
+  aliases: [],
+  summary:
+    "Select the machine profile (defaults to desktop on macOS, shell on Linux).",
+  required: false,
+  repeatable: false,
+  value: {
+    kind: "string",
+    minLength: 1,
+    maxLength: 32,
+    choices: ["desktop", "server", "shell"],
+    pattern: null,
+  },
+} as const;
+
+const validProfiles = new Set<string>(["desktop", "server", "shell"]);
+const validLedgerSteps = new Set<string>([
+  "config-split",
+  "harness-cutover",
+  "layer-cutover",
+]);
+const validLedgerActions = new Set<string>([
+  "link",
+  "move-link",
+  "move",
+  "rename",
+  "real-folder",
+  "file",
+  "codex-key",
+  "launch-agent",
+]);
+const validLedgerStates = new Set<string>(["planned", "started", "done"]);
+
+function toProfile(value: unknown): Profile | null {
+  if (value === "desktop" || value === "server" || value === "shell") {
+    return value;
+  }
+  return null;
+}
+
+export function resolveProfile(
+  raw: string | undefined,
+  platform: string,
+): Profile {
+  const parsed = toProfile(raw);
+  if (parsed !== null) return parsed;
+  return platform === "darwin" ? "desktop" : "shell";
+}
+
+export function plannedStepsForProfile(profile: Profile): readonly string[] {
+  return profile === "shell"
+    ? ["mise install", "link-map"]
+    : ["brew bundle", "mise install", "link-map"];
+}
+
+function parseLinkProfiles(rawProfiles: unknown): readonly Profile[] {
+  if (!Array.isArray(rawProfiles)) {
+    throw new Error("Invalid link map entry.");
+  }
+  const profiles: Profile[] = [];
+  for (const item of rawProfiles) {
+    const profile = toProfile(item);
+    if (profile === null || !validProfiles.has(profile)) {
+      throw new Error("Invalid profile in link map.");
+    }
+    profiles.push(profile);
+  }
+  return profiles;
+}
+
+function parseLinkEntry(item: unknown): LinkEntry {
+  if (typeof item !== "object" || item === null) {
+    throw new Error("Link map entry must be an object.");
+  }
+  const rawProfiles: unknown = Reflect.get(item, "profiles");
+  const destination: unknown = Reflect.get(item, "destination");
+  const source: unknown = Reflect.get(item, "source");
+  if (typeof destination !== "string" || typeof source !== "string") {
+    throw new Error("Invalid link map entry.");
+  }
+  return {
+    profiles: parseLinkProfiles(rawProfiles),
+    destination,
+    source,
+  };
+}
+
+export function parseLinkMap(raw: unknown): readonly LinkEntry[] {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Link map must be a JSON object.");
+  }
+  const links: unknown = Reflect.get(raw, "links");
+  if (!Array.isArray(links)) {
+    throw new Error("Link map must contain a links array.");
+  }
+  return links.map(parseLinkEntry);
+}
+
+export function linksForProfile(
+  entries: readonly LinkEntry[],
+  profile: Profile,
+): readonly LinkEntry[] {
+  return entries.filter((entry) => entry.profiles.includes(profile));
+}
+
+export function expandHomePath(template: string, home: string): string {
+  if (template === "~") return home;
+  if (template.startsWith("~/")) return `${home}/${template.slice(2)}`;
+  return template;
+}
+
+function isRecordObject(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isLedgerRow(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const step: unknown = Reflect.get(value, "step");
+  const action: unknown = Reflect.get(value, "action");
+  const destination: unknown = Reflect.get(value, "destination");
+  const before: unknown = Reflect.get(value, "before");
+  const after: unknown = Reflect.get(value, "after");
+  const state: unknown = Reflect.get(value, "state");
+  return (
+    typeof step === "string" &&
+    validLedgerSteps.has(step) &&
+    typeof action === "string" &&
+    validLedgerActions.has(action) &&
+    typeof destination === "string" &&
+    destination.length > 0 &&
+    isRecordObject(before) &&
+    isRecordObject(after) &&
+    typeof state === "string" &&
+    validLedgerStates.has(state)
+  );
+}
+
+export function isDoneLayerCutoverLedgerContent(text: string): boolean {
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  if (lines.length === 0) return false;
+  for (const line of lines) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return false;
+    }
+    if (!isLedgerRow(parsed)) return false;
+    if (typeof parsed !== "object" || parsed === null) return false;
+    const step: unknown = Reflect.get(parsed, "step");
+    const state: unknown = Reflect.get(parsed, "state");
+    if (step !== "layer-cutover" || state !== "done") {
+      return false;
+    }
+  }
+  return true;
+}

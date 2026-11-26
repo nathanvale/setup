@@ -39,3 +39,30 @@ jobs:
           fi
           bun run --silent quality:fallow -- --fail-on-baseline-growth --baseline-base "$BASE"
           bun scripts/check-recorded-health-sizes.ts --base "$BASE"
+
+  linux-shell-layer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install zsh
+        run: sudo apt-get update && sudo apt-get install -y zsh
+      - name: Install and verify shell layer without Homebrew
+        run: |
+          T="$(mktemp -d)"
+          trap 'rm -rf "$T"' EXIT
+          mkdir -p "$T/home" "$T/state" "$T/stub-bin"
+          cat > "$T/stub-bin/brew" <<'EOF'
+          #!/bin/sh
+          echo "brew must not be called on Linux" >&2
+          exit 1
+          EOF
+          chmod +x "$T/stub-bin/brew"
+          HOME="$T/home" XDG_STATE_HOME="$T/state" PATH="$T/stub-bin:$PATH" bash install.sh
+          out="$(HOME="$T/home" XDG_STATE_HOME="$T/state" PATH="$T/stub-bin:$T/home/.local/bin:$PATH" zsh -i -c exit 2>&1)"
+          if [ -n "$out" ]; then
+            printf 'zsh -i -c exit produced unexpected output:\n%s\n' "$out" >&2
+            exit 1
+          fi
+          HOME="$T/home" XDG_STATE_HOME="$T/state" PATH="$T/stub-bin:$T/home/.local/bin:$PATH" \
+            mise exec -- bun run src/cli.ts check --profile shell --json

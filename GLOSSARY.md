@@ -3,3 +3,31 @@
 ## Fingerprint
 
 A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. For each entry it records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (matched on both the original path and the resolved path) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. All other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in options rather than defaults.
+
+## Ledger
+
+An append-only JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.
+
+## Link map
+
+The tracked manifest at `config/links.json` that maps repository source paths to home-directory symlink destinations for each profile. It owns Mac-layer and shell-layer links only and never targets `~/.config` as a whole or any agent harness folder.
+
+## Mac bridge
+
+The non-agent scripts, LaunchAgents, and credential helpers in this repository that connect macOS desktop tools and background services to the local shell environment.
+
+## Mac layer
+
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, LaunchAgents, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
+
+## Old checkout
+
+The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps.
+
+## Profile
+
+The machine target selected by `--profile` (`desktop`, `server`, or `shell`) that determines which tools and link-map entries `setup install`, `setup check`, and `setup plan` apply. Defaults to `desktop` on macOS and `shell` on Linux; `server` targets the Mac Mini.
+
+## Shell layer
+
+The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, and mise configuration). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.

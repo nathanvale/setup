@@ -1,0 +1,241 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { commonCauses } from "agent-cli-kernel";
+import { command, station } from "agent-cli-kernel";
+import { causes } from "../shared/causes.ts";
+import {
+  inspectLinkEntries,
+  inspectProfileState,
+  loadProfilePlan,
+} from "../shared/filesystem.ts";
+import type { PathValidator } from "../shared/programs.ts";
+import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
+import { profileOption } from "./rules.ts";
+
+const stationWords = {
+  retryDelayPolicy: { kind: "none" },
+  reachability: "required",
+  unreachableRationale: null,
+} as const;
+
+const nothingChanged = {
+  completed: [],
+  remaining: [],
+  uncertain: [],
+  inventoryComplete: true,
+} as const;
+
+export type CheckCommandOptions = {
+  readonly repoRoot: string;
+  readonly home: string;
+  readonly platform: string;
+  readonly validatePath: PathValidator;
+};
+
+type CheckToolResult = {
+  readonly status: "in-place" | "missing" | "different" | "skipped";
+  readonly exitCode: number | null;
+  readonly missingRuntimes?: readonly string[];
+};
+
+function formatRuntimeName(tool: string, entry: object): string {
+  const version: unknown =
+    Reflect.get(entry, "version") ?? Reflect.get(entry, "requested_version");
+  return typeof version === "string" && version.length > 0
+    ? `${tool}@${version}`
+    : tool;
+}
+
+function collectMissingRuntimesForTool(
+  tool: string,
+  entries: unknown,
+): readonly string[] | null {
+  if (!Array.isArray(entries)) return null;
+  const missing: string[] = [];
+  for (const item of entries) {
+    const entry: unknown = item;
+    if (typeof entry !== "object" || entry === null) return null;
+    if (Reflect.get(entry, "installed") !== true) {
+      missing.push(formatRuntimeName(tool, entry));
+    }
+  }
+  return missing;
+}
+
+function evaluateMiseListOutput(
+  exitCode: number | null,
+  stdout: string,
+): CheckToolResult {
+  if (exitCode !== 0) return { status: "different", exitCode };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return { status: "different", exitCode };
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { status: "different", exitCode };
+  }
+  const missingRuntimes: string[] = [];
+  for (const [tool, entries] of Object.entries(parsed)) {
+    const toolMissing = collectMissingRuntimesForTool(tool, entries);
+    if (toolMissing === null) return { status: "different", exitCode };
+    missingRuntimes.push(...toolMissing);
+  }
+  return missingRuntimes.length > 0
+    ? { status: "missing", exitCode, missingRuntimes }
+    : { status: "in-place", exitCode };
+}
+
+export function createCheckCommand(options: CheckCommandOptions) {
+  return command({
+    identity: "setup.check",
+    route: ["check"],
+    summary:
+      "Check installed tools and links against this repository without changing anything.",
+    input: {
+      arguments: [],
+      options: [profileOption],
+      constraints: [],
+      deadlineSupported: false,
+      additionalArguments: false,
+      additionalOptions: false,
+    },
+    capabilities: { programs: true },
+    stations: [
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+        trigger: "Every tool and link for the selected profile is in place.",
+        repairAction: null,
+        guidance: { next: { kind: "done" } },
+        independentObservable: "setup.check:in-place",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
+        trigger:
+          "One or more tools or links are missing, different, or linked.",
+        repairAction:
+          "Run setup install for this profile to reconcile missing or drifted items.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Inspect the reported items, then run setup install.",
+          },
+        },
+        independentObservable: "setup.check:drift",
+      }),
+    ],
+    run: async (input, context) => {
+      const { profile, activeLinks, brewfilePath } = loadProfilePlan(
+        options.repoRoot,
+        input["--profile"],
+        options.platform,
+      );
+
+      let brewCheck: CheckToolResult = { status: "skipped", exitCode: null };
+      if (profile !== "shell") {
+        const brewPath = resolveExecutable("brew");
+        if (brewPath === null) {
+          brewCheck = { status: "missing", exitCode: null };
+        } else {
+          const ran = await runInspectProgram(
+            context.programs,
+            options.validatePath(brewPath),
+            ["bundle", "check", `--file=${brewfilePath}`],
+            { HOMEBREW_DOTFILES_PROFILE: profile },
+            options.validatePath,
+          );
+          brewCheck = {
+            status: ran.exitCode === 0 ? "in-place" : "different",
+            exitCode: ran.exitCode,
+          };
+        }
+      }
+
+      let miseCheck: CheckToolResult;
+      const misePath = resolveExecutable("mise");
+      if (misePath === null) {
+        miseCheck = { status: "missing", exitCode: null };
+      } else {
+        const miseScratch = mkdtempSync(join(tmpdir(), "setup-mise-check-"));
+        const miseStateDir = join(miseScratch, "state");
+        const miseCacheDir = join(miseScratch, "cache");
+        mkdirSync(miseStateDir, { recursive: true });
+        mkdirSync(miseCacheDir, { recursive: true });
+        try {
+          const ran = await runInspectProgram(
+            context.programs,
+            options.validatePath(misePath),
+            ["-C", options.repoRoot, "ls", "--json"],
+            {
+              MISE_STATE_DIR: miseStateDir,
+              MISE_CACHE_DIR: miseCacheDir,
+            },
+            options.validatePath,
+          );
+          miseCheck = evaluateMiseListOutput(ran.exitCode, ran.stdout);
+        } finally {
+          rmSync(miseScratch, { recursive: true, force: true });
+        }
+      }
+
+      const items = inspectLinkEntries(
+        activeLinks,
+        options.home,
+        options.repoRoot,
+      );
+      const profileState = inspectProfileState(options.home, profile);
+      const brewOk =
+        brewCheck.status === "in-place" || brewCheck.status === "skipped";
+      const miseOk = miseCheck.status === "in-place";
+      const linksOk = items.every((item) => item.status === "in-place");
+      const profileOk = profileState.status === "in-place";
+
+      if (brewOk && miseOk && linksOk && profileOk) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: `Setup check passed for ${profile} (${String(items.length)} links in place).`,
+            data: {
+              profile,
+              ok: true,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              items,
+            },
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      const drifted = items.filter((item) => item.status !== "in-place");
+      return context.result(
+        {
+          commandIdentity: "setup.check",
+          causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
+        },
+        {
+          message: `Setup check found drift for ${profile} (${String(drifted.length)} link(s) not in place).`,
+          data: {
+            profile,
+            ok: false,
+            profileState,
+            brew: brewCheck,
+            mise: miseCheck,
+            items,
+          },
+          effects: nothingChanged,
+        },
+      );
+    },
+  });
+}

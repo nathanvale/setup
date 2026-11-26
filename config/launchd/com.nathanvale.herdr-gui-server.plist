@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.nathanvale.herdr-gui-server</string>
+
+    <!-- Keeps the default Herdr server in the GUI login session so panes reach the login Keychain.
+         The shell resolves $HOME, so one file serves the laptop and the Mini. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/sh</string>
+        <string>-c</string>
+        <string>exec "$HOME/.local/bin/herdr-gui-server" &gt;&gt;"$HOME/Library/Logs/com.nathanvale.herdr-gui-server.log" 2&gt;&amp;1</string>
+    </array>
+
+    <!-- Only the GUI login session has the unlocked login Keychain; never load in an SSH or background session. -->
+    <key>LimitLoadToSessionType</key>
+    <string>Aqua</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+
+    <!-- Start at login, before the other Mac's saved-machine attach can auto-start a server over SSH,
+         and start again whenever the server exits (stop, crash, update without handoff). -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <!-- A live-handoff successor or pane process must survive this job's main process exiting. -->
+    <key>AbandonProcessGroup</key>
+    <true/>
+</dict>
+</plist>

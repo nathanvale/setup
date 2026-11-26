@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "links": [
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.zshenv",
+      "source": ".zshenv"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.zshrc",
+      "source": ".zshrc"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.zprofile",
+      "source": ".zprofile"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.gitconfig",
+      "source": ".gitconfig"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.gitignore_global",
+      "source": ".gitignore_global"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.gitmessage",
+      "source": ".gitmessage"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.bunfig.toml",
+      "source": "config/bun/bunfig.toml"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.config/zsh",
+      "source": "config/zsh"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.config/mise",
+      "source": "config/mise"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.config/git",
+      "source": "config/git"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/bin",
+      "source": "bin"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/Scripts",
+      "source": "mac/scripts"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.tmux.conf",
+      "source": "config/tmux/tmux.conf"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.local/bin/herdr-gui-server",
+      "source": "bin/system/herdr_gui_server.sh"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-gui-server.plist",
+      "source": "config/launchd/com.nathanvale.herdr-gui-server.plist"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/aerospace",
+      "source": "config/aerospace"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/atuin",
+      "source": "config/atuin"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/bat",
+      "source": "config/bat"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/brew",
+      "source": "config/brew"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/gh",
+      "source": "config/gh"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/ghostty",
+      "source": "config/ghostty"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/glow",
+      "source": "config/glow"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/herdr",
+      "source": "config/herdr"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/homebrew",
+      "source": "config/homebrew"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/husky",
+      "source": "config/husky"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/hyperflow",
+      "source": "config/hyperflow"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/karabiner",
+      "source": "config/karabiner"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/lazygit",
+      "source": "config/lazygit"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/lnav",
+      "source": "config/lnav"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/macrowhisper",
+      "source": "config/macrowhisper"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/pnpm",
+      "source": "config/pnpm"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/tmux",
+      "source": "config/tmux"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/tmuxinator",
+      "source": "config/tmuxinator"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/tode",
+      "source": "config/tode"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/toolchain",
+      "source": "config/toolchain"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/yazi",
+      "source": "config/yazi"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/Application Support/Code/User/settings.json",
+      "source": "config/vscode/settings.json"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/Application Support/Code/User/tasks.json",
+      "source": "config/vscode/tasks.json"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/Application Support/Code/User/keybindings.json",
+      "source": "config/vscode/keybindings.json"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/Application Support/Code/User/mcp.json",
+      "source": "config/vscode/mcp.json"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Documents/superwhisper",
+      "source": "config/superwhisper"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.raycast-restart.plist",
+      "source": "config/launchd/com.nathanvale.raycast-restart.plist"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward-51012.plist",
+      "source": "config/launchd/com.nathanvale.herdr-report-forward-51012.plist"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward-52079.plist",
+      "source": "config/launchd/com.nathanvale.herdr-report-forward-52079.plist"
+    },
+    {
+      "profiles": ["server"],
+      "destination": "~/.local/bin/lm-studio-ensure.sh",
+      "source": "bin/system/lm-studio-ensure.sh"
+    },
+    {
+      "profiles": ["server"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.lm-studio-ensure.plist",
+      "source": "config/launchd/com.nathanvale.lm-studio-ensure.plist"
+    }
+  ]
+}

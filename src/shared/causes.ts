@@ -1,0 +1,64 @@
+import type { CauseTable } from "agent-cli-kernel";
+import { commonCauses } from "agent-cli-kernel";
+
+const handoffRow = {
+  outcome: "refused",
+  transactionState: "unchanged",
+  failureClass: "domain",
+  exitCode: 3,
+  retryable: false,
+  guidance: "handoff",
+} as const;
+
+export const causes = {
+  ...commonCauses,
+  DOMAIN_SETUP_OLD_CHECKOUT_PRESENT: {
+    outcome: "refused",
+    transactionState: "unchanged",
+    failureClass: "domain",
+    exitCode: 3,
+    retryable: false,
+    guidance: "next",
+    carriesData: true,
+  },
+  DOMAIN_SETUP_CHECK_DRIFT: {
+    outcome: "refused",
+    transactionState: "unchanged",
+    failureClass: "domain",
+    exitCode: 3,
+    retryable: false,
+    guidance: "next",
+    carriesData: true,
+  },
+  DOMAIN_SETUP_INSTALL_CONFLICT: {
+    outcome: "refused",
+    transactionState: "unchanged",
+    failureClass: "domain",
+    exitCode: 3,
+    retryable: false,
+    guidance: "next",
+    carriesData: true,
+  },
+  DOMAIN_SETUP_INSTALL_TOOL_MISSING: {
+    outcome: "refused",
+    transactionState: "unchanged",
+    failureClass: "domain",
+    exitCode: 3,
+    retryable: false,
+    guidance: "next",
+    carriesData: true,
+  },
+  DOMAIN_SETUP_INSTALL_HELD: handoffRow,
+  DOMAIN_SETUP_INSTALL_UNRESOLVED: handoffRow,
+  DOMAIN_SETUP_INSTALL_UNAVAILABLE: handoffRow,
+  DOMAIN_SETUP_INSTALL_PARTIAL: {
+    ...handoffRow,
+    outcome: "failed",
+    transactionState: "partially-completed",
+  },
+  DOMAIN_SETUP_INSTALL_UNCONFIRMED: {
+    ...handoffRow,
+    outcome: "failed",
+    transactionState: "unknown",
+  },
+} as const satisfies CauseTable;

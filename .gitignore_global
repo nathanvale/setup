@@ -1,0 +1,95 @@
+# Mac
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# Linux
+*~
+
+# VSCode
+.vscode/
+
+# JetBrains
+.idea/
+*.iml
+
+# VIM
+*.un~
+Session.vim
+.netrwhist
+*.swp
+.lvimrc
+
+# Node
+**/node_modules/
+npm-debug.log
+yarn-error.log
+yarn.lock
+pnpm-lock.yaml
+package-lock.json
+.npm/
+.pnpm-store/
+
+# Monorepo
+.turbo/
+.nx/
+lerna-debug.log
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.egg-info/
+.eggs/
+venv/
+.venv/
+.env/
+
+# Environment files (secrets)
+.env
+.env.local
+.env.*.local
+
+# Build outputs
+**/dist/
+**/build/
+**/out/
+
+# Logs
+*.log
+
+# Coverage
+**/coverage/
+**/.nyc_output/
+
+# Testing
+.pytest_cache/
+
+# eslint
+.eslintcache
+
+# localhistory
+.history
+
+# Over-arching stuff
+*.ignored/
+*.ignored.*
+
+# Project metadata
+PROJECT_INDEX.json
+
+# Claude Code
+**/.claude/settings.local.json
+**/CLAUDE.local.md
+
+# Git worktrees
+.worktrees/**
+
+# legacy checkout-local store, pre XDG move; not written by current code
+.agent-worktree/

@@ -9,9 +9,10 @@ import {
   inspectProfileState,
   loadProfilePlan,
 } from "../shared/filesystem.ts";
+import { inspectPointerEntries } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
-import { profileOption } from "./rules.ts";
+import { pointersForProfile, profileOption } from "./rules.ts";
 
 const stationWords = {
   retryDelayPolicy: { kind: "none" },
@@ -189,21 +190,27 @@ export function createCheckCommand(options: CheckCommandOptions) {
         options.home,
         options.repoRoot,
       );
+      const pointers = inspectPointerEntries(
+        pointersForProfile(profile),
+        options.home,
+        options.repoRoot,
+      );
       const profileState = inspectProfileState(options.home, profile);
       const brewOk =
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
       const miseOk = miseCheck.status === "in-place";
       const linksOk = items.every((item) => item.status === "in-place");
+      const pointersOk = pointers.every((item) => item.status === "in-place");
       const profileOk = profileState.status === "in-place";
 
-      if (brewOk && miseOk && linksOk && profileOk) {
+      if (brewOk && miseOk && linksOk && pointersOk && profileOk) {
         return context.result(
           {
             commandIdentity: "setup.check",
             causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
           },
           {
-            message: `Setup check passed for ${profile} (${String(items.length)} links in place).`,
+            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(pointers.length)} pointers in place).`,
             data: {
               profile,
               ok: true,
@@ -211,20 +218,24 @@ export function createCheckCommand(options: CheckCommandOptions) {
               brew: brewCheck,
               mise: miseCheck,
               items,
+              pointers,
             },
             effects: nothingChanged,
           },
         );
       }
 
-      const drifted = items.filter((item) => item.status !== "in-place");
+      const driftedLinks = items.filter((item) => item.status !== "in-place");
+      const driftedPointers = pointers.filter(
+        (item) => item.status !== "in-place",
+      );
       return context.result(
         {
           commandIdentity: "setup.check",
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(drifted.length)} link(s) not in place).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s) not in place).`,
           data: {
             profile,
             ok: false,
@@ -232,6 +243,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             brew: brewCheck,
             mise: miseCheck,
             items,
+            pointers,
           },
           effects: nothingChanged,
         },

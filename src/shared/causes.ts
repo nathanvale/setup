@@ -21,6 +21,15 @@ export const causes = {
     guidance: "next",
     carriesData: true,
   },
+  DOMAIN_SETUP_HARNESS_LINKED: {
+    outcome: "refused",
+    transactionState: "unchanged",
+    failureClass: "domain",
+    exitCode: 3,
+    retryable: false,
+    guidance: "next",
+    carriesData: true,
+  },
   DOMAIN_SETUP_CHECK_DRIFT: {
     outcome: "refused",
     transactionState: "unchanged",

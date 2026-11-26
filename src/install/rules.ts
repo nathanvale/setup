@@ -1,11 +1,23 @@
 export type Profile = "desktop" | "server" | "shell";
 
+export type HarnessName = "claude" | "codex" | "gemini" | "pi";
+
 export type CheckItemStatus = "in-place" | "missing" | "different" | "linked";
 
-export type InstallItemStatus = "created" | "updated" | "unchanged";
+export type InstallItemStatus =
+  | "created"
+  | "updated"
+  | "replaced"
+  | "unchanged";
 
 export type LinkEntry = {
   readonly profiles: readonly Profile[];
+  readonly destination: string;
+  readonly source: string;
+};
+
+export type PointerEntry = {
+  readonly harness: HarnessName;
   readonly destination: string;
   readonly source: string;
 };
@@ -15,6 +27,44 @@ export type CheckItemResult = {
   readonly source: string;
   readonly status: CheckItemStatus;
 };
+
+export type PointerCheckResult = {
+  readonly harness: HarnessName;
+  readonly destination: string;
+  readonly source: string;
+  readonly status: CheckItemStatus;
+};
+
+export type PointerInstallResult = {
+  readonly harness: HarnessName;
+  readonly destination: string;
+  readonly source: string;
+  readonly status: InstallItemStatus;
+  readonly changed: boolean;
+};
+
+const instructionPointers: readonly PointerEntry[] = [
+  {
+    harness: "claude",
+    destination: "~/.claude/CLAUDE.md",
+    source: "pointer/claude/CLAUDE.md",
+  },
+  {
+    harness: "codex",
+    destination: "~/.codex/AGENTS.md",
+    source: "pointer/codex/AGENTS.md",
+  },
+  {
+    harness: "gemini",
+    destination: "~/.gemini/AGENTS.md",
+    source: "pointer/gemini/AGENTS.md",
+  },
+  {
+    harness: "pi",
+    destination: "~/.pi/agent/AGENTS.md",
+    source: "pointer/pi/AGENTS.md",
+  },
+];
 
 export const profileOption = {
   name: "--profile",
@@ -69,7 +119,11 @@ export function resolveProfile(
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
     ? ["mise install", "link-map"]
-    : ["brew bundle", "mise install", "link-map"];
+    : ["brew bundle", "mise install", "link-map", "pointers"];
+}
+
+export function pointersForProfile(profile: Profile): readonly PointerEntry[] {
+  return profile === "shell" ? [] : instructionPointers;
 }
 
 function parseLinkProfiles(rawProfiles: unknown): readonly Profile[] {

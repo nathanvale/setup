@@ -1,9 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
-  chmodSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   readlinkSync,
   rmSync,
   writeFileSync,
@@ -13,124 +11,17 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import {
+  makeInstallStubBin,
+  readStubCalls,
+  runSetupCli,
+  writeDoneLayerCutoverLedger,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
 
 const repoRoot = join(import.meta.dir, "..");
-const cliPath = join(repoRoot, "src/cli.ts");
-
-function makeStubBin(root: string): {
-  readonly binDir: string;
-  readonly logFile: string;
-} {
-  const binDir = join(root, "stub-bin");
-  const logFile = join(root, "stub-calls.log");
-  mkdirSync(binDir, { recursive: true });
-  writeFileSync(logFile, "");
-
-  const brewStub = `#!/bin/sh
-printf 'brew %s\\n' "$*" >> "${logFile}"
-if [ -n "\${STUB_BREW_FAIL:-}" ]; then
-  exit 1
-fi
-exit 0
-`;
-  const miseStub = `#!/bin/sh
-printf 'mise %s\\n' "$*" >> "${logFile}"
-if [ -n "\${STUB_MISE_FAIL:-}" ]; then
-  exit 1
-fi
-case "$*" in
-  *--json*)
-    printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
-    ;;
-esac
-exit 0
-`;
-  writeFileSync(join(binDir, "brew"), brewStub);
-  writeFileSync(join(binDir, "mise"), miseStub);
-  chmodSync(join(binDir, "brew"), 0o755);
-  chmodSync(join(binDir, "mise"), 0o755);
-
-  return { binDir, logFile };
-}
-
-function readCalls(logFile: string): string[] {
-  const raw = readFileSync(logFile, "utf8").trim();
-  return raw === "" ? [] : raw.split("\n");
-}
-
-function runCli(
-  argv: readonly string[],
-  env: Readonly<Record<string, string>>,
-): {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly parsed: unknown;
-} {
-  const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
-    cwd: repoRoot,
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 20_000,
-  });
-  const stdout = child.stdout.toString();
-  const stderr = child.stderr.toString();
-  let parsed: unknown = null;
-  if (stdout.trim().startsWith("{")) {
-    parsed = JSON.parse(stdout);
-  }
-  return {
-    exitCode: child.exitCode,
-    stdout,
-    stderr,
-    parsed,
-  };
-}
-
-function writeDoneLayerCutoverLedger(stateRoot: string, home: string): void {
-  const ledgerDir = join(
-    stateRoot,
-    "setup",
-    "migration",
-    "layer-cutover-fixture",
-  );
-  mkdirSync(ledgerDir, { recursive: true });
-  const row = {
-    step: "layer-cutover",
-    action: "link",
-    destination: join(home, ".zshrc"),
-    before: {
-      kind: "symlink",
-      linkTarget: join(home, "code", "dotfiles", ".zshrc"),
-      mode: 0o777,
-      owner: "0:0",
-      inode: "1",
-      size: "0",
-      loaded: false,
-    },
-    after: {
-      kind: "symlink",
-      linkTarget: join(repoRoot, ".zshrc"),
-      mode: 0o777,
-      owner: "0:0",
-      inode: "2",
-      size: "0",
-      loaded: false,
-    },
-    state: "done",
-  };
-  writeFileSync(join(ledgerDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, {
-    mode: 0o600,
-  });
-}
 
 describe("setup install, check, and plan (AC-02)", () => {
   test("install --profile desktop calls brew then mise once each, creates Mac-layer links only, and second run reports every item unchanged", () => {
@@ -140,20 +31,23 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir, logFile } = makeStubBin(root);
+      const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
         XDG_STATE_HOME: stateHome,
         PATH: `${binDir}:/usr/bin:/bin`,
       };
 
-      const first = runCli(["install", "--profile", "desktop", "--json"], env);
+      const first = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
       expect({ exitCode: first.exitCode, stderr: first.stderr }).toEqual({
         exitCode: 0,
         stderr: "",
       });
 
-      const calls = readCalls(logFile);
+      const calls = readStubCalls(logFile);
       expect(calls.length).toBe(2);
       expect(calls[0]).toStartWith("brew bundle --file=");
       expect(calls[1]).toBe(`mise -C ${repoRoot} install`);
@@ -166,23 +60,23 @@ describe("setup install, check, and plan (AC-02)", () => {
         true,
       );
 
-      for (const forbidden of [
-        ".claude",
-        ".codex",
-        ".gemini",
-        ".pi",
-        ".agents",
-      ]) {
-        let exists = true;
-        try {
-          lstatSync(join(home, forbidden));
-        } catch {
-          exists = false;
-        }
-        expect(exists).toBe(false);
+      for (const harnessDir of [".claude", ".codex", ".gemini", ".pi"]) {
+        const stat = lstatSync(join(home, harnessDir));
+        expect(stat.isDirectory()).toBe(true);
+        expect(stat.isSymbolicLink()).toBe(false);
       }
+      let agentsExists = true;
+      try {
+        lstatSync(join(home, ".agents"));
+      } catch {
+        agentsExists = false;
+      }
+      expect(agentsExists).toBe(false);
 
-      const second = runCli(["install", "--profile", "desktop", "--json"], env);
+      const second = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
       expect({ exitCode: second.exitCode, stderr: second.stderr }).toEqual({
         exitCode: 0,
         stderr: "",
@@ -207,7 +101,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir, logFile } = makeStubBin(root);
+      const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
         XDG_STATE_HOME: stateHome,
@@ -216,7 +110,7 @@ describe("setup install, check, and plan (AC-02)", () => {
 
       const beforeEmptyHome = captureFingerprint(home);
       const beforeEmptyState = captureFingerprint(stateHome);
-      const emptyCheck = runCli(
+      const emptyCheck = runSetupCli(
         ["check", "--profile", "desktop", "--json"],
         env,
       );
@@ -228,14 +122,14 @@ describe("setup install, check, and plan (AC-02)", () => {
         compareFingerprints(beforeEmptyState, captureFingerprint(stateHome))
           .equal,
       ).toBe(true);
-      const emptyCalls = readCalls(logFile);
+      const emptyCalls = readStubCalls(logFile);
       expect(emptyCalls.length).toBe(2);
       expect(emptyCalls[0]).toStartWith("brew bundle check --file=");
       expect(emptyCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
       expect(emptyCheck.stdout).toContain("missing");
 
       writeFileSync(logFile, "");
-      const installed = runCli(
+      const installed = runSetupCli(
         ["install", "--profile", "desktop", "--json"],
         env,
       );
@@ -244,7 +138,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       writeFileSync(logFile, "");
       const beforeCleanHome = captureFingerprint(home);
       const beforeCleanState = captureFingerprint(stateHome);
-      const cleanCheck = runCli(
+      const cleanCheck = runSetupCli(
         ["check", "--profile", "desktop", "--json"],
         env,
       );
@@ -256,7 +150,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         compareFingerprints(beforeCleanState, captureFingerprint(stateHome))
           .equal,
       ).toBe(true);
-      const cleanCalls = readCalls(logFile);
+      const cleanCalls = readStubCalls(logFile);
       expect(cleanCalls.length).toBe(2);
       expect(cleanCalls[0]).toStartWith("brew bundle check --file=");
       expect(cleanCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
@@ -266,7 +160,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       writeFileSync(logFile, "");
       const beforeDriftHome = captureFingerprint(home);
       const beforeDriftState = captureFingerprint(stateHome);
-      const driftCheck = runCli(
+      const driftCheck = runSetupCli(
         ["check", "--profile", "desktop", "--json"],
         env,
       );
@@ -279,7 +173,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         compareFingerprints(beforeDriftState, captureFingerprint(stateHome))
           .equal,
       ).toBe(true);
-      const driftCalls = readCalls(logFile);
+      const driftCalls = readStubCalls(logFile);
       expect(driftCalls.length).toBe(2);
       expect(driftCalls[0]).toStartWith("brew bundle check --file=");
       expect(driftCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
@@ -295,7 +189,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(join(home, "code", "dotfiles"), { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir, logFile } = makeStubBin(root);
+      const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
         XDG_STATE_HOME: stateHome,
@@ -304,7 +198,7 @@ describe("setup install, check, and plan (AC-02)", () => {
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
-      const refused = runCli(
+      const refused = runSetupCli(
         ["install", "--profile", "desktop", "--json"],
         env,
       );
@@ -315,7 +209,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         },
       });
       expect(refused.stdout).toContain("migration");
-      expect(readCalls(logFile)).toEqual([]);
+      expect(readStubCalls(logFile)).toEqual([]);
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
       ).toBe(true);
@@ -324,7 +218,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       ).toBe(true);
 
       writeDoneLayerCutoverLedger(stateHome, home);
-      const allowed = runCli(
+      const allowed = runSetupCli(
         ["install", "--profile", "desktop", "--json"],
         env,
       );
@@ -337,14 +231,14 @@ describe("setup install, check, and plan (AC-02)", () => {
     }
   });
 
-  test("plan prints Mac-layer destinations only, calls no external tools, and leaves Fingerprint unchanged", () => {
+  test("plan prints planned steps, links, and pointers, calls no external tools, and leaves Fingerprint unchanged", () => {
     const root = testFolder("setup-plan-");
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir, logFile } = makeStubBin(root);
+      const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
         XDG_STATE_HOME: stateHome,
@@ -353,7 +247,10 @@ describe("setup install, check, and plan (AC-02)", () => {
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
-      const planned = runCli(["plan", "--profile", "desktop", "--json"], env);
+      const planned = runSetupCli(
+        ["plan", "--profile", "desktop", "--json"],
+        env,
+      );
       expect({ exitCode: planned.exitCode, stderr: planned.stderr }).toEqual({
         exitCode: 0,
         stderr: "",
@@ -364,11 +261,11 @@ describe("setup install, check, and plan (AC-02)", () => {
           causeCode: "SUCCESS_UNCHANGED",
           data: {
             profile: "desktop",
-            steps: ["brew bundle", "mise install", "link-map"],
+            steps: ["brew bundle", "mise install", "link-map", "pointers"],
           },
         },
       });
-      expect(readCalls(logFile)).toEqual([]);
+      expect(readStubCalls(logFile)).toEqual([]);
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
       ).toBe(true);
@@ -387,7 +284,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
-      const { binDir, logFile } = makeStubBin(root);
+      const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
         XDG_STATE_HOME: stateHome,
@@ -395,7 +292,7 @@ describe("setup install, check, and plan (AC-02)", () => {
         STUB_BREW_FAIL: "1",
       };
 
-      const installed = runCli(
+      const installed = runSetupCli(
         ["install", "--profile", "shell", "--json"],
         env,
       );
@@ -406,17 +303,20 @@ describe("setup install, check, and plan (AC-02)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expect(readCalls(logFile)).toEqual([`mise -C ${repoRoot} install`]);
+      expect(readStubCalls(logFile)).toEqual([`mise -C ${repoRoot} install`]);
 
       writeFileSync(logFile, "");
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
-      const checked = runCli(["check", "--profile", "shell", "--json"], env);
+      const checked = runSetupCli(
+        ["check", "--profile", "shell", "--json"],
+        env,
+      );
       expect({ exitCode: checked.exitCode, stderr: checked.stderr }).toEqual({
         exitCode: 0,
         stderr: "",
       });
-      expect(readCalls(logFile)).toEqual([`mise -C ${repoRoot} ls --json`]);
+      expect(readStubCalls(logFile)).toEqual([`mise -C ${repoRoot} ls --json`]);
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
       ).toBe(true);

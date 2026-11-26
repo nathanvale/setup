@@ -1,10 +1,21 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  chmodSync,
+  mkdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { runInProcess } from "agent-cli-kernel";
+import { setupCli } from "../src/commands.ts";
 import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
+
+const repoRoot = resolve(import.meta.dir, "..");
+const repoBrewfilePath = join(repoRoot, "config", "brew", "Brewfile");
 
 function writeKilledBrewStub(binDir: string): void {
   writeFileSync(join(binDir, "brew"), "#!/bin/sh\nkill -9 $$\n");
@@ -59,6 +70,29 @@ function readUnfinishedEntry(parsed: unknown): {
     commandIdentity,
     effects: effectNames,
   };
+}
+
+function readMessageAndNextText(parsed: unknown): {
+  readonly message: string;
+  readonly nextText: string;
+} {
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new Error("Expected JSON object envelope.");
+  }
+  const message: unknown = Reflect.get(parsed, "message");
+  const result: unknown = Reflect.get(parsed, "result");
+  if (typeof result !== "object" || result === null) {
+    throw new Error("Expected result object.");
+  }
+  const next: unknown = Reflect.get(result, "next");
+  if (typeof next !== "object" || next === null) {
+    throw new Error("Expected next object.");
+  }
+  const nextText: unknown = Reflect.get(next, "text");
+  if (typeof message !== "string" || typeof nextText !== "string") {
+    throw new Error("Expected string message and next.text.");
+  }
+  return { message, nextText };
 }
 
 describe("setup install recovery and status reporting", () => {
@@ -188,6 +222,7 @@ describe("setup install recovery and status reporting", () => {
         exitCode: 0,
         stderr: "",
       });
+      const expectedBrewCheck = `brew bundle check --verbose --file=${repoBrewfilePath}`;
       expect(healed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
@@ -200,9 +235,12 @@ describe("setup install recovery and status reporting", () => {
           },
         },
       });
-      expect(healed.stdout).toContain(entry.operationId);
-      expect(healed.stdout).toContain("brew bundle check --verbose");
-      expect(healed.stdout).toContain("reinstall");
+      const healedText = readMessageAndNextText(healed.parsed);
+      expect(healedText.message).toContain(entry.operationId);
+      expect(healedText.message).toContain(expectedBrewCheck);
+      expect(healedText.message).toContain("reinstall");
+      expect(healedText.nextText).toContain(expectedBrewCheck);
+      expect(healedText.nextText).toContain("reinstall");
 
       const statusAfter = runSetupCli(["status", "--json"], env);
       expect(statusAfter.parsed).toMatchObject({
@@ -340,6 +378,79 @@ describe("setup install recovery and status reporting", () => {
       const entry = readUnfinishedEntry(statusJson.parsed);
       expect(entry.commandIdentity).toBe("setup.install");
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("takeover warning and next text quote a Brewfile path containing spaces", async () => {
+    const root = testFolder("install-brewfile-spaces-");
+    const previousPath = process.env.PATH;
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      const spacedRepoRoot = join(root, "setup repo");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      symlinkSync(repoRoot, spacedRepoRoot);
+      const { binDir } = makeInstallStubBin(root);
+      writeKilledBrewStub(binDir);
+      process.env.PATH = `${binDir}:/usr/bin:/bin`;
+
+      const cliOptions = {
+        repoRoot: spacedRepoRoot,
+        home,
+        stateRoot: join(stateHome, "setup"),
+        platform: "darwin",
+      };
+      const firstRun = setupCli(cliOptions);
+      const killed = await runInProcess(
+        firstRun.contract,
+        firstRun.setup,
+      )(["install", "--profile", "desktop", "--json"]);
+      expect(killed).toMatchObject({
+        kind: "envelope",
+        exitCode: 3,
+        envelope: {
+          result: {
+            causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+          },
+        },
+      });
+
+      writeWorkingBrewStub(binDir);
+      const secondRun = setupCli(cliOptions);
+      const healed = await runInProcess(
+        secondRun.contract,
+        secondRun.setup,
+      )(["install", "--profile", "desktop", "--json"]);
+
+      const expectedBrewfilePath = join(
+        spacedRepoRoot,
+        "config",
+        "brew",
+        "Brewfile",
+      );
+      const expectedBrewCheck = `brew bundle check --verbose --file='${expectedBrewfilePath}'`;
+      expect(healed).toMatchObject({
+        kind: "envelope",
+        exitCode: 0,
+        envelope: {
+          result: {
+            causeCode: "SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS",
+            next: {
+              kind: "instruction",
+            },
+          },
+        },
+      });
+      if (healed.kind !== "envelope") {
+        throw new Error("Expected envelope result.");
+      }
+      const healedText = readMessageAndNextText(healed.envelope);
+      expect(healedText.message).toContain(expectedBrewCheck);
+      expect(healedText.nextText).toContain(expectedBrewCheck);
+    } finally {
+      process.env.PATH = previousPath;
       rmSync(root, { recursive: true, force: true });
     }
   });

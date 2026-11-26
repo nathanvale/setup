@@ -20,6 +20,7 @@ import {
   applyPointersStep,
   buildInstallSuccessPayload,
   findSupersededIncompleteTools,
+  formatSupersededToolsNextText,
   formatSupersededToolsWarning,
   nonRanCause,
   runInstallPreflight,
@@ -121,7 +122,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         guidance: {
           next: {
             kind: "instruction",
-            text: "This install superseded an earlier unresolved operation (listed in result.superseded) whose install.tools step did not complete. Run brew bundle check --verbose and reinstall any app that looks incomplete.",
+            text: formatSupersededToolsNextText(options.repoRoot),
           },
         },
         independentObservable: "setup.install:completed-superseded-tools",
@@ -476,6 +477,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             message: formatSupersededToolsWarning(
               baseMessage,
               interruptedToolsIds,
+              brewfilePath,
             ),
             data,
             transaction: outcome.proof,

@@ -7,6 +7,7 @@ import type {
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
   applyAtomicSymlink,
+  brewfilePathForRepo,
   findConflictingRealPaths,
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
@@ -283,11 +284,25 @@ export async function findSupersededIncompleteTools(
   return incomplete;
 }
 
+function quoteShellPathIfNeeded(filePath: string): string {
+  if (!/[\s'"\\$`]/.test(filePath)) return filePath;
+  return `'${filePath.replaceAll("'", "'\\''")}'`;
+}
+
+function formatBrewBundleCheckCommand(brewfilePath: string): string {
+  return `brew bundle check --verbose --file=${quoteShellPathIfNeeded(brewfilePath)}`;
+}
+
+export function formatSupersededToolsNextText(repoRoot: string): string {
+  return `This install superseded an earlier unresolved operation (listed in result.superseded) whose install.tools step did not complete. Run ${formatBrewBundleCheckCommand(brewfilePathForRepo(repoRoot))} and reinstall any app that looks incomplete.`;
+}
+
 export function formatSupersededToolsWarning(
   baseMessage: string,
   interruptedToolsIds: readonly string[],
+  brewfilePath: string,
 ): string {
-  return `${baseMessage} Superseded unfinished tools step from ${interruptedToolsIds.join(", ")}; run brew bundle check --verbose and reinstall any app that looks incomplete.`;
+  return `${baseMessage} Superseded unfinished tools step from ${interruptedToolsIds.join(", ")}; run ${formatBrewBundleCheckCommand(brewfilePath)} and reinstall any app that looks incomplete.`;
 }
 
 export function buildInstallSuccessPayload(params: {

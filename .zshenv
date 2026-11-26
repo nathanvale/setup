@@ -55,10 +55,12 @@ export GREPTILE_TELEMETRY_DISABLED=1
 # Non-interactive SSH commands do not read .zshrc. Keep the package-manager
 # prefix available so remote tools resolve installed executables before
 # fallback path probes.
-case ":${PATH:-}:" in
-  *:/opt/homebrew/bin:*) ;;
-  *) export PATH="/opt/homebrew/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" ;;
-esac
+if [[ -d /opt/homebrew/bin ]]; then
+  case ":${PATH:-}:" in
+    *:/opt/homebrew/bin:*) ;;
+    *) export PATH="/opt/homebrew/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" ;;
+  esac
+fi
 
 # User command directories are safe, side-effect-free PATH inputs owned here so
 # login, interactive, and non-interactive zsh processes share one lookup rule.

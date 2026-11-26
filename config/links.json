@@ -98,8 +98,8 @@
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/.config/gh",
-      "source": "config/gh"
+      "destination": "~/.config/gh/config.yml",
+      "source": "config/gh/config.yml"
     },
     {
       "profiles": ["desktop", "server"],
@@ -113,13 +113,13 @@
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/.config/herdr",
-      "source": "config/herdr"
+      "destination": "~/.config/herdr/config.toml",
+      "source": "config/herdr/config.toml"
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/.config/homebrew",
-      "source": "config/homebrew"
+      "destination": "~/.config/homebrew/trust.json",
+      "source": "config/homebrew/trust.json"
     },
     {
       "profiles": ["desktop", "server"],
@@ -128,13 +128,18 @@
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/.config/hyperflow",
-      "source": "config/hyperflow"
+      "destination": "~/.config/hyperflow/workspaces.example.json",
+      "source": "config/hyperflow/workspaces.example.json"
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/.config/karabiner",
-      "source": "config/karabiner"
+      "destination": "~/.config/karabiner/karabiner.json",
+      "source": "config/karabiner/karabiner.json"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/karabiner/assets",
+      "source": "config/karabiner/assets"
     },
     {
       "profiles": ["desktop", "server"],
@@ -200,6 +205,16 @@
       "profiles": ["desktop"],
       "destination": "~/Library/Application Support/Code/User/mcp.json",
       "source": "config/vscode/mcp.json"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.disk-hygiene.plist",
+      "source": "config/launchd/com.nathanvale.disk-hygiene.plist"
+    },
+    {
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward.plist",
+      "source": "config/launchd/com.nathanvale.herdr-report-forward.plist"
     },
     {
       "profiles": ["desktop"],

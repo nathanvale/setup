@@ -168,13 +168,30 @@ printf '%s|%s|%s\n' "${MISE_DATA_DIR:-unset}" "${MISE_INSTALLS_DIR:-unset}" "${M
 printf '%s|%s\n' "${MISE_PYTHON_GITHUB_ATTESTATIONS:-unset}" "$*" >>"$TOOLCHAIN_MISE_PYTHON_ATTESTATION_LEDGER"
 if [[ -n "${MISE_GLOBAL_CONFIG_FILE:-}" ]]; then
   printf '%s|%s|%s|%s|%s\n' "$PWD" "${MISE_CEILING_PATHS:-unset}" "$MISE_GLOBAL_CONFIG_FILE" "${MISE_NODE_VERSION-unset},${MISE_BUN_VERSION-unset},${MISE_PYTHON_VERSION-unset},${MISE_NPM_VERSION-unset},${MISE_CONFIG_FILE-unset},${MISE_CONFIG_DIR-unset},${MISE_DEFAULT_CONFIG_FILENAME-unset}" "$*" >>"$TOOLCHAIN_MISE_CONTEXT_LEDGER"
-  if [[ "$PWD" == "$TOOLCHAIN_ADVERSARIAL_PROJECT" ]]; then
-    : >"$TOOLCHAIN_PROJECT_SIDE_EFFECT"
-  fi
-  if [[ -r "$PWD/mise.toml" ]]; then
-    : >"$TOOLCHAIN_STATE_SIDE_EFFECT"
+fi
+# Real Mise reads every mise.toml from its working folder upward, whatever the
+# environment says. Only the tool's private capsule, with the ceiling set to
+# that capsule, stops the walk; otherwise any mise.toml at or above the
+# working folder (up to the fixture root) counts as a config read.
+config_dir="$(pwd -P)"
+config_ceiling=''
+capsule_suffix="${config_dir#"$TOOLCHAIN_EXPECTED_STATE/.mise-operation-"}"
+if [[ "$capsule_suffix" != "$config_dir" && -n "$capsule_suffix" && "$capsule_suffix" != */* && "${MISE_CEILING_PATHS:-}" == "$PWD" ]]; then
+  config_ceiling="$config_dir"
+fi
+while [[ "$config_dir" == "$TOOLCHAIN_FIXTURE_ROOT" || "$config_dir" == "$TOOLCHAIN_FIXTURE_ROOT/"* ]]; do
+  if [[ -e "$config_dir/mise.toml" ]]; then
+    if [[ "$config_dir" == "$TOOLCHAIN_ADVERSARIAL_PROJECT" ]]; then
+      : >"$TOOLCHAIN_PROJECT_SIDE_EFFECT"
+    else
+      : >"$TOOLCHAIN_STATE_SIDE_EFFECT"
+    fi
     exit 96
   fi
+  [[ "$config_dir" != "$config_ceiling" ]] || break
+  config_dir="${config_dir%/*}"
+done
+if [[ -n "${MISE_GLOBAL_CONFIG_FILE:-}" ]]; then
   [[ "$PWD" == "$TOOLCHAIN_EXPECTED_STATE/.mise-operation-"* ]] || exit 96
   [[ "${MISE_CEILING_PATHS:-}" == "$PWD" ]] || exit 96
   [[ "$MISE_GLOBAL_CONFIG_FILE" == "$TOOLCHAIN_EXPECTED_STATE/revisions/"*"/config.toml" ]] || exit 96
@@ -381,10 +398,11 @@ export MISE_DATA_DIR="$TEST_ROOT/hostile-mise-data"
 export MISE_INSTALLS_DIR="$TEST_ROOT/hostile-mise-installs"
 export MISE_SHIMS_DIR="$TEST_ROOT/hostile-mise-shims"
 TOOLCHAIN_EXPECTED_STATE="${CANONICAL_MISE_DATA%/.local/share/mise}/.dotfiles_state/toolchain"
-TOOLCHAIN_ADVERSARIAL_PROJECT="$TEST_ROOT/adversarial-project"
+TOOLCHAIN_FIXTURE_ROOT="$(CDPATH='' cd -P "$TEST_ROOT" && pwd)"
+TOOLCHAIN_ADVERSARIAL_PROJECT="$TOOLCHAIN_FIXTURE_ROOT/adversarial-project"
 TOOLCHAIN_PROJECT_SIDE_EFFECT="$TEST_ROOT/project-config-ran"
 TOOLCHAIN_STATE_SIDE_EFFECT="$TEST_ROOT/state-config-ran"
-export TOOLCHAIN_EXPECTED_STATE TOOLCHAIN_ADVERSARIAL_PROJECT TOOLCHAIN_PROJECT_SIDE_EFFECT TOOLCHAIN_STATE_SIDE_EFFECT
+export TOOLCHAIN_EXPECTED_STATE TOOLCHAIN_FIXTURE_ROOT TOOLCHAIN_ADVERSARIAL_PROJECT TOOLCHAIN_PROJECT_SIDE_EFFECT TOOLCHAIN_STATE_SIDE_EFFECT
 mkdir -p "$TOOLCHAIN_ADVERSARIAL_PROJECT"
 printf '%s\n' '[tools]' 'node = "0.0.1"' 'bun = "0.0.2"' 'python = "0.0.3"' \
   '[hooks]' 'enter = "touch project-config-ran"' >"$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
@@ -434,6 +452,8 @@ remove_fixture_revision() {
  rm -rf "$state/revisions/$1"
 }
 
+reset_config_side_effects() { rm -f "$TOOLCHAIN_PROJECT_SIDE_EFFECT" "$TOOLCHAIN_STATE_SIDE_EFFECT"; }
+
 run_cli() {
  local out status
  set +e
@@ -469,11 +489,14 @@ export MISE_NODE_VERSION='0.0.5' MISE_BUN_VERSION='0.0.6' \
 export MISE_CONFIG_FILE="$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
 export MISE_CONFIG_DIR="$TOOLCHAIN_ADVERSARIAL_PROJECT"
 export MISE_DEFAULT_CONFIG_FILENAME='hostile.toml'
+export MISE_GLOBAL_CONFIG_FILE="$TOOLCHAIN_ADVERSARIAL_PROJECT/mise.toml"
+export MISE_CEILING_PATHS="$TEST_ROOT/hostile-ceiling"
 export MISE_PYTHON_GITHUB_ATTESTATIONS=true
 export MISE_TEST_NOISY=true
 export MISE_TEST_MUTATE_LOCK_ON_INSTALL=true
 export MISE_TEST_VERIFY_FAILURE_MODE=once MISE_TEST_VERIFY_FAILURE_MARKER="$verification_failure_marker"
 : >"$LOCK_OUTPUT_LEDGER"
+reset_config_side_effects
 first="$(run_cli_from "$TOOLCHAIN_ADVERSARIAL_PROJECT" update --apply --json)"
 unset MISE_TEST_VERIFY_FAILURE_MODE MISE_TEST_VERIFY_FAILURE_MARKER
 unset MISE_TEST_NOISY

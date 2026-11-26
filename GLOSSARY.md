@@ -74,7 +74,7 @@ The machine target selected by `--profile` (`desktop`, `server`, or `shell`) tha
 
 ## Reviewed plugin
 
-A Codex plugin pinned to a reviewed commit SHA in `reviewed-plugin.json` (mapping `<plugin>@<marketplace>` to a 40-character commit hash). `setup install` trusts a hook from `codex app-server` `hooks/list` only when its key begins `<plugin>@<marketplace>:`, `plugin/read` resolves a local marketplace clone inside `$CODEX_HOME/.tmp/marketplaces/` without traversing a symlink, `git rev-parse HEAD` equals the pinned commit, and `git status --porcelain` is empty. Any other hook stays untrusted and fails closed.
+A Codex plugin pinned to a reviewed commit SHA in `reviewed-plugin.json` (mapping `<plugin>@<marketplace>` to a 40-character commit hash). `setup install` trusts a hook from `codex app-server` `hooks/list` only when its key begins `<plugin>@<marketplace>:`, `plugin/read` resolves a local marketplace clone inside `$CODEX_HOME/.tmp/marketplaces/` without traversing a symlink, `git --no-optional-locks rev-parse HEAD` equals the pinned commit, `git --no-optional-locks status --porcelain` is empty, and every file in the installed copy under `$CODEX_HOME/plugins/cache/` (with no symlinks) matches the pinned checkout's tracked blobs exactly. When verification fails for a previously trusted hook of a reviewed plugin, `setup install` removes its `trusted_hash` and reports `untrusted-now`; any other hook stays untrusted and fails closed.
 
 ## Route file
 

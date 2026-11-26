@@ -4,8 +4,11 @@ import type { stateAddon } from "agent-cli-kernel/addons/state";
 import { nothingChanged } from "../shared/causes.ts";
 import {
   applyCodexStep,
+  confirmCodexReadBack,
   initialSkippedCodexResult,
+  prepareCodexPlan,
 } from "../shared/codex-trust.ts";
+import { findLinkedCodexDestination } from "../shared/codex-verify.ts";
 import {
   inspectProfileState,
   loadProfilePlan,
@@ -108,7 +111,33 @@ export function createInstallCommand(options: InstallCommandOptions) {
         reviewedPlugins,
         brewPath,
         misePath,
+        codexPath,
       } = preflight;
+      const codexPlan = await prepareCodexPlan({
+        spec: codexConfigSpec,
+        pins: reviewedPlugins,
+        home: options.home,
+        codexPath,
+        programs: context.programs,
+        validatePath: options.validatePath,
+      });
+      const linkedCodexAfterRead = findLinkedCodexDestination(
+        codexConfigSpec,
+        options.home,
+      );
+      if (linkedCodexAfterRead.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.install",
+            causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
+          },
+          {
+            message: `Refused: ${String(linkedCodexAfterRead.length)} harness destination(s) or ancestor(s) are symlinks.`,
+            data: { profile, linkedHarnesses: linkedCodexAfterRead },
+            effects: nothingChanged,
+          },
+        );
+      }
       let tools: ToolsStepOutcome = {
         confirmed: false,
         brewExitCode: null,
@@ -195,20 +224,45 @@ export function createInstallCommand(options: InstallCommandOptions) {
               Promise.resolve(allOwnedKeysInPlace(ownedKeySpecs, options.home)),
           );
 
+          let codexReadBackError: string | undefined;
           codexResult = await transaction.record(
             "preferences.trust",
             (recorded) =>
               applyCodexStep({
                 spec: codexConfigSpec,
-                pins: reviewedPlugins,
                 home: options.home,
+                codexPath,
+                plan: codexPlan,
                 programs: context.programs,
                 recorded,
                 validatePath: options.validatePath,
                 signal: context.signal,
               }),
-            (result) => Promise.resolve(result.confirmed),
+            async (result) => {
+              const readBack = await confirmCodexReadBack({
+                spec: codexConfigSpec,
+                codexPath,
+                plan: codexPlan,
+                result,
+                programs: context.programs,
+                validatePath: options.validatePath,
+              });
+              if (!readBack.confirmed) {
+                codexReadBackError = readBack.error;
+              }
+              return readBack.confirmed;
+            },
           );
+          if (codexReadBackError !== undefined) {
+            codexResult = {
+              ...codexResult,
+              ok: false,
+              confirmed: false,
+              status: "failed",
+              changed: false,
+              error: codexReadBackError,
+            };
+          }
           if (!codexResult.confirmed || !codexResult.ok) return;
 
           await transaction.record(

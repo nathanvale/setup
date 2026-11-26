@@ -8,7 +8,7 @@ import { inspectCodexState } from "../shared/codex-trust.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
-import { profileOption } from "./rules.ts";
+import { profileOption, profileRequiresCodex } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
 const stationWords = {
@@ -202,7 +202,9 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const linksOk = items.every((item) => item.status === "in-place");
       const pointersOk = pointers.every((item) => item.status === "in-place");
       const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
-      const codexOk = codex.status === "in-place" || codex.status === "skipped";
+      const codexOk =
+        codex.status === "in-place" ||
+        (!profileRequiresCodex(profile) && codex.status === "skipped");
       const profileOk = profileState.status === "in-place";
 
       if (

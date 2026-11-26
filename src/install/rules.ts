@@ -163,6 +163,10 @@ export function resolveProfile(
   return platform === "darwin" ? "desktop" : "shell";
 }
 
+export function profileRequiresCodex(profile: Profile): boolean {
+  return profile === "desktop" || profile === "server";
+}
+
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
     ? ["mise install", "link-map"]

@@ -7,10 +7,22 @@ import type {
 import type { CodexConfigEdit, CodexHookEntry } from "./codex-app-server.ts";
 import {
   readCodexAppServerState,
-  toCodexHookTrustKeyPath,
-  toCodexKeyPath,
   writeCodexAppServerConfig,
 } from "./codex-app-server.ts";
+import type {
+  CodexHookCheckResult,
+  CodexHookInstallResult,
+  CodexTrustExpectation,
+} from "./codex-trust-plan.ts";
+import {
+  computeKeyDrift,
+  evaluateHooksForCheck,
+  evaluateHooksForInstall,
+  expandOwnedLeafKeys,
+  matchReviewedPluginKey,
+  verifyReadBackOwnedKeys,
+  verifyReadBackTrustExpectations,
+} from "./codex-trust-plan.ts";
 import type { PluginVerification, ReviewedPluginPins } from "./codex-verify.ts";
 import {
   codexConfigManifestSource,
@@ -20,28 +32,8 @@ import {
   resolveCodexHome,
   verifyReviewedPlugin,
 } from "./codex-verify.ts";
-import {
-  deepJsonEqual,
-  getAtPointer,
-  parseJsonPointer,
-} from "./owned-key-doc.ts";
 import type { PathValidator } from "./programs.ts";
 import { resolveExecutable } from "./programs.ts";
-
-export type CodexHookCheckResult = {
-  readonly key: string;
-  readonly plugin: string | null;
-  readonly trustStatus: string;
-  readonly trusted: boolean;
-  readonly reason?: string;
-};
-
-export type CodexHookInstallResult = {
-  readonly key: string;
-  readonly plugin: string | null;
-  readonly status: "trusted" | "unchanged" | "untrusted" | "refused";
-  readonly reason?: string;
-};
 
 export type CodexCheckResult = {
   readonly status: CheckItemStatus | "skipped";
@@ -63,64 +55,16 @@ export type CodexInstallResult = {
   readonly error?: string;
 };
 
-function matchReviewedPluginKey(
-  hookKey: string,
-  pins: ReviewedPluginPins,
-): string | null {
-  for (const pluginKey of Object.keys(pins)) {
-    if (hookKey.startsWith(`${pluginKey}:`)) {
-      return pluginKey;
-    }
-  }
-  return null;
-}
-
-function matchesOwnedConfigValue(actual: unknown, expected: unknown): boolean {
-  if (
-    typeof expected === "object" &&
-    expected !== null &&
-    !Array.isArray(expected)
-  ) {
-    if (
-      typeof actual !== "object" ||
-      actual === null ||
-      Array.isArray(actual)
-    ) {
-      return false;
-    }
-    return Object.entries(expected).every(
-      ([key, value]) =>
-        Object.hasOwn(actual, key) &&
-        matchesOwnedConfigValue(Reflect.get(actual, key), value),
-    );
-  }
-  return deepJsonEqual(actual, expected);
-}
-
-function computeKeyDrift(
-  config: object,
-  spec: OwnedKeyFileSpec,
-): {
-  readonly driftedKeys: readonly string[];
-  readonly edits: readonly CodexConfigEdit[];
-} {
-  const driftedKeys: string[] = [];
-  const edits: CodexConfigEdit[] = [];
-  for (const [pointer, expected] of Object.entries(spec.keys)) {
-    const tokens = parseJsonPointer(pointer);
-    if (tokens === null) continue;
-    const found = getAtPointer(config, tokens);
-    if (!found.found || !matchesOwnedConfigValue(found.value, expected)) {
-      driftedKeys.push(pointer);
-      edits.push({
-        keyPath: toCodexKeyPath(tokens),
-        value: expected,
-        mergeStrategy: "replace",
-      });
-    }
-  }
-  return { driftedKeys, edits };
-}
+export type CodexPreparedPlan =
+  | { readonly kind: "skip" }
+  | { readonly kind: "read-error"; readonly error: string }
+  | {
+      readonly kind: "ready";
+      readonly codexHome: string;
+      readonly edits: readonly CodexConfigEdit[];
+      readonly hookResults: readonly CodexHookInstallResult[];
+      readonly trustExpectations: readonly CodexTrustExpectation[];
+    };
 
 async function verifyMatchedPlugins(params: {
   readonly hooks: readonly CodexHookEntry[];
@@ -149,92 +93,6 @@ async function verifyMatchedPlugins(params: {
     );
   }
   return verifications;
-}
-
-function evaluateHooksForCheck(
-  hooks: readonly CodexHookEntry[],
-  pins: ReviewedPluginPins,
-  verifications: Map<string, PluginVerification>,
-): readonly CodexHookCheckResult[] {
-  return hooks.map((hook) => {
-    const plugin = matchReviewedPluginKey(hook.key, pins);
-    const trusted = hook.trustStatus === "trusted";
-    if (plugin === null) {
-      return {
-        key: hook.key,
-        plugin: null,
-        trustStatus: hook.trustStatus,
-        trusted,
-        ...(trusted ? {} : { reason: `Hook is ${hook.trustStatus}.` }),
-      };
-    }
-    const verified = verifications.get(plugin);
-    if (verified !== undefined && !verified.ok) {
-      return {
-        key: hook.key,
-        plugin,
-        trustStatus: hook.trustStatus,
-        trusted: false,
-        reason: verified.reason,
-      };
-    }
-    return {
-      key: hook.key,
-      plugin,
-      trustStatus: hook.trustStatus,
-      trusted,
-      ...(trusted
-        ? {}
-        : { reason: `Reviewed plugin hook is ${hook.trustStatus}.` }),
-    };
-  });
-}
-
-function evaluateHooksForInstall(
-  hooks: readonly CodexHookEntry[],
-  pins: ReviewedPluginPins,
-  verifications: Map<string, PluginVerification>,
-): {
-  readonly hookResults: readonly CodexHookInstallResult[];
-  readonly trustEdits: readonly CodexConfigEdit[];
-} {
-  const hookResults: CodexHookInstallResult[] = [];
-  const trustEdits: CodexConfigEdit[] = [];
-  for (const hook of hooks) {
-    const plugin = matchReviewedPluginKey(hook.key, pins);
-    if (plugin === null) {
-      hookResults.push({
-        key: hook.key,
-        plugin: null,
-        status: hook.trustStatus === "trusted" ? "unchanged" : "untrusted",
-      });
-      continue;
-    }
-    const verified = verifications.get(plugin);
-    if (verified === undefined || !verified.ok) {
-      hookResults.push({
-        key: hook.key,
-        plugin,
-        status: "refused",
-        reason:
-          verified?.reason ?? "Installed plugin commit could not be verified.",
-      });
-      continue;
-    }
-    if (hook.trustStatus === "trusted") {
-      hookResults.push({ key: hook.key, plugin, status: "unchanged" });
-      continue;
-    }
-    if (hook.trustStatus === "untrusted" || hook.trustStatus === "modified") {
-      trustEdits.push({
-        keyPath: toCodexHookTrustKeyPath(hook.key),
-        value: hook.currentHash,
-        mergeStrategy: "replace",
-      });
-      hookResults.push({ key: hook.key, plugin, status: "trusted" });
-    }
-  }
-  return { hookResults, trustEdits };
 }
 
 function makeSkippedCheckResult(
@@ -286,7 +144,14 @@ export async function inspectCodexState(params: {
   }
   const codexPath = resolveExecutable("codex");
   if (codexPath === null) {
-    return makeSkippedCheckResult(spec.file, spec.source);
+    return {
+      status: "missing",
+      destination: spec.file,
+      source: spec.source,
+      driftedKeys: [],
+      hooks: [],
+      error: "Required tool codex is missing from PATH.",
+    };
   }
   const loadedPins = loadReviewedPlugins(params.repoRoot, params.profile);
   if (!loadedPins.ok) {
@@ -311,7 +176,7 @@ export async function inspectCodexState(params: {
       status: "different",
       destination: spec.file,
       source: spec.source,
-      driftedKeys: Object.keys(spec.keys),
+      driftedKeys: expandOwnedLeafKeys(spec).map((leaf) => leaf.pointer),
       hooks: [],
       error: read.error,
     };
@@ -364,10 +229,52 @@ function makeSkippedInstallResult(
   };
 }
 
-export async function applyCodexStep<Effect extends string>(params: {
+export async function prepareCodexPlan(params: {
   readonly spec: OwnedKeyFileSpec | null;
   readonly pins: ReviewedPluginPins;
   readonly home: string;
+  readonly codexPath: string | null;
+  readonly programs: ProgramsCapability;
+  readonly validatePath: PathValidator;
+}): Promise<CodexPreparedPlan> {
+  if (params.spec === null || params.codexPath === null) {
+    return { kind: "skip" };
+  }
+  const codexHome = resolveCodexHome(params.home);
+  const read = await readCodexAppServerState({
+    programs: params.programs,
+    codexPath: params.codexPath,
+    codexHome,
+    validatePath: params.validatePath,
+  });
+  if (!read.ok) {
+    return { kind: "read-error", error: read.error };
+  }
+  const { edits: keyEdits } = computeKeyDrift(read.config, params.spec);
+  const verifications = await verifyMatchedPlugins({
+    hooks: read.hooks,
+    pins: params.pins,
+    programs: params.programs,
+    codexPath: params.codexPath,
+    codexHome,
+    validatePath: params.validatePath,
+  });
+  const { hookResults, trustEdits, trustExpectations } =
+    evaluateHooksForInstall(read.hooks, params.pins, verifications);
+  return {
+    kind: "ready",
+    codexHome,
+    edits: [...keyEdits, ...trustEdits],
+    hookResults,
+    trustExpectations,
+  };
+}
+
+export async function applyCodexStep<Effect extends string>(params: {
+  readonly spec: OwnedKeyFileSpec | null;
+  readonly home: string;
+  readonly codexPath: string | null;
+  readonly plan: CodexPreparedPlan;
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
   readonly validatePath: PathValidator;
@@ -379,24 +286,7 @@ export async function applyCodexStep<Effect extends string>(params: {
       codexConfigManifestSource,
     );
   }
-  const linked = findLinkedCodexDestination(params.spec, params.home);
-  if (linked.length > 0) {
-    throw new Error(
-      `Refused to write Codex config through link: ${linked[0]?.linkedPath ?? params.spec.file}`,
-    );
-  }
-  const codexPath = resolveExecutable("codex");
-  if (codexPath === null) {
-    return makeSkippedInstallResult(params.spec.file, params.spec.source);
-  }
-  const codexHome = resolveCodexHome(params.home);
-  const read = await readCodexAppServerState({
-    programs: params.programs,
-    codexPath,
-    codexHome,
-    validatePath: params.validatePath,
-  });
-  if (!read.ok) {
+  if (params.codexPath === null) {
     return {
       ok: false,
       confirmed: true,
@@ -405,25 +295,25 @@ export async function applyCodexStep<Effect extends string>(params: {
       source: params.spec.source,
       changed: false,
       hooks: [],
-      error: read.error,
+      error: "Required tool codex is missing from PATH.",
     };
   }
-  const { edits: keyEdits } = computeKeyDrift(read.config, params.spec);
-  const verifications = await verifyMatchedPlugins({
-    hooks: read.hooks,
-    pins: params.pins,
-    programs: params.programs,
-    codexPath,
-    codexHome,
-    validatePath: params.validatePath,
-  });
-  const { hookResults, trustEdits } = evaluateHooksForInstall(
-    read.hooks,
-    params.pins,
-    verifications,
-  );
-  const allEdits = [...keyEdits, ...trustEdits];
-  if (allEdits.length === 0) {
+  if (params.plan.kind === "skip") {
+    return makeSkippedInstallResult(params.spec.file, params.spec.source);
+  }
+  if (params.plan.kind === "read-error") {
+    return {
+      ok: false,
+      confirmed: true,
+      status: "failed",
+      destination: params.spec.file,
+      source: params.spec.source,
+      changed: false,
+      hooks: [],
+      error: params.plan.error,
+    };
+  }
+  if (params.plan.edits.length === 0) {
     return {
       ok: true,
       confirmed: true,
@@ -431,15 +321,28 @@ export async function applyCodexStep<Effect extends string>(params: {
       destination: params.spec.file,
       source: params.spec.source,
       changed: false,
-      hooks: hookResults,
+      hooks: params.plan.hookResults,
+    };
+  }
+  const linked = findLinkedCodexDestination(params.spec, params.home);
+  if (linked.length > 0) {
+    return {
+      ok: false,
+      confirmed: true,
+      status: "failed",
+      destination: params.spec.file,
+      source: params.spec.source,
+      changed: false,
+      hooks: params.plan.hookResults,
+      error: `Refused to write Codex config through link: ${linked[0]?.linkedPath ?? params.spec.file}`,
     };
   }
   const write = await writeCodexAppServerConfig({
     programs: params.programs,
     recorded: params.recorded,
-    codexPath,
-    codexHome,
-    edits: allEdits,
+    codexPath: params.codexPath,
+    codexHome: params.plan.codexHome,
+    edits: params.plan.edits,
     validatePath: params.validatePath,
     signal: params.signal,
   });
@@ -451,7 +354,7 @@ export async function applyCodexStep<Effect extends string>(params: {
       destination: params.spec.file,
       source: params.spec.source,
       changed: false,
-      hooks: hookResults,
+      hooks: params.plan.hookResults,
       error: write.error,
     };
   }
@@ -462,6 +365,49 @@ export async function applyCodexStep<Effect extends string>(params: {
     destination: params.spec.file,
     source: params.spec.source,
     changed: true,
-    hooks: hookResults,
+    hooks: params.plan.hookResults,
   };
+}
+
+export async function confirmCodexReadBack(params: {
+  readonly spec: OwnedKeyFileSpec | null;
+  readonly codexPath: string | null;
+  readonly plan: CodexPreparedPlan;
+  readonly result: CodexInstallResult;
+  readonly programs: ProgramsCapability;
+  readonly validatePath: PathValidator;
+}): Promise<
+  | { readonly confirmed: true }
+  | { readonly confirmed: false; readonly error: string }
+> {
+  if (!params.result.confirmed) {
+    return {
+      confirmed: false,
+      error: params.result.error ?? "Codex config write was not confirmed.",
+    };
+  }
+  const shouldVerify =
+    params.result.ok &&
+    params.result.changed &&
+    params.spec !== null &&
+    params.codexPath !== null &&
+    params.plan.kind === "ready";
+  if (!shouldVerify) return { confirmed: true };
+  const read = await readCodexAppServerState({
+    programs: params.programs,
+    codexPath: params.codexPath,
+    codexHome: params.plan.codexHome,
+    validatePath: params.validatePath,
+  });
+  if (!read.ok) {
+    return { confirmed: false, error: `Codex read-back failed: ${read.error}` };
+  }
+  const keyError = verifyReadBackOwnedKeys(read.config, params.spec);
+  if (keyError !== null) return { confirmed: false, error: keyError };
+  const trustError = verifyReadBackTrustExpectations(
+    read.hooks,
+    params.plan.trustExpectations,
+  );
+  if (trustError !== null) return { confirmed: false, error: trustError };
+  return { confirmed: true };
 }

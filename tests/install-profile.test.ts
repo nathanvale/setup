@@ -12,6 +12,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { installCodexStub } from "./support/codex-stub-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -36,6 +37,7 @@ exit 0
   );
   chmodSync(join(binDir, "brew"), 0o755);
   chmodSync(join(binDir, "mise"), 0o755);
+  installCodexStub(root, binDir, { hooks: [], plugins: {} });
   return binDir;
 }
 

@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { installCodexStub } from "./codex-stub-fixture.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..");
 const cliPath = join(repoRoot, "src/cli.ts");
@@ -43,6 +44,7 @@ exit 0
   writeFileSync(join(binDir, "mise"), miseStub);
   chmodSync(join(binDir, "brew"), 0o755);
   chmodSync(join(binDir, "mise"), 0o755);
+  installCodexStub(root, binDir, { hooks: [], plugins: {} });
 
   return { binDir, logFile };
 }

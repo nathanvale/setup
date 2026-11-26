@@ -1,9 +1,15 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { OwnedKeyFileSpec, Profile } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
 import { readCodexPlugin } from "./codex-app-server.ts";
+import {
+  gitNoOptionalLocksEnv,
+  lstatOrNull,
+  verifyConfinedDirectory,
+  verifyInstalledPluginCopy,
+} from "./codex-installed-copy.ts";
 import type { OwnedKeyValidationError } from "./owned-keys.ts";
 import { loadOwnedKeySpecs } from "./owned-keys.ts";
 import type { LinkedHarnessDestination } from "./pointers.ts";
@@ -24,20 +30,6 @@ export type PluginVerification =
   | { readonly ok: false; readonly reason: string };
 
 const commitShaPattern = /^[0-9a-f]{40}$/;
-
-function isMissingError(error: unknown): boolean {
-  const code: unknown = Reflect.get(Object(error), "code");
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-function lstatOrNull(filePath: string) {
-  try {
-    return lstatSync(filePath);
-  } catch (error) {
-    if (isMissingError(error)) return null;
-    throw error;
-  }
-}
 
 export function resolveCodexHome(home: string): string {
   const envHome = process.env.CODEX_HOME;
@@ -131,15 +123,30 @@ export function loadReviewedPlugins(
   return errors.length > 0 ? { ok: false, errors } : { ok: true, pins };
 }
 
-function findLinkedPathOutsideHome(
-  codexHome: string,
-  configPath: string,
-): string | null {
-  const homeStat = lstatOrNull(codexHome);
-  if (homeStat?.isSymbolicLink()) return codexHome;
-  const configStat = lstatOrNull(configPath);
-  if (configStat?.isSymbolicLink()) return configPath;
+function isPathInsideHome(target: string, home: string): boolean {
+  const rel = relative(home, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function findLinkedPathFromRoot(target: string): string | null {
+  const normalized = resolve(target);
+  const { root } = parse(normalized);
+  const rel = relative(root, normalized);
+  let current = root;
+  for (const segment of rel.split(sep).filter((part) => part.length > 0)) {
+    current = join(current, segment);
+    const stat = lstatOrNull(current);
+    if (stat === null) return null;
+    if (stat.isSymbolicLink()) return current;
+  }
   return null;
+}
+
+function findLinkedCodexTarget(target: string, home: string): string | null {
+  if (isPathInsideHome(target, home)) {
+    return findLinkedPathInHome(target, home);
+  }
+  return findLinkedPathFromRoot(target);
 }
 
 export function findLinkedCodexDestination(
@@ -147,10 +154,11 @@ export function findLinkedCodexDestination(
   home: string,
 ): readonly LinkedHarnessDestination[] {
   if (spec === null) return [];
+  const codexHome = resolveCodexHome(home);
   const configPath = resolveCodexConfigPath(spec, home);
   const linked =
-    findLinkedPathInHome(configPath, home) ??
-    findLinkedPathOutsideHome(resolveCodexHome(home), configPath);
+    findLinkedCodexTarget(codexHome, home) ??
+    findLinkedCodexTarget(configPath, home);
   if (linked === null) return [];
   return [{ harness: "codex", destination: spec.file, linkedPath: linked }];
 }
@@ -167,88 +175,6 @@ export function findConflictingCodexDestination(
   return [];
 }
 
-function hasSymlinkSegment(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  if (rel.startsWith("..")) return false;
-  let current = root;
-  if (lstatOrNull(current)?.isSymbolicLink()) return true;
-  if (rel === "") return false;
-  for (const segment of rel.split(sep).filter((part) => part.length > 0)) {
-    current = join(current, segment);
-    const stat = lstatOrNull(current);
-    if (stat === null) return false;
-    if (stat.isSymbolicLink()) return true;
-  }
-  return false;
-}
-
-function verifyClonePathInsideMarketplaces(
-  codexHome: string,
-  sourcePath: string,
-):
-  | { readonly ok: true; readonly realClonePath: string }
-  | { readonly ok: false; readonly reason: string } {
-  if (!isAbsolute(sourcePath)) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: not absolute (${sourcePath}).`,
-    };
-  }
-  const marketplacesRoot = join(codexHome, ".tmp", "marketplaces");
-  const relToMarketplaces = relative(marketplacesRoot, sourcePath);
-  if (
-    relToMarketplaces === "" ||
-    relToMarketplaces.startsWith("..") ||
-    isAbsolute(relToMarketplaces)
-  ) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: ${sourcePath} is outside ${marketplacesRoot}.`,
-    };
-  }
-  if (hasSymlinkSegment(codexHome, marketplacesRoot)) {
-    return {
-      ok: false,
-      reason: `Refused marketplace root: symlink detected under ${codexHome}.`,
-    };
-  }
-  const rootStat = lstatOrNull(marketplacesRoot);
-  if (rootStat === null || !rootStat.isDirectory()) {
-    return {
-      ok: false,
-      reason: `Refused marketplace root: missing folder (${marketplacesRoot}).`,
-    };
-  }
-  if (hasSymlinkSegment(codexHome, sourcePath)) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: symlink detected (${sourcePath}).`,
-    };
-  }
-  const cloneStat = lstatOrNull(sourcePath);
-  if (cloneStat === null) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: missing folder (${sourcePath}).`,
-    };
-  }
-  if (cloneStat.isSymbolicLink() || !cloneStat.isDirectory()) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: not a real directory (${sourcePath}).`,
-    };
-  }
-  const realRoot = realpathSync(marketplacesRoot);
-  const realClone = realpathSync(sourcePath);
-  if (!realClone.startsWith(`${realRoot}${sep}`)) {
-    return {
-      ok: false,
-      reason: `Refused marketplace clone path: ${sourcePath} resolves outside ${realRoot}.`,
-    };
-  }
-  return { ok: true, realClonePath: realClone };
-}
-
 async function verifyGitCloneCommit(params: {
   readonly programs: ProgramsCapability;
   readonly gitPath: string;
@@ -259,8 +185,8 @@ async function verifyGitCloneCommit(params: {
   const revParse = await runInspectProgram(
     params.programs,
     params.validatePath(params.gitPath),
-    ["-C", params.realClonePath, "rev-parse", "HEAD"],
-    undefined,
+    ["--no-optional-locks", "-C", params.realClonePath, "rev-parse", "HEAD"],
+    gitNoOptionalLocksEnv,
     params.validatePath,
   );
   if (revParse.exitCode !== 0) {
@@ -279,8 +205,14 @@ async function verifyGitCloneCommit(params: {
   const status = await runInspectProgram(
     params.programs,
     params.validatePath(params.gitPath),
-    ["-C", params.realClonePath, "status", "--porcelain"],
-    undefined,
+    [
+      "--no-optional-locks",
+      "-C",
+      params.realClonePath,
+      "status",
+      "--porcelain",
+    ],
+    gitNoOptionalLocksEnv,
     params.validatePath,
   );
   if (status.exitCode !== 0) {
@@ -336,10 +268,13 @@ export async function verifyReviewedPlugin(params: {
       reason: `Refused plugin source type ${pluginRead.sourceType} (expected local).`,
     };
   }
-  const pathCheck = verifyClonePathInsideMarketplaces(
-    params.codexHome,
-    pluginRead.sourcePath,
-  );
+  const marketplacesRoot = join(params.codexHome, ".tmp", "marketplaces");
+  const pathCheck = verifyConfinedDirectory({
+    codexHome: params.codexHome,
+    rootDir: marketplacesRoot,
+    targetPath: pluginRead.sourcePath,
+    label: "marketplace clone",
+  });
   if (!pathCheck.ok) {
     return { ok: false, reason: pathCheck.reason };
   }
@@ -347,10 +282,31 @@ export async function verifyReviewedPlugin(params: {
   if (gitPath === null) {
     return { ok: false, reason: "git is not available on PATH." };
   }
-  return verifyGitCloneCommit({
+  const cloneVerified = await verifyGitCloneCommit({
     programs: params.programs,
     gitPath,
-    realClonePath: pathCheck.realClonePath,
+    realClonePath: pathCheck.realPath,
+    expectedCommit: params.expectedCommit,
+    validatePath: params.validatePath,
+  });
+  if (!cloneVerified.ok) return cloneVerified;
+
+  const installedPath =
+    pluginRead.installedPath ??
+    join(
+      params.codexHome,
+      "plugins",
+      "cache",
+      marketplaceName,
+      pluginName,
+      "local",
+    );
+  return verifyInstalledPluginCopy({
+    programs: params.programs,
+    gitPath,
+    codexHome: params.codexHome,
+    realClonePath: pathCheck.realPath,
+    installedPath,
     expectedCommit: params.expectedCommit,
     validatePath: params.validatePath,
   });

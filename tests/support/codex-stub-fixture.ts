@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 export type StubHookFixture = {
@@ -13,20 +20,29 @@ export type StubPluginFixture =
       readonly ok: true;
       readonly sourceType: string;
       readonly sourcePath: string;
+      readonly installedPath?: string;
     }
   | {
       readonly ok: false;
       readonly error: string;
     };
 
+export type StubSwapLinkConfig = {
+  readonly method: string;
+  readonly linkPath: string;
+  readonly targetPath: string;
+};
+
 export type CodexStubConfig = {
   readonly hooks: readonly StubHookFixture[];
   readonly plugins: Readonly<Record<string, StubPluginFixture>>;
   readonly hooksListError?: string;
   readonly configReadError?: string;
+  readonly dropBatchWrite?: boolean;
+  readonly swapLinkOnMethod?: StubSwapLinkConfig;
 };
 
-const stubServerScript = `import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+const stubServerScript = `import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const logFile = process.env.CODEX_STUB_LOG ?? "";
@@ -93,13 +109,18 @@ function setKeyPath(root, keyPath, value) {
   for (let i = 0; i < tokens.length - 1; i += 1) {
     const seg = tokens[i];
     if (!isPlainObject(current[seg])) {
+      if (value === null) return;
       current[seg] = {};
     }
     current = current[seg];
   }
   const leaf = tokens[tokens.length - 1];
   if (leaf !== undefined) {
-    current[leaf] = value;
+    if (value === null) {
+      delete current[leaf];
+    } else {
+      current[leaf] = value;
+    }
   }
 }
 
@@ -164,6 +185,10 @@ const fixture = readFixture();
 for (const line of lines) {
   const req = JSON.parse(line);
   appendLog({ method: req.method, params: req.params ?? null });
+  if (fixture.swapLinkOnMethod && req.method === fixture.swapLinkOnMethod.method) {
+    rmSync(fixture.swapLinkOnMethod.linkPath, { recursive: true, force: true });
+    symlinkSync(fixture.swapLinkOnMethod.targetPath, fixture.swapLinkOnMethod.linkPath);
+  }
   if (req.id === undefined) continue;
   if (req.method === "initialize") {
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { userAgent: "codex-stub/0.171.0" } }) + "\\n");
@@ -230,18 +255,21 @@ for (const line of lines) {
         version: null,
         localVersion: null,
         installedAt: null,
+        ...(typeof entry.installedPath === "string" ? { installedPath: entry.installedPath } : {}),
         source: { type: entry.sourceType, path: entry.sourcePath },
       },
     }) + "\\n");
     continue;
   }
   if (req.method === "config/batchWrite") {
-    const config = readConfig();
-    const edits = Array.isArray(req.params?.edits) ? req.params.edits : [];
-    for (const edit of edits) {
-      setKeyPath(config, edit.keyPath, edit.value);
+    if (!fixture.dropBatchWrite) {
+      const config = readConfig();
+      const edits = Array.isArray(req.params?.edits) ? req.params.edits : [];
+      for (const edit of edits) {
+        setKeyPath(config, edit.keyPath, edit.value);
+      }
+      writeConfig(config);
     }
-    writeConfig(config);
     process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: req.id, result: { ok: true } }) + "\\n");
     continue;
   }
@@ -302,11 +330,19 @@ export function readCodexRequests(
   });
 }
 
-export function createCodexMarketplaceClone(marketplaceDir: string): {
+export function createCodexMarketplaceClone(
+  marketplaceDir: string,
+  files: Readonly<Record<string, string>> = { "README.md": "# skills\n" },
+): {
   readonly commit: string;
 } {
   mkdirSync(marketplaceDir, { recursive: true });
-  writeFileSync(join(marketplaceDir, "README.md"), "# skills\n");
+  const fileNames = Object.keys(files);
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = join(marketplaceDir, relPath);
+    mkdirSync(join(fullPath, ".."), { recursive: true });
+    writeFileSync(fullPath, content);
+  }
   const gitEnv = {
     ...process.env,
     GIT_CONFIG_GLOBAL: "/dev/null",
@@ -318,7 +354,7 @@ export function createCodexMarketplaceClone(marketplaceDir: string): {
   };
   for (const args of [
     ["init", "--quiet", "--initial-branch=main"],
-    ["add", "README.md"],
+    ["add", ...fileNames],
     ["commit", "--quiet", "-m", "initial"],
   ]) {
     const res = Bun.spawnSync(["git", ...args], {
@@ -341,4 +377,93 @@ export function createCodexMarketplaceClone(marketplaceDir: string): {
     throw new Error(`git rev-parse HEAD failed: ${head.stderr.toString()}`);
   }
   return { commit: head.stdout.toString().trim() };
+}
+
+export function populateInstalledPluginCopy(
+  codexHome: string,
+  marketplaceName: string,
+  pluginName: string,
+  sourceDir: string,
+): string {
+  const installedDir = join(
+    codexHome,
+    "plugins",
+    "cache",
+    marketplaceName,
+    pluginName,
+    "local",
+  );
+  mkdirSync(installedDir, { recursive: true });
+  for (const entry of readdirSync(sourceDir)) {
+    if (entry === ".git") continue;
+    cpSync(join(sourceDir, entry), join(installedDir, entry), {
+      recursive: true,
+    });
+  }
+  return installedDir;
+}
+
+function resolveRealGit(): string {
+  const realGit = Bun.which("git");
+  if (realGit === null) {
+    throw new Error("git is required on PATH for Codex tests.");
+  }
+  return realGit;
+}
+
+export function installPinnedGitShim(
+  binDir: string,
+  fixtureCommit: string,
+  repoPinnedCommit: string,
+): void {
+  const realGit = resolveRealGit();
+  const script = `#!/bin/sh
+case "$*" in
+  *"rev-parse HEAD"*)
+    out=$("${realGit}" "$@")
+    status=$?
+    if [ "$status" -eq 0 ] && [ "$out" = "${fixtureCommit}" ]; then
+      printf '%s\\n' "${repoPinnedCommit}"
+      exit 0
+    fi
+    printf '%s\\n' "$out"
+    exit "$status"
+    ;;
+esac
+exec "${realGit}" "$@"
+`;
+  const gitShim = join(binDir, "git");
+  writeFileSync(gitShim, script);
+  chmodSync(gitShim, 0o755);
+}
+
+export function commitCloneChange(
+  marketplaceDir: string,
+  relPath: string,
+  content: string,
+): void {
+  writeFileSync(join(marketplaceDir, relPath), content);
+  const gitEnv = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+  };
+  const realGit = resolveRealGit();
+  for (const args of [
+    ["-C", marketplaceDir, "add", relPath],
+    ["-C", marketplaceDir, "commit", "--quiet", "-m", "advance"],
+  ]) {
+    const res = Bun.spawnSync([realGit, ...args], {
+      env: gitEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (res.exitCode !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${res.stderr.toString()}`);
+    }
+  }
 }

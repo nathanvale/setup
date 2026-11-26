@@ -29,16 +29,24 @@ import type {
   PointerEntry,
   Profile,
 } from "./rules.ts";
-import { ownedKeyManifestsForProfile, pointersForProfile } from "./rules.ts";
+import {
+  ownedKeyManifestsForProfile,
+  pointersForProfile,
+  profileRequiresCodex,
+} from "./rules.ts";
 
 function findMissingTools(
   profile: Profile,
   brewPath: string | null,
   misePath: string | null,
+  codexPath: string | null,
 ): readonly string[] {
   const missing: string[] = [];
   if (profile !== "shell" && brewPath === null) missing.push("brew");
   if (misePath === null) missing.push("mise");
+  if (profileRequiresCodex(profile) && codexPath === null) {
+    missing.push("codex");
+  }
   return missing;
 }
 
@@ -63,6 +71,7 @@ export type InstallPreflightReady = {
   readonly reviewedPlugins: ReviewedPluginPins;
   readonly brewPath: string | null;
   readonly misePath: string | null;
+  readonly codexPath: string | null;
 };
 
 export function runInstallPreflight(params: {
@@ -166,7 +175,10 @@ export function runInstallPreflight(params: {
 
   const brewPath = profile === "shell" ? null : resolveExecutable("brew");
   const misePath = resolveExecutable("mise");
-  const missingTools = findMissingTools(profile, brewPath, misePath);
+  const codexPath = profileRequiresCodex(profile)
+    ? resolveExecutable("codex")
+    : null;
+  const missingTools = findMissingTools(profile, brewPath, misePath, codexPath);
   if (missingTools.length > 0) {
     return {
       ok: false,
@@ -184,5 +196,6 @@ export function runInstallPreflight(params: {
     reviewedPlugins,
     brewPath,
     misePath,
+    codexPath,
   };
 }

@@ -14,6 +14,7 @@ import {
   type CodexStubConfig,
   createCodexMarketplaceClone,
   installCodexStub,
+  populateInstalledPluginCopy,
   readCodexRequests,
 } from "./support/codex-stub-fixture.ts";
 import {
@@ -41,18 +42,16 @@ function createFixtureRepoWithPin(root: string, pinnedCommit: string): string {
   cpSync(join(repoRoot, "pointer"), join(fixtureRepo, "pointer"), {
     recursive: true,
   });
-  cpSync(
-    join(repoRoot, "owned-key", "claude-settings.json"),
-    join(fixtureRepo, "owned-key", "claude-settings.json"),
-  );
-  cpSync(
-    join(repoRoot, "owned-key", "codex-hooks.json"),
-    join(fixtureRepo, "owned-key", "codex-hooks.json"),
-  );
-  cpSync(
-    join(repoRoot, "owned-key", "codex-config.json"),
-    join(fixtureRepo, "owned-key", "codex-config.json"),
-  );
+  for (const name of [
+    "claude-settings.json",
+    "codex-hooks.json",
+    "codex-config.json",
+  ]) {
+    cpSync(
+      join(repoRoot, "owned-key", name),
+      join(fixtureRepo, "owned-key", name),
+    );
+  }
   writeFileSync(
     join(fixtureRepo, "reviewed-plugin.json"),
     `${JSON.stringify({ "nathanvale-skills@nathanvale": pinnedCommit }, null, 2)}\n`,
@@ -71,11 +70,8 @@ function withScopedEnv<T>(
   }
   return fn().finally(() => {
     for (const [key, value] of previous.entries()) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
   });
 }
@@ -116,6 +112,12 @@ describe("Codex settings and reviewed plugin hook trust (AC-06)", () => {
         "nathanvale",
       );
       const { commit } = createCodexMarketplaceClone(marketplaceDir);
+      populateInstalledPluginCopy(
+        codexHome,
+        "nathanvale",
+        "nathanvale-skills",
+        marketplaceDir,
+      );
       const fixtureRepo = createFixtureRepoWithPin(root, commit);
       const { stateHome, codexLogFile, env } = makeFixtureHarness(root, {
         hooks: [

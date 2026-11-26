@@ -49,6 +49,7 @@ export type CodexPluginReadResult =
       readonly ok: true;
       readonly sourceType: string;
       readonly sourcePath: string;
+      readonly installedPath?: string;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -364,19 +365,36 @@ function extractPluginSource(raw: unknown): object | null {
   const plugin: unknown = Object.hasOwn(raw, "plugin")
     ? Reflect.get(raw, "plugin")
     : undefined;
-  if (typeof plugin === "object" && plugin !== null && !Array.isArray(plugin)) {
-    const nested: unknown = Object.hasOwn(plugin, "source")
-      ? Reflect.get(plugin, "source")
-      : undefined;
-    if (
-      isPlainObject(nested) &&
-      typeof nested === "object" &&
-      nested !== null
-    ) {
-      return nested;
+  if (typeof plugin !== "object" || plugin === null || Array.isArray(plugin)) {
+    return null;
+  }
+  const nested: unknown = Object.hasOwn(plugin, "source")
+    ? Reflect.get(plugin, "source")
+    : undefined;
+  return isPlainObject(nested) && typeof nested === "object" && nested !== null
+    ? nested
+    : null;
+}
+
+function extractInstalledPluginPath(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const plugin: unknown = Object.hasOwn(raw, "plugin")
+    ? Reflect.get(raw, "plugin")
+    : undefined;
+  const sources =
+    typeof plugin === "object" && plugin !== null && !Array.isArray(plugin)
+      ? [raw, plugin]
+      : [raw];
+  for (const container of sources) {
+    for (const key of ["installedPath", "installPath", "cachePath"]) {
+      if (!Object.hasOwn(container, key)) continue;
+      const value: unknown = Reflect.get(container, key);
+      if (typeof value === "string" && value.length > 0) return value;
     }
   }
-  return null;
+  return undefined;
 }
 
 export async function readCodexPlugin(params: {
@@ -425,7 +443,10 @@ export async function readCodexPlugin(params: {
       error: "plugin/read response missing source.type or source.path.",
     };
   }
-  return { ok: true, sourceType, sourcePath };
+  const installedPath = extractInstalledPluginPath(readResp.result);
+  return installedPath === undefined
+    ? { ok: true, sourceType, sourcePath }
+    : { ok: true, sourceType, sourcePath, installedPath };
 }
 
 export async function writeCodexAppServerConfig<Effect extends string>(params: {

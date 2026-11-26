@@ -55,10 +55,12 @@ export GREPTILE_TELEMETRY_DISABLED=1
 # Non-interactive SSH commands do not read .zshrc. Keep the package-manager
 # prefix available so remote tools resolve installed executables before
 # fallback path probes.
-case ":${PATH:-}:" in
-  *:/opt/homebrew/bin:*) ;;
-  *) export PATH="/opt/homebrew/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" ;;
-esac
+if [[ -d /opt/homebrew/bin ]]; then
+  case ":${PATH:-}:" in
+    *:/opt/homebrew/bin:*) ;;
+    *) export PATH="/opt/homebrew/bin:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}" ;;
+  esac
+fi
 
 # User command directories are safe, side-effect-free PATH inputs owned here so
 # login, interactive, and non-interactive zsh processes share one lookup rule.
@@ -83,6 +85,10 @@ export PATH
 # Mise reads project .nvmrc/.node-version files itself. The bootstrap stays
 # inactive when current is missing or invalid.
 [ -f "$HOME/.config/mise/bootstrap.sh" ] && source "$HOME/.config/mise/bootstrap.sh"
+if [[ "${DOTFILES_MISE_ACTIVE:-0}" != 1 && -d "${MISE_SHIMS_DIR:-$HOME/.local/share/mise/shims}" ]] && command -v mise >/dev/null 2>&1; then
+  path=("${MISE_SHIMS_DIR:-$HOME/.local/share/mise/shims}" "${path[@]}")
+  export PATH
+fi
 
 # ----------------------------------------------------------------------------
 # gogcli home

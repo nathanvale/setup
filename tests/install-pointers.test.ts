@@ -113,6 +113,7 @@ describe("harness instruction pointers (AC-04)", () => {
               "brew bundle",
               "mise install",
               "link-map",
+              "seeds",
               "pointers",
               "owned-keys",
               "codex-trust",

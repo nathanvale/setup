@@ -4,6 +4,10 @@ export type HarnessName = "claude" | "codex" | "gemini" | "pi";
 
 export type CheckItemStatus = "in-place" | "missing" | "different" | "linked";
 
+export type SeedCheckStatus = "present" | "missing" | "linked";
+
+export type SeedInstallStatus = "created" | "present";
+
 export type InstallItemStatus =
   | "created"
   | "updated"
@@ -14,6 +18,25 @@ export type LinkEntry = {
   readonly profiles: readonly Profile[];
   readonly destination: string;
   readonly source: string;
+};
+
+export type SeedEntry = {
+  readonly profiles: readonly Profile[];
+  readonly destination: string;
+  readonly source: string;
+};
+
+export type SeedCheckResult = {
+  readonly destination: string;
+  readonly source: string;
+  readonly status: SeedCheckStatus;
+};
+
+export type SeedInstallResult = {
+  readonly destination: string;
+  readonly source: string;
+  readonly status: SeedInstallStatus;
+  readonly changed: boolean;
 };
 
 export type PointerEntry = {
@@ -169,11 +192,12 @@ export function profileRequiresCodex(profile: Profile): boolean {
 
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
-    ? ["mise install", "link-map"]
+    ? ["mise install", "link-map", "seeds"]
     : [
         "brew bundle",
         "mise install",
         "link-map",
+        "seeds",
         "pointers",
         "owned-keys",
         "codex-trust",
@@ -190,33 +214,36 @@ export function ownedKeyManifestsForProfile(
   return profile === "shell" ? [] : ownedKeyManifests;
 }
 
-function parseLinkProfiles(rawProfiles: unknown): readonly Profile[] {
+function parseEntryProfiles(
+  rawProfiles: unknown,
+  manifestName: string,
+): readonly Profile[] {
   if (!Array.isArray(rawProfiles)) {
-    throw new Error("Invalid link map entry.");
+    throw new Error(`Invalid ${manifestName} entry.`);
   }
   const profiles: Profile[] = [];
   for (const item of rawProfiles) {
     const profile = toProfile(item);
     if (profile === null || !validProfiles.has(profile)) {
-      throw new Error("Invalid profile in link map.");
+      throw new Error(`Invalid profile in ${manifestName}.`);
     }
     profiles.push(profile);
   }
   return profiles;
 }
 
-function parseLinkEntry(item: unknown): LinkEntry {
+function parseManifestEntry(item: unknown, manifestName: string): LinkEntry {
   if (typeof item !== "object" || item === null) {
-    throw new Error("Link map entry must be an object.");
+    throw new Error(`${manifestName} entry must be an object.`);
   }
   const rawProfiles: unknown = Reflect.get(item, "profiles");
   const destination: unknown = Reflect.get(item, "destination");
   const source: unknown = Reflect.get(item, "source");
   if (typeof destination !== "string" || typeof source !== "string") {
-    throw new Error("Invalid link map entry.");
+    throw new Error(`Invalid ${manifestName} entry.`);
   }
   return {
-    profiles: parseLinkProfiles(rawProfiles),
+    profiles: parseEntryProfiles(rawProfiles, manifestName),
     destination,
     source,
   };
@@ -230,13 +257,31 @@ export function parseLinkMap(raw: unknown): readonly LinkEntry[] {
   if (!Array.isArray(links)) {
     throw new Error("Link map must contain a links array.");
   }
-  return links.map(parseLinkEntry);
+  return links.map((item) => parseManifestEntry(item, "link map"));
+}
+
+export function parseSeedMap(raw: unknown): readonly SeedEntry[] {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("Seed map must be a JSON object.");
+  }
+  const seeds: unknown = Reflect.get(raw, "seeds");
+  if (!Array.isArray(seeds)) {
+    throw new Error("Seed map must contain a seeds array.");
+  }
+  return seeds.map((item) => parseManifestEntry(item, "seed map"));
 }
 
 export function linksForProfile(
   entries: readonly LinkEntry[],
   profile: Profile,
 ): readonly LinkEntry[] {
+  return entries.filter((entry) => entry.profiles.includes(profile));
+}
+
+export function seedsForProfile(
+  entries: readonly SeedEntry[],
+  profile: Profile,
+): readonly SeedEntry[] {
   return entries.filter((entry) => entry.profiles.includes(profile));
 }
 

@@ -265,6 +265,7 @@ describe("setup install, check, and plan (AC-02)", () => {
               "brew bundle",
               "mise install",
               "link-map",
+              "seeds",
               "pointers",
               "owned-keys",
               "codex-trust",

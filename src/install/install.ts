@@ -17,16 +17,25 @@ import {
 import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
 import { allPointersInPlace } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
-import { installStations } from "./install-stations.ts";
+import {
+  allSeedsPresent,
+  type SeedBeforePublishHook,
+} from "../shared/seeds.ts";
 import { runInstallPreflight } from "./preflight.ts";
-import type { OwnedKeyInstallResult, PointerInstallResult } from "./rules.ts";
+import type {
+  OwnedKeyInstallResult,
+  PointerInstallResult,
+  SeedInstallResult,
+} from "./rules.ts";
 import { profileOption } from "./rules.ts";
+import { installStations } from "./stations.ts";
 import type { InstallItemResult, ToolsStepOutcome } from "./steps.ts";
 import {
   allLinksInPlace,
   applyLinksStep,
   applyOwnedKeysStep,
   applyPointersStep,
+  applySeedsStep,
   buildInstallSuccessPayload,
   findSupersededIncompleteTools,
   formatSupersededToolsWarning,
@@ -43,10 +52,12 @@ export type InstallCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly toolsTimeoutMilliseconds?: number;
+  readonly onBeforeSeedPublish?: SeedBeforePublishHook;
 };
 
 export function createInstallCommand(options: InstallCommandOptions) {
@@ -67,6 +78,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     effects: [
       "install.tools",
       "links.apply",
+      "missing-seeds.apply",
       "pointers.apply",
       "preferences.owned-keys",
       "preferences.trust",
@@ -77,11 +89,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
     stations: installStations(options.repoRoot),
     run: async (input, context) => {
-      const { profile, activeLinks, brewfilePath } = loadProfilePlan(
-        options.repoRoot,
-        input["--profile"],
-        options.platform,
-      );
+      const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
+        loadProfilePlan(options, input["--profile"]);
 
       const preflight = runInstallPreflight({
         profile,
@@ -89,8 +98,30 @@ export function createInstallCommand(options: InstallCommandOptions) {
         home: options.home,
         stateRoot: options.stateRoot,
         activeLinks,
+        activeSeeds,
+        seedErrors,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
       if (!preflight.ok) {
+        if (
+          preflight.causeCode ===
+          ("DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses)
+        ) {
+          return context.result(
+            {
+              commandIdentity: "setup.install",
+              causeCode:
+                "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+            },
+            {
+              message: preflight.message,
+              data: null,
+              effects: nothingChanged,
+            },
+          );
+        }
         return context.result(
           {
             commandIdentity: "setup.install",
@@ -149,6 +180,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
       };
       let codexResult = initialSkippedCodexResult();
       const appliedItems: InstallItemResult[] = [];
+      const appliedSeeds: SeedInstallResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
       const appliedOwnedKeys: OwnedKeyInstallResult[] = [];
 
@@ -185,6 +217,27 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (result) => Promise.resolve(result.confirmed),
           );
           if (!tools.confirmed || toolFailed(tools)) return;
+
+          await transaction.record(
+            "missing-seeds.apply",
+            () =>
+              applySeedsStep({
+                activeSeeds,
+                home: options.home,
+                repoRoot: options.repoRoot,
+                appliedSeeds,
+                ...(options.xdgDataHome === undefined
+                  ? {}
+                  : { xdgDataHome: options.xdgDataHome }),
+                ...(options.onBeforeSeedPublish === undefined
+                  ? {}
+                  : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
+              }),
+            () =>
+              Promise.resolve(
+                allSeedsPresent(activeSeeds, options.home, options.xdgDataHome),
+              ),
+          );
 
           await transaction.record(
             "links.apply",
@@ -347,6 +400,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         tools,
         misePath,
         appliedItems,
+        appliedSeeds,
         appliedPointers,
         appliedOwnedKeys,
         codex: codexResult,

@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { JsonValue } from "agent-cli-kernel";
+import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import type { ReviewedPluginPins } from "../shared/codex-verify.ts";
 import {
   findConflictingCodexDestination,
@@ -23,11 +23,18 @@ import {
   findLinkedHarnessDestinations,
 } from "../shared/pointers.ts";
 import { resolveExecutable } from "../shared/programs.ts";
+import {
+  findConflictingSeedAncestors,
+  findLinkedSeedDestinations,
+  formatSeedValidationMessage,
+  type SeedValidationError,
+} from "../shared/seeds.ts";
 import type {
   LinkEntry,
   OwnedKeyFileSpec,
   PointerEntry,
   Profile,
+  SeedEntry,
 } from "./rules.ts";
 import {
   ownedKeyManifestsForProfile,
@@ -50,18 +57,26 @@ function findMissingTools(
   return missing;
 }
 
-export type InstallPreflightRefusal = {
-  readonly ok: false;
-  readonly causeCode:
-    | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
-    | "DOMAIN_SETUP_OWNED_KEY_INVALID"
-    | "DOMAIN_SETUP_HARNESS_LINKED"
-    | "DOMAIN_SETUP_INSTALL_CONFLICT"
-    | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
-    | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
-  readonly message: string;
-  readonly data: JsonValue;
-};
+export type InstallPreflightRefusal =
+  | {
+      readonly ok: false;
+      readonly causeCode: "DOMAIN_PRECONDITION_UNMET";
+      readonly message: string;
+      readonly data: null;
+    }
+  | {
+      readonly ok: false;
+      readonly causeCode:
+        | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
+        | "DOMAIN_SETUP_OWNED_KEY_INVALID"
+        | "DOMAIN_SETUP_HARNESS_LINKED"
+        | "DOMAIN_SETUP_SEED_LINKED"
+        | "DOMAIN_SETUP_INSTALL_CONFLICT"
+        | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
+        | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
+      readonly message: string;
+      readonly data: JsonValue;
+    };
 
 export type InstallPreflightReady = {
   readonly ok: true;
@@ -79,9 +94,30 @@ export function runInstallPreflight(params: {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly xdgDataHome?: string;
   readonly activeLinks: readonly LinkEntry[];
+  readonly activeSeeds: readonly SeedEntry[];
+  readonly seedErrors: readonly SeedValidationError[];
 }): InstallPreflightRefusal | InstallPreflightReady {
-  const { profile, repoRoot, home, stateRoot, activeLinks } = params;
+  const {
+    profile,
+    repoRoot,
+    home,
+    stateRoot,
+    xdgDataHome,
+    activeLinks,
+    activeSeeds,
+    seedErrors,
+  } = params;
+  if (seedErrors.length > 0) {
+    return {
+      ok: false,
+      causeCode:
+        "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+      message: formatSeedValidationMessage(seedErrors),
+      data: null,
+    };
+  }
   if (hasOldCheckout(home) && !hasDoneLayerCutoverLedger(stateRoot)) {
     return {
       ok: false,
@@ -148,8 +184,23 @@ export function runInstallPreflight(params: {
     };
   }
 
+  const linkedSeeds = findLinkedSeedDestinations(
+    activeSeeds,
+    home,
+    xdgDataHome,
+  );
+  if (linkedSeeds.length > 0) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_SEED_LINKED",
+      message: `Refused: ${String(linkedSeeds.length)} seed destination(s) or ancestor(s) are symlinks.`,
+      data: { profile, linkedSeeds },
+    };
+  }
+
   const conflicts = [
     ...findConflictingRealPaths(activeLinks, home),
+    ...findConflictingSeedAncestors(activeSeeds, home, xdgDataHome),
     ...findConflictingPointerPaths(activePointers, home),
     ...findConflictingOwnedKeyPaths(ownedKeySpecs, home),
     ...findConflictingCodexDestination(codexConfigSpec, home),

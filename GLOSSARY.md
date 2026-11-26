@@ -84,6 +84,10 @@ A startup Markdown file listed in `migration.json` (such as `$HOME/code/wiki-per
 
 The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode `0600`) written by `setup migration scan`. Each run appends one `{ date, clean, findings }` line dated by the Australia/Melbourne calendar day.
 
+## Seed
+
+A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper, seeded at `$XDG_DATA_HOME/superwhisper`, defaulting to `~/.local/share/superwhisper`). On `setup install`, missing parent folders are created with mode `0700` while existing folders keep their mode, and a missing seed is staged in a unique sibling temporary folder with modes preserved, verified against real parent directories and an absent destination, and published once—by a single `rename` for folders or an exclusive hard link for files—never overwriting, removing, or symlinking an existing destination. `setup check` reports each seed's resolved path as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied. Because Node/Bun exposes path-based `rename` rather than `renameat`, a residual folder-swap race remains if an ancestor (`~/.local` or `~/.local/share`, outside iCloud) is swapped between the final check and publish, which requires a deliberate process running as the same user.
+
 ## Shell layer
 
 The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, and mise configuration). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.

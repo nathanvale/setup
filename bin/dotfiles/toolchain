@@ -52,6 +52,7 @@ PYTHON_ATTESTATION_POLICY='default'
 VERIFIED_CURRENT_REVISION=''
 BEADS_TOOL='github:gastownhall/beads'
 GREPTILE_TOOL='npm:greptile'
+QMD_TOOL='npm:@tobilu/qmd'
 BEADS_LOCK_FAILURE=''
 BEADS_LOCK_DETAIL=''
 BEADS_REQUEST_VERSION=''
@@ -64,9 +65,10 @@ Usage:
   toolchain update --apply [--retry] [--json]
   toolchain recover --revision <content-id> [--json]
 
-Report or preview the declared Node, Bun, Python, Beads, Greptile, Git, and npm
-baseline. Preview is read-only. Apply only publishes a verified Mise-managed
-revision; Git remains blocked and exact reconstruction remains unqualified.
+Report or preview the declared Node, Bun, Python, Beads, Greptile, QMD, Git,
+and npm baseline. Preview is read-only. Apply only publishes a verified
+Mise-managed revision; Git remains blocked and exact reconstruction remains
+unqualified.
 EOF
 }
 
@@ -117,6 +119,7 @@ tool_version() {
 		python) raw="$(python --version 2>/dev/null)" || return 1; printf '%s\n' "${raw#Python }" ;;
 		bd) raw="$(bd --version 2>/dev/null)" || return 1; raw="${raw#bd version }"; printf '%s\n' "${raw%% *}" ;;
 		greptile) GREPTILE_TELEMETRY_DISABLED=1 GREPTILE_NO_UPDATE_CHECK=1 greptile --version 2>/dev/null ;;
+		qmd) raw="$(qmd --version 2>/dev/null)" || return 1; raw="${raw#qmd }"; printf '%s\n' "${raw%% *}" ;;
 		git) raw="$(git --version 2>/dev/null)" || return 1; raw="${raw#git version }"; printf '%s\n' "${raw%% *}" ;;
 		npm) npm --version 2>/dev/null ;;
 		*) return 1 ;;
@@ -141,6 +144,11 @@ mise_declaration_matches() {
 			declared="$(awk -F '"' '$2 == "npm:greptile" && $3 ~ /^[[:space:]]*=/ { print $4; exit }' "$config")"
 			[[ "$declared" == "$expected" ]]
 			;;
+		qmd)
+			[[ -r "$config" ]] || return 1
+			declared="$(awk -F '"' '$2 == "npm:@tobilu/qmd" && $3 ~ /^[[:space:]]*=/ { print $4; exit }' "$config")"
+			[[ "$declared" == "$expected" ]]
+			;;
 		npm)
 			[[ -r "$config" && -n "$NODE_EXPECTED" ]] || return 1
 			! awk -F '"' '$1 ~ "^[[:space:]]*npm[[:space:]]*=" { found=1 } END { exit !found }' "$config" &&
@@ -153,7 +161,7 @@ mise_declaration_matches() {
 observed_owner() {
 	local tool="$1" path="$2" mise_path routed_npm_path brew_prefix pyenv_path pyenv_root
 	[[ -n "$path" ]] || { printf 'unknown\n'; return; }
-	if [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile || "$tool" == npm ]]; then
+	if [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile || "$tool" == qmd || "$tool" == npm ]]; then
 		if [[ "$tool" == npm ]]; then
 			if command -v mise >/dev/null 2>&1 && mise_path="$(MISE_DATA_DIR="$MISE_DATA_ROOT" MISE_INSTALLS_DIR="$MISE_INSTALLS_ROOT" MISE_SHIMS_DIR="$MISE_SHIMS_ROOT" mise which node 2>/dev/null)"; then
 				mise_path="${mise_path%/*}/npm"
@@ -262,7 +270,7 @@ emit_json() {
 		for row in "${ROWS[@]}"; do
 			IFS='|' read -r tool expected selected observed selected_matches effective version_ok declaration_ok row_qualification path parent <<<"$row"
 			action="$(preview_action "$tool" "$version_ok" "$declaration_ok" "$selected_matches" "$observed")"
-			source_path="$MANIFEST"; [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile ]] && source_path="$MISE_CONFIG"
+			source_path="$MANIFEST"; [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile || "$tool" == qmd ]] && source_path="$MISE_CONFIG"
 			printf '%s{"tool":"%s","selected_owner":"%s","observed_owner":"%s","version":"%s","action":"%s","source_path":"%s"}' \
 				"$separator" "$(json_escape "$tool")" "$(json_escape "$selected")" "$(json_escape "$observed")" "$(json_escape "$expected")" "$(json_escape "$action")" "$(json_escape "$source_path")"
 			separator=','
@@ -1067,16 +1075,17 @@ config_tool_declared() {
 snapshot_is_valid() {
 	local manifest="$1" config="$2" records tool expected selected qualification parent count declared
 	records="$(toml_records "$config")" || return 1
-	for tool in node bun python bd greptile git npm; do
+	for tool in node bun python bd greptile qmd git npm; do
 		count="$(awk -F '|' -v tool="$tool" '$1 == tool { count++ } END { print count + 0 }' "$manifest")" || return 1
-		[[ "$count" == 1 || ( "$tool" == greptile && "$count" == 0 ) ]] || return 1
+		[[ "$count" == 1 || ( ( "$tool" == greptile || "$tool" == qmd ) && "$count" == 0 ) ]] || return 1
 		[[ "$tool" != greptile || "$count" == 1 ]] || ! config_tool_declared "$records" "$GREPTILE_TOOL" || return 1
+		[[ "$tool" != qmd || "$count" == 1 ]] || ! config_tool_declared "$records" "$QMD_TOOL" || return 1
 	done
 	while IFS='|' read -r tool expected selected qualification parent; do
 		[[ -z "$tool" || "$tool" == \#* ]] && continue
 		[[ -n "$expected" && -n "$selected" && -n "$qualification" && -n "$parent" && "$expected" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
 		case "$tool" in
-			node|bun|python|bd|greptile) [[ "$selected" == mise && "$parent" == - ]] || return 1 ;;
+			node|bun|python|bd|greptile|qmd) [[ "$selected" == mise && "$parent" == - ]] || return 1 ;;
 			npm) [[ "$selected" == mise && "$parent" == node ]] || return 1 ;;
 			git) [[ "$selected" == system && "$parent" == - ]] || return 1 ;;
 			*) return 1 ;;
@@ -1093,6 +1102,10 @@ snapshot_is_valid() {
 				;;
 			greptile)
 				declared="$(config_tool_request "$records" "$GREPTILE_TOOL")" || return 1
+				[[ "$declared" == "$expected" ]] || return 1
+				;;
+			qmd)
+				declared="$(config_tool_request "$records" "$QMD_TOOL")" || return 1
 				[[ "$declared" == "$expected" ]] || return 1
 				;;
 			npm)
@@ -1344,10 +1357,10 @@ revision_is_verified() {
 	lock_hash="$(file_sha256 "$lock")"
 	[[ "$(wc -l <"$receipt" | tr -d ' ')" == 1 ]] || { verification_failed 'receipt_shape_invalid' false; return 1; }
 	grep -Fqx "{\"schema_version\":\"1\",\"content_id\":\"$CONTENT_ID\",\"contract_sha256\":\"$contract_hash\",\"manifest_sha256\":\"$manifest_hash\",\"config_sha256\":\"$config_hash\",\"lock_sha256\":\"$lock_hash\",\"contract\":\"$APPLY_CONTRACT_VERSION\"}" "$receipt" || { verification_failed 'receipt_mismatch' false; return 1; }
-	for tool in node bun python bd greptile; do
-		if [[ "$tool" == bd || "$tool" == greptile ]]; then
+	for tool in node bun python bd greptile qmd; do
+		if [[ "$tool" == bd || "$tool" == greptile || "$tool" == qmd ]]; then
 			expected="$(awk -F '|' -v tool="$tool" '$1 == tool { print $2; exit }' "$saved_manifest")"
-			[[ -n "$expected" || "$tool" != greptile ]] || continue
+			[[ -n "$expected" || ( "$tool" != greptile && "$tool" != qmd ) ]] || continue
 		else
 			expected="$(awk -F '"' -v tool="$tool" '$1 ~ "^[[:space:]]*" tool "[[:space:]]*=" { print $2; exit }' "$config")"
 		fi
@@ -1373,6 +1386,11 @@ revision_is_verified() {
 			greptile)
 				raw="$(GREPTILE_TELEMETRY_DISABLED=1 GREPTILE_NO_UPDATE_CHECK=1 mise_with_config "$config" exec -- greptile --version 2>/dev/null)" || { verification_failed 'greptile_version_probe_failed' true; return 1; }
 				[[ "$raw" == "$expected" ]] || { verification_failed 'greptile_version_mismatch' true; return 1; }
+				;;
+			qmd)
+				raw="$(mise_with_config "$config" exec -- qmd --version 2>/dev/null)" || { verification_failed 'qmd_version_probe_failed' true; return 1; }
+				raw="${raw#qmd }"
+				[[ "${raw%% *}" == "$expected" ]] || { verification_failed 'qmd_version_mismatch' true; return 1; }
 				;;
 		esac
 	done
@@ -1528,6 +1546,7 @@ node_seen=false
 bun_seen=false
 bd_seen=false
 greptile_seen=false
+qmd_seen=false
 git_seen=false
 python_seen=false
 npm_seen=false
@@ -1560,6 +1579,7 @@ while IFS= read -r manifest_line || [[ -n "$manifest_line" ]]; do
 		python) [[ "$python_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for python' 65 'error'; python_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'python must be Mise-owned and have no parent tool' 65 'error' ;;
 		bd) [[ "$bd_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for bd' 65 'error'; bd_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'bd must be Mise-owned and have no parent tool' 65 'error' ;;
 		greptile) [[ "$greptile_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for greptile' 65 'error'; greptile_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'greptile must be Mise-owned and have no parent tool' 65 'error' ;;
+		qmd) [[ "$qmd_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for qmd' 65 'error'; qmd_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'qmd must be Mise-owned and have no parent tool' 65 'error' ;;
 		git) [[ "$git_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for git' 65 'error'; git_seen=true; [[ "$selected" == system && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'git must use its unresolved system owner and have no parent tool' 65 'error' ;;
 		npm) [[ "$npm_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for npm' 65 'error'; npm_seen=true; [[ "$selected" == mise && "$parent" == node ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'npm must be Mise-owned beneath node' 65 'error' ;;
 		*) emit_error 'manifest_unknown_tool' 'repair_manifest' true "unknown toolchain manifest tool: $tool" 65 'error' ;;
@@ -1575,6 +1595,7 @@ done <"$MANIFEST"
 [[ "$python_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing python' 65 'error'
 [[ "$bd_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing bd' 65 'error'
 [[ "$greptile_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing greptile' 65 'error'
+[[ "$qmd_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing qmd' 65 'error'
 [[ "$git_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing git' 65 'error'
 [[ "$npm_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing npm' 65 'error'
 

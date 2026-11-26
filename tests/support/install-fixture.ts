@@ -91,13 +91,20 @@ export function buildIsolatedCliEnv(
     XDG_DATA_HOME: env.XDG_DATA_HOME ?? join(home, ".local", "share"),
     XDG_CACHE_HOME: env.XDG_CACHE_HOME ?? join(home, ".cache"),
   };
+  assertIsolatedEnvInsideTestRoot(merged, allowedRoot);
+  return merged;
+}
+
+function assertIsolatedEnvInsideTestRoot(
+  merged: Readonly<Record<string, string>>,
+  allowedRoot: string,
+): void {
   for (const key of isolatedEnvKeys) {
     const value = merged[key];
-    if (value !== undefined) {
-      assertPathInsideTestRoot(value, key, allowedRoot);
-    }
+    if (value === undefined) continue;
+    if (key === "XDG_DATA_HOME" && !isAbsolute(value)) continue;
+    assertPathInsideTestRoot(value, key, allowedRoot);
   }
-  return merged;
 }
 
 export type CliRun = {

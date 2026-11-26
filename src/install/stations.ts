@@ -79,6 +79,39 @@ export function installStations(repoRoot: string) {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.install",
+      causeCode:
+        "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+      trigger:
+        "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+      repairAction:
+        "Fix the invalid destination or source in config/seeds.json, then run setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:invalid-seeds",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
+      causeCode: "DOMAIN_SETUP_SEED_LINKED",
+      trigger:
+        "A seed destination or one of its ancestors between HOME and it is a symlink.",
+      repairAction:
+        "Remove or replace each symlinked seed destination or ancestor before running setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Remove or replace each symlinked seed destination or ancestor, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:seed-linked",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
       causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
       trigger: "A destination holds a conflicting file or directory type.",
       repairAction:

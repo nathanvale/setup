@@ -8,6 +8,7 @@ import { inspectCodexState } from "../shared/codex-check.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
+import { formatSeedValidationMessage } from "../shared/seeds.ts";
 import { profileOption, profileRequiresCodex } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -24,9 +25,63 @@ const nothingChanged = {
   inventoryComplete: true,
 } as const;
 
+type InspectPrograms = Parameters<typeof runInspectProgram>[0];
+
+async function inspectBrew(
+  programs: InspectPrograms,
+  validatePath: PathValidator,
+  profile: string,
+  brewfilePath: string,
+): Promise<CheckToolResult> {
+  if (profile === "shell") return { status: "skipped", exitCode: null };
+  const brewPath = resolveExecutable("brew");
+  if (brewPath === null) return { status: "missing", exitCode: null };
+  const ran = await runInspectProgram(
+    programs,
+    validatePath(brewPath),
+    ["bundle", "check", `--file=${brewfilePath}`],
+    { HOMEBREW_DOTFILES_PROFILE: profile },
+    validatePath,
+  );
+  return {
+    status: ran.exitCode === 0 ? "in-place" : "different",
+    exitCode: ran.exitCode,
+  };
+}
+
+async function inspectMise(
+  programs: InspectPrograms,
+  validatePath: PathValidator,
+  repoRoot: string,
+): Promise<CheckToolResult> {
+  const misePath = resolveExecutable("mise");
+  if (misePath === null) return { status: "missing", exitCode: null };
+  const miseScratch = mkdtempSync(join(tmpdir(), "setup-mise-check-"));
+  const miseStateDir = join(miseScratch, "state");
+  const miseCacheDir = join(miseScratch, "cache");
+  mkdirSync(miseStateDir, { recursive: true });
+  mkdirSync(miseCacheDir, { recursive: true });
+  try {
+    const ran = await runInspectProgram(
+      programs,
+      validatePath(misePath),
+      ["-C", repoRoot, "ls", "--json"],
+      {
+        MISE_STATE_DIR: miseStateDir,
+        MISE_CACHE_DIR: miseCacheDir,
+      },
+      validatePath,
+    );
+    return evaluateMiseListOutput(ran.exitCode, ran.stdout);
+  } finally {
+    rmSync(miseScratch, { recursive: true, force: true });
+  }
+}
+
 export type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
+  readonly xdgDataHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
@@ -127,67 +182,64 @@ export function createCheckCommand(options: CheckCommandOptions) {
         },
         independentObservable: "setup.check:drift",
       }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode:
+          "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+        trigger:
+          "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+        repairAction:
+          "Fix the invalid destination or source in config/seeds.json, then run setup check again.",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup check again.",
+          },
+        },
+        independentObservable: "setup.check:invalid-seeds",
+      }),
     ],
     run: async (input, context) => {
-      const { profile, activeLinks, brewfilePath } = loadProfilePlan(
-        options.repoRoot,
-        input["--profile"],
-        options.platform,
-      );
-
-      let brewCheck: CheckToolResult = { status: "skipped", exitCode: null };
-      if (profile !== "shell") {
-        const brewPath = resolveExecutable("brew");
-        if (brewPath === null) {
-          brewCheck = { status: "missing", exitCode: null };
-        } else {
-          const ran = await runInspectProgram(
-            context.programs,
-            options.validatePath(brewPath),
-            ["bundle", "check", `--file=${brewfilePath}`],
-            { HOMEBREW_DOTFILES_PROFILE: profile },
-            options.validatePath,
-          );
-          brewCheck = {
-            status: ran.exitCode === 0 ? "in-place" : "different",
-            exitCode: ran.exitCode,
-          };
-        }
+      const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
+        loadProfilePlan(options, input["--profile"]);
+      if (seedErrors.length > 0) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode:
+              "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: formatSeedValidationMessage(seedErrors),
+            data: null,
+            effects: nothingChanged,
+          },
+        );
       }
 
-      let miseCheck: CheckToolResult;
-      const misePath = resolveExecutable("mise");
-      if (misePath === null) {
-        miseCheck = { status: "missing", exitCode: null };
-      } else {
-        const miseScratch = mkdtempSync(join(tmpdir(), "setup-mise-check-"));
-        const miseStateDir = join(miseScratch, "state");
-        const miseCacheDir = join(miseScratch, "cache");
-        mkdirSync(miseStateDir, { recursive: true });
-        mkdirSync(miseCacheDir, { recursive: true });
-        try {
-          const ran = await runInspectProgram(
-            context.programs,
-            options.validatePath(misePath),
-            ["-C", options.repoRoot, "ls", "--json"],
-            {
-              MISE_STATE_DIR: miseStateDir,
-              MISE_CACHE_DIR: miseCacheDir,
-            },
-            options.validatePath,
-          );
-          miseCheck = evaluateMiseListOutput(ran.exitCode, ran.stdout);
-        } finally {
-          rmSync(miseScratch, { recursive: true, force: true });
-        }
-      }
-
-      const { items, pointers, ownedKeys } = inspectProfileItems({
+      const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,
         activeLinks,
+        activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
       });
+      const brewCheck = await inspectBrew(
+        context.programs,
+        options.validatePath,
+        profile,
+        brewfilePath,
+      );
+      const miseCheck = await inspectMise(
+        context.programs,
+        options.validatePath,
+        options.repoRoot,
+      );
+
       const codex = await inspectCodexState({
         profile,
         repoRoot: options.repoRoot,
@@ -200,6 +252,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         brewCheck.status === "in-place" || brewCheck.status === "skipped";
       const miseOk = miseCheck.status === "in-place";
       const linksOk = items.every((item) => item.status === "in-place");
+      const seedsOk = seeds.every((item) => item.status === "present");
       const pointersOk = pointers.every((item) => item.status === "in-place");
       const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
       const codexOk =
@@ -211,6 +264,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         brewOk &&
         miseOk &&
         linksOk &&
+        seedsOk &&
         pointersOk &&
         ownedKeysOk &&
         codexOk &&
@@ -222,7 +276,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
           },
           {
-            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
+            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
             data: {
               profile,
               ok: true,
@@ -230,6 +284,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
               brew: brewCheck,
               mise: miseCheck,
               items,
+              seeds,
               pointers,
               ownedKeys,
               codex,
@@ -240,6 +295,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       }
 
       const driftedLinks = items.filter((item) => item.status !== "in-place");
+      const driftedSeeds = seeds.filter((item) => item.status !== "present");
       const driftedPointers = pointers.filter(
         (item) => item.status !== "in-place",
       );
@@ -252,7 +308,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place, codex: ${codex.status}).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place, codex: ${codex.status}).`,
           data: {
             profile,
             ok: false,
@@ -260,6 +316,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             brew: brewCheck,
             mise: miseCheck,
             items,
+            seeds,
             pointers,
             ownedKeys,
             codex,

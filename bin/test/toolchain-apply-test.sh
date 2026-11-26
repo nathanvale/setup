@@ -73,6 +73,7 @@ bun|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4
 python|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9
 bd|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.2.2|1.3.0
 greptile|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0
+qmd|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0
 npm|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.0
 EOF
 # Independent oracle: these lock bodies are test-owned TOML in the
@@ -196,6 +197,11 @@ checksum = "sha256:fa4c72c5d27f68f906e89a759656b5a051b330088c4acc38fa445cbb561e5
 url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_windows_amd64.zip"
 url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364168"
 provenance = "github-attestations"
+
+[[tools."npm:@tobilu/qmd"]]
+version = "2.9.0"
+backend = "npm:@tobilu/qmd"
+specifiers = ["2.9.0"]
 EOF
 printf 'mise-revision-v1\n' >"$CONTRACT_ORACLE"
 
@@ -308,7 +314,7 @@ case "$1" in
   [[ -z "${MISE_TEST_POST_INSTALL_LOCK_MARKER:-}" ]] || printf '%s\n' "$MISE_GLOBAL_CONFIG_FILE" >"$MISE_TEST_POST_INSTALL_LOCK_MARKER"
   ;;
  which)
-  case "$2" in node|bun|python|bd|greptile) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
+  case "$2" in node|bun|python|bd|greptile|qmd) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
  ;;
  exec)
   # Independent oracle: every answer comes from the test-owned table, never
@@ -327,7 +333,7 @@ case "$1" in
   elif [[ "$tool" == node && "${MISE_TEST_VERIFY_FAILURE_MODE:-}" == always ]]; then
     version='0.0.0'
   fi
-  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; bd) printf 'bd version %s (fixture)\n' "$version";; greptile) [[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96; printf '%s\n' "$version";; *) exit 97;; esac
+  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; bd) printf 'bd version %s (fixture)\n' "$version";; greptile) [[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96; printf '%s\n' "$version";; qmd) printf 'qmd %s (fixture)\n' "$version";; *) exit 97;; esac
   ;;
  *) exit 97;;
 esac
@@ -580,6 +586,8 @@ assert_file "$state/revisions/$revision/manifest.tsv" 'apply publishes the snaps
 assert_equals 'bd|1.3.0|mise|source_declared|-' "$(grep '^bd|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Beads 1.3.0 under Mise'
 assert_equals 'greptile|3.8.0|mise|source_declared|-' "$(grep '^greptile|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Greptile 3.8.0 under Mise'
 assert_equals '1' "$(grep -Fxc '"npm:greptile" = "3.8.0"' "$state/revisions/$revision/config.toml" || true)" 'published config requests Greptile 3.8.0 from the npm backend'
+assert_equals 'qmd|2.9.0|mise|source_declared|-' "$(grep '^qmd|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins QMD 2.9.0 under Mise'
+assert_equals '1' "$(grep -Fxc '"npm:@tobilu/qmd" = "2.9.0"' "$state/revisions/$revision/config.toml" || true)" 'published config requests QMD 2.9.0 from the npm backend'
 assert_file "$state/revisions/$revision/contract.txt" 'apply publishes the application contract'
 assert_file "$lock_mutation_marker" 'first install mutates the generated lock'
 assert_equals '1' "$(grep -Fxc "version = \"$BEADS_LOCK_VERSION\"" "$state/revisions/$revision/mise.lock" || true)" 'published post-install lock retains Beads 1.3.0'
@@ -700,7 +708,7 @@ source_refusal() {
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 }
 { cat "$TEST_ROOT/source.beads-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 15: unterminated string' 'malformed Mise source TOML'
+source_refusal 'mise_source_toml_invalid: line 16: unterminated string' 'malformed Mise source TOML'
 awk '{ print } /^"github:gastownhall\/beads" = "1.3.0"$/ { print }' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
 source_refusal 'mise_source_toml_invalid: line 7: duplicate key' 'duplicate Beads request key'
 grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
@@ -754,7 +762,7 @@ export MISE_TEST_ORACLE_COLUMN=2
 : >"$LEDGER"
 : >"$MISE_CONTEXT_LEDGER"
 stale_seed_apply="$(run_cli update --apply --json)"
-assert_equals 'node bun python bd greptile' "$(awk -F '|' -v config="$state/revisions/$stale_seed_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified 1.2.2 current revision verifies every managed tool before the lock-seeding refusal'
+assert_equals 'node bun python bd greptile qmd' "$(awk -F '|' -v config="$state/revisions/$stale_seed_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified 1.2.2 current revision verifies every managed tool before the lock-seeding refusal'
 assert_equals '70' "$(sed -n '1p' <<<"$stale_seed_apply")" 'verified 1.2.2 current lock cannot seed a 1.3.0 apply'
 stale_seed_json="$(sed -n '2,$p' <<<"$stale_seed_apply")"
 assert_contains "$(jq -r '.error.message' <<<"$stale_seed_json")" 'beads_lock_entry_missing' 'mismatched current seed falls through to fail-closed empty-lock validation'
@@ -816,25 +824,26 @@ assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery ret
 remove_fixture_revision "$stale_seed_id"
 register_oracle_column "$revision" 2
 
-# A revision published before the Greptile pin has no greptile row. It must
+# A revision published before the Greptile and QMD pins has neither row. It must
 # still verify, so rollback to it and lock seeding from it keep working.
 pre_pin_dir="$TEST_ROOT/pre-greptile-revision"
 mkdir "$pre_pin_dir"
-grep -v '^"npm:greptile" = ' "$state/revisions/$revision/config.toml" >"$pre_pin_dir/config.toml"
-grep -v '^greptile|' "$state/revisions/$revision/manifest.tsv" >"$pre_pin_dir/manifest.tsv"
+grep -Ev '^"(npm:greptile|npm:@tobilu/qmd)" = ' "$state/revisions/$revision/config.toml" >"$pre_pin_dir/config.toml"
+grep -Ev '^(greptile|qmd)\|' "$state/revisions/$revision/manifest.tsv" >"$pre_pin_dir/manifest.tsv"
 cp "$state/revisions/$revision/mise.lock" "$pre_pin_dir/mise.lock"
 pre_pin_id="$(seal_fixture_revision "$pre_pin_dir")"
 : >"$MISE_CONTEXT_LEDGER"
 pre_pin_recovery="$(run_cli recover --revision "$pre_pin_id" --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_recovery")" 'a revision published before the Greptile pin still verifies and recovers'
 assert_equals "revisions/$pre_pin_id" "$(readlink "$state/current")" 'pre-pin recovery selects the sealed revision'
-assert_equals 'node bun python bd' "$(awk -F '|' -v config="$state/revisions/$pre_pin_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-pin verification probes no Greptile executable'
+assert_equals 'node bun python bd' "$(awk -F '|' -v config="$state/revisions/$pre_pin_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-pin verification probes no Greptile or QMD executable'
 : >"$LEDGER"
 pre_pin_apply="$(run_cli update --apply --json)"
-assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_apply")" 'apply from a pre-pin current revision publishes the Greptile pin'
+assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_apply")" 'apply from a pre-pin current revision publishes the Greptile and QMD pins'
 assert_equals '1' "$(grep -Fxc 'greptile|3.8.0|mise|source_declared|-' "$state/$(readlink "$state/current")/manifest.tsv" || true)" 'the selected revision after a pre-pin apply pins Greptile 3.8.0'
+assert_equals '1' "$(grep -Fxc 'qmd|2.9.0|mise|source_declared|-' "$state/$(readlink "$state/current")/manifest.tsv" || true)" 'the selected revision after a pre-pin apply pins QMD 2.9.0'
 run_cli recover --revision "$revision" --json >/dev/null
-assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published Greptile revision'
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published Greptile and QMD revision'
 remove_fixture_revision "$pre_pin_id"
 half_pin_dir="$TEST_ROOT/half-greptile-revision"
 mkdir "$half_pin_dir"
@@ -847,6 +856,37 @@ assert_equals '65' "$(sed -n '1p' <<<"$half_pin_recovery")" 'a revision that dec
 assert_equals 'revision_unverified' "$(jq -r '.error.code' <<<"$(sed -n '2,$p' <<<"$half_pin_recovery")")" 'the half-pinned revision names its verification failure'
 assert_equals "revisions/$revision" "$(readlink "$state/current")" 'the refused half-pinned revision is never selected'
 remove_fixture_revision "$half_pin_id"
+
+# A revision published after Greptile but before the QMD pin has no qmd row.
+pre_qmd_dir="$TEST_ROOT/pre-qmd-revision"
+mkdir "$pre_qmd_dir"
+grep -v '^"npm:@tobilu/qmd" = ' "$state/revisions/$revision/config.toml" >"$pre_qmd_dir/config.toml"
+grep -v '^qmd|' "$state/revisions/$revision/manifest.tsv" >"$pre_qmd_dir/manifest.tsv"
+cp "$state/revisions/$revision/mise.lock" "$pre_qmd_dir/mise.lock"
+pre_qmd_id="$(seal_fixture_revision "$pre_qmd_dir")"
+: >"$MISE_CONTEXT_LEDGER"
+pre_qmd_recovery="$(run_cli recover --revision "$pre_qmd_id" --json)"
+assert_equals '0' "$(sed -n '1p' <<<"$pre_qmd_recovery")" 'a revision published before the QMD pin still verifies and recovers'
+assert_equals "revisions/$pre_qmd_id" "$(readlink "$state/current")" 'pre-QMD recovery selects the sealed revision'
+assert_equals 'node bun python bd greptile' "$(awk -F '|' -v config="$state/revisions/$pre_qmd_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-QMD verification probes no QMD executable'
+: >"$LEDGER"
+pre_qmd_apply="$(run_cli update --apply --json)"
+assert_equals '0' "$(sed -n '1p' <<<"$pre_qmd_apply")" 'apply from a pre-QMD current revision publishes the QMD pin'
+assert_equals '1' "$(grep -Fxc 'qmd|2.9.0|mise|source_declared|-' "$state/$(readlink "$state/current")/manifest.tsv" || true)" 'the selected revision after a pre-QMD apply pins QMD 2.9.0'
+run_cli recover --revision "$revision" --json >/dev/null
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published QMD revision'
+remove_fixture_revision "$pre_qmd_id"
+half_qmd_dir="$TEST_ROOT/half-qmd-revision"
+mkdir "$half_qmd_dir"
+cp "$state/revisions/$revision/config.toml" "$half_qmd_dir/config.toml"
+grep -v '^qmd|' "$state/revisions/$revision/manifest.tsv" >"$half_qmd_dir/manifest.tsv"
+cp "$state/revisions/$revision/mise.lock" "$half_qmd_dir/mise.lock"
+half_qmd_id="$(seal_fixture_revision "$half_qmd_dir")"
+half_qmd_recovery="$(run_cli recover --revision "$half_qmd_id" --json)"
+assert_equals '65' "$(sed -n '1p' <<<"$half_qmd_recovery")" 'a revision that declares QMD without a manifest row is refused'
+assert_equals 'revision_unverified' "$(jq -r '.error.code' <<<"$(sed -n '2,$p' <<<"$half_qmd_recovery")")" 'the half-pinned QMD revision names its verification failure'
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'the refused half-pinned QMD revision is never selected'
+remove_fixture_revision "$half_qmd_id"
 
 # A verification predicate that is wrong once after install must be retried
 # within the same apply. Repeated failure below proves the retry bound and

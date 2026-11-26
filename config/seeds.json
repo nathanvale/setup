@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "seeds": [
+    {
+      "profiles": ["desktop"],
+      "destination": "$XDG_DATA_HOME/superwhisper",
+      "source": "config/superwhisper"
+    }
+  ]
+}

@@ -1,11 +1,5 @@
 import { readdirSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
-import {
-  findStepLedgerDirs,
-  isLedgerReverted,
-  ledgerHandleForDir,
-  readLedgerFile,
-} from "../ledger/store.ts";
+import { join, relative, resolve } from "node:path";
 import {
   type EntryState,
   type LedgerHandle,
@@ -13,20 +7,14 @@ import {
   statEntryState,
 } from "../ledger/types.ts";
 import { findReachableSpecial } from "./gates.ts";
-
-export type RevertValidationCause =
-  | "DOMAIN_MIGRATION_NO_LEDGER"
-  | "DOMAIN_MIGRATION_ALREADY_REVERTED"
-  | "DOMAIN_MIGRATION_LEDGER_INVALID"
-  | "DOMAIN_MIGRATION_REVERT_CONFLICT"
-  | "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT";
-
-export type RevertValidationFailure = {
-  readonly ok: false;
-  readonly causeCode: RevertValidationCause;
-  readonly message: string;
-  readonly detail: string;
-};
+import {
+  loadValidatedLedger,
+  type RevertValidationFailure,
+  revertValidationFail,
+  validateChildRowConfinement,
+  validateRootRowConfinement,
+  validateStagingEntries,
+} from "./revert-confinement.ts";
 
 export type RealFolderBoundary =
   | "before"
@@ -51,14 +39,6 @@ export type ValidatedConfigSplitRevert = {
 export type RevertValidationOutcome =
   | ValidatedConfigSplitRevert
   | RevertValidationFailure;
-
-function fail(
-  causeCode: RevertValidationCause,
-  message: string,
-  detail: string,
-): RevertValidationFailure {
-  return { ok: false, causeCode, message, detail };
-}
 
 function isSymlinkWithTarget(
   fullPath: string,
@@ -97,7 +77,13 @@ type RootPresence = {
 function detectStartedRealFolderBoundary(
   presence: RootPresence,
 ): RealFolderBoundary | null {
-  if (presence.cfgIsOrigLink && presence.oldMissing) return "before";
+  if (
+    presence.cfgIsOrigLink &&
+    presence.oldMissing &&
+    (presence.stagingIsDir || presence.stagingMissing)
+  ) {
+    return "before";
+  }
   if (presence.cfgMissing && presence.oldIsOrigLink && presence.stagingIsDir) {
     return "old-aside-dest-absent";
   }
@@ -133,7 +119,11 @@ function detectRealFolderBoundary(
       : null;
   }
   if (rootRow.state === "planned") {
-    return presence.cfgIsOrigLink && presence.oldMissing ? "before" : null;
+    return presence.cfgIsOrigLink &&
+      presence.oldMissing &&
+      (presence.stagingIsDir || presence.stagingMissing)
+      ? "before"
+      : null;
   }
   return detectStartedRealFolderBoundary(presence);
 }
@@ -162,7 +152,7 @@ function validateLinkRow(
   const tempPath = `${activeDest}.setup-tmp`;
   const expectedTarget = row.after.linkTarget;
   if (expectedTarget === null) {
-    return fail(
+    return revertValidationFail(
       "DOMAIN_MIGRATION_LEDGER_INVALID",
       "Link row is missing after.linkTarget.",
       row.destination,
@@ -176,7 +166,7 @@ function validateLinkRow(
   if (row.state === "planned") {
     return destMissing && tempMissing
       ? null
-      : fail(
+      : revertValidationFail(
           "DOMAIN_MIGRATION_REVERT_CONFLICT",
           `Planned link row was modified externally: ${row.destination}`,
           activeDest,
@@ -185,7 +175,7 @@ function validateLinkRow(
   if (row.state === "done") {
     return destMatches && tempMissing
       ? null
-      : fail(
+      : revertValidationFail(
           "DOMAIN_MIGRATION_REVERT_CONFLICT",
           `Installed link changed since apply: ${row.destination}`,
           activeDest,
@@ -197,7 +187,7 @@ function validateLinkRow(
     (destMatches && tempMissing);
   return validStarted
     ? null
-    : fail(
+    : revertValidationFail(
         "DOMAIN_MIGRATION_REVERT_CONFLICT",
         `Started link row is outside valid boundaries: ${row.destination}`,
         activeDest,
@@ -228,7 +218,7 @@ function validateMoveLinkRow(
   const origTarget = row.before.linkTarget;
   const rebasedTarget = row.after.linkTarget;
   if (origTarget === null || rebasedTarget === null) {
-    return fail(
+    return revertValidationFail(
       "DOMAIN_MIGRATION_LEDGER_INVALID",
       "move-link row is missing link target.",
       row.destination,
@@ -243,7 +233,7 @@ function validateMoveLinkRow(
   );
   return valid
     ? null
-    : fail(
+    : revertValidationFail(
         "DOMAIN_MIGRATION_REVERT_CONFLICT",
         `Relocated link is outside valid boundaries: ${row.destination}`,
         activeDest,
@@ -270,7 +260,7 @@ function validateMoveRow(
 
   return valid
     ? null
-    : fail(
+    : revertValidationFail(
         "DOMAIN_MIGRATION_REVERT_CONFLICT",
         `Moved entry changed or checkout path reoccupied: ${row.destination}`,
         activeDest,
@@ -286,7 +276,7 @@ function inspectDirectoryPostApply(
 ): RevertValidationFailure | null {
   const fullDir = dir === "" ? homeConfig : join(homeConfig, dir);
   if (!isRealDir(fullDir)) {
-    return fail(
+    return revertValidationFail(
       "DOMAIN_MIGRATION_REVERT_CONFLICT",
       `Created folder changed since apply: ${dir || ".config"}`,
       fullDir,
@@ -296,7 +286,7 @@ function inspectDirectoryPostApply(
     const rel = dir === "" ? name : `${dir}/${name}`;
     if (knownPaths.has(rel)) continue;
     if (!isMissingPath(join(checkoutConfig, rel))) {
-      return fail(
+      return revertValidationFail(
         "DOMAIN_MIGRATION_REVERT_CONFLICT",
         `Post-apply entry collides with checkout: ${rel}`,
         rel,
@@ -304,7 +294,7 @@ function inspectDirectoryPostApply(
     }
     const special = findReachableSpecial(join(homeConfig, rel), homeConfig);
     if (special !== null) {
-      return fail(
+      return revertValidationFail(
         "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT",
         `Post-apply live socket or pipe at ${special}; stop its owner first.`,
         special,
@@ -351,7 +341,7 @@ function validateSingleChildRow(
     return validateMoveLinkRow(row, src, activeDest);
   }
   if (row.action === "move") return validateMoveRow(row, src, activeDest);
-  return fail(
+  return revertValidationFail(
     "DOMAIN_MIGRATION_LEDGER_INVALID",
     `Unsupported config-split action: ${row.action}`,
     row.destination,
@@ -380,64 +370,44 @@ export function validateConfigSplitRevert(
   home: string,
   stateRoot: string,
 ): RevertValidationOutcome {
-  const dirs = findStepLedgerDirs(stateRoot, "config-split");
-  const latestDir = dirs[dirs.length - 1];
-  if (latestDir === undefined) {
-    return fail(
-      "DOMAIN_MIGRATION_NO_LEDGER",
-      "No config-split ledger exists to revert.",
-      stateRoot,
+  const loaded = loadValidatedLedger(stateRoot);
+  if (!loaded.ok) return loaded;
+
+  const homeConfig = resolve(home, ".config");
+  const checkoutConfig = resolve(home, "code", "dotfiles", "config");
+  const rootConfinement = validateRootRowConfinement(
+    loaded.rootRow,
+    homeConfig,
+    checkoutConfig,
+  );
+  if (rootConfinement !== null) return rootConfinement;
+
+  const childRows = loaded.rows.slice(0, -1);
+  for (const row of childRows) {
+    const confinement = validateChildRowConfinement(
+      row,
+      homeConfig,
+      checkoutConfig,
     );
-  }
-  const handle = ledgerHandleForDir(latestDir);
-  if (isLedgerReverted(handle)) {
-    return fail(
-      "DOMAIN_MIGRATION_ALREADY_REVERTED",
-      "The config-split ledger has already been reverted.",
-      handle.dir,
-    );
-  }
-  const rows = readLedgerFile(handle.ledgerPath);
-  if (rows === null || rows.length === 0) {
-    return fail(
-      "DOMAIN_MIGRATION_LEDGER_INVALID",
-      "The config-split ledger is missing or unreadable.",
-      handle.ledgerPath,
-    );
-  }
-  const rootRow = rows[rows.length - 1];
-  if (rootRow === undefined || rootRow.action !== "real-folder") {
-    return fail(
-      "DOMAIN_MIGRATION_LEDGER_INVALID",
-      "The config-split ledger does not end with a real-folder row.",
-      handle.ledgerPath,
-    );
+    if (confinement !== null) return confinement;
   }
 
-  const homeConfig = rootRow.destination;
   const stagingRoot = `${homeConfig}.setup-new`;
   const oldLink = `${homeConfig}.setup-old`;
-  const checkoutConfig =
-    rootRow.before.sourcePath ??
-    (rootRow.before.linkTarget !== null
-      ? resolve(dirname(homeConfig), rootRow.before.linkTarget)
-      : join(home, "code", "dotfiles", "config"));
-
   const rootBoundary = detectRealFolderBoundary(
-    rootRow,
+    loaded.rootRow,
     homeConfig,
     stagingRoot,
     oldLink,
   );
   if (rootBoundary === null) {
-    return fail(
+    return revertValidationFail(
       "DOMAIN_MIGRATION_REVERT_CONFLICT",
       "~/.config is not in a valid state for this config-split ledger.",
       homeConfig,
     );
   }
 
-  const childRows = rows.slice(0, -1);
   const childrenInHomeConfig =
     rootBoundary === "after" || rootBoundary === "new-in-place-old-aside";
   const childRoot = childrenInHomeConfig ? homeConfig : stagingRoot;
@@ -465,17 +435,25 @@ export function validateConfigSplitRevert(
     );
     if (!postApply.ok) return postApply;
     carryPaths = postApply.carryPaths;
+  } else {
+    const stagingError = validateStagingEntries(
+      stagingRoot,
+      homeConfig,
+      childRows,
+      createdDirs,
+    );
+    if (stagingError !== null) return stagingError;
   }
 
   return {
     ok: true,
-    handle,
+    handle: loaded.handle,
     homeConfig,
     stagingRoot,
     oldLink,
     checkoutConfig,
-    rows,
-    rootRow,
+    rows: loaded.rows,
+    rootRow: loaded.rootRow,
     rootBoundary,
     createdDirs,
     carryPaths,

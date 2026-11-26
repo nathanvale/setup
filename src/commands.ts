@@ -6,9 +6,9 @@ import { stateAddon } from "agent-cli-kernel/addons/state";
 import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
-import { createMigrationApplyCommand } from "./migration/split/apply.ts";
+import type { ApplyProgressHook } from "./migration/split/executor.ts";
+import { createMigrationCommand } from "./migration/split/migration.ts";
 import { createMigrationPlanCommand } from "./migration/split/plan.ts";
-import { createMigrationRevertCommand } from "./migration/split/revert.ts";
 import { causes } from "./shared/causes.ts";
 import type { PathValidator } from "./shared/programs.ts";
 
@@ -63,6 +63,7 @@ export type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly platform: string;
+  readonly onMigrationApplyProgress?: ApplyProgressHook;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -182,30 +183,19 @@ export function setupCli(options: SetupCliOptions) {
     validatePath,
   });
 
-  const migrationApply = createMigrationApplyCommand({
+  const migration = createMigrationCommand({
     home: options.home,
     stateRoot: options.stateRoot,
     state,
     validatePath,
-  });
-
-  const migrationRevert = createMigrationRevertCommand({
-    home: options.home,
-    stateRoot: options.stateRoot,
-    state,
+    ...(options.onMigrationApplyProgress === undefined
+      ? {}
+      : { onProgress: options.onMigrationApplyProgress }),
   });
 
   const contract = contractFor({
     cli: "setup",
-    commands: [
-      status,
-      install,
-      check,
-      plan,
-      migrationPlan,
-      migrationApply,
-      migrationRevert,
-    ],
+    commands: [status, install, check, plan, migrationPlan, migration],
     causes,
     state: state.descriptor,
     installedAddons: ["state", "programs"],

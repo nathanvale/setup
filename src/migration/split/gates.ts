@@ -164,6 +164,63 @@ function checkWholeFolderLink(
   }
 }
 
+function checkFilesystemPreconditions(
+  home: string,
+  stateRoot: string,
+  homeConfig: string,
+  checkoutConfig: string,
+  includeSpecialScan: boolean,
+): { readonly ok: true; readonly rootTarget: string } | ConfigSplitGateFailure {
+  const existingLedgers = findStepLedgerDirs(stateRoot, "config-split");
+  if (existingLedgers.length > 0) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_LEDGER_EXISTS",
+      message: "A config-split ledger already exists.",
+      detail: existingLedgers[0] ?? "",
+    };
+  }
+
+  const linkCheck = checkWholeFolderLink(homeConfig, checkoutConfig);
+  if (!linkCheck.ok) return linkCheck;
+
+  const stagingPath = `${homeConfig}.setup-new`;
+  const oldLinkPath = `${homeConfig}.setup-old`;
+  if (pathExists(stagingPath) || pathExists(oldLinkPath)) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      message: "Leftover config-split staging path exists.",
+      detail: pathExists(stagingPath) ? stagingPath : oldLinkPath,
+    };
+  }
+
+  const homeStat = statSync(home, { bigint: true });
+  const baseStat = statSync(checkoutConfig, { bigint: true });
+  if (homeStat.dev !== baseStat.dev) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_CROSS_DEVICE",
+      message: "HOME and ~/code/dotfiles/config are on different devices.",
+      detail: `${home} != ${checkoutConfig}`,
+    };
+  }
+
+  if (includeSpecialScan) {
+    const special = findReachableSpecial(checkoutConfig, checkoutConfig);
+    if (special !== null) {
+      return {
+        ok: false,
+        causeCode: "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT",
+        message: `Live socket or pipe reachable at ${special}; stop its owner first.`,
+        detail: special,
+      };
+    }
+  }
+
+  return linkCheck;
+}
+
 async function readTrackedConfigPaths(
   checkout: string,
   programs: ProgramsCapability,
@@ -215,50 +272,14 @@ export async function runConfigSplitGates(options: {
   const checkout = join(options.home, "code", "dotfiles");
   const checkoutConfig = join(checkout, "config");
 
-  const existingLedgers = findStepLedgerDirs(options.stateRoot, "config-split");
-  if (existingLedgers.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_MIGRATION_LEDGER_EXISTS",
-      message: "A config-split ledger already exists.",
-      detail: existingLedgers[0] ?? "",
-    };
-  }
-
-  const linkCheck = checkWholeFolderLink(homeConfig, checkoutConfig);
-  if (!linkCheck.ok) return linkCheck;
-
-  const stagingPath = `${homeConfig}.setup-new`;
-  const oldLinkPath = `${homeConfig}.setup-old`;
-  if (pathExists(stagingPath) || pathExists(oldLinkPath)) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
-      message: "Leftover config-split staging path exists.",
-      detail: pathExists(stagingPath) ? stagingPath : oldLinkPath,
-    };
-  }
-
-  const homeStat = statSync(options.home, { bigint: true });
-  const baseStat = statSync(checkoutConfig, { bigint: true });
-  if (homeStat.dev !== baseStat.dev) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_MIGRATION_CROSS_DEVICE",
-      message: "HOME and ~/code/dotfiles/config are on different devices.",
-      detail: `${options.home} != ${checkoutConfig}`,
-    };
-  }
-
-  const special = findReachableSpecial(checkoutConfig, checkoutConfig);
-  if (special !== null) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_MIGRATION_SPECIAL_FILE_PRESENT",
-      message: `Live socket or pipe reachable at ${special}; stop its owner first.`,
-      detail: special,
-    };
-  }
+  const initialCheck = checkFilesystemPreconditions(
+    options.home,
+    options.stateRoot,
+    homeConfig,
+    checkoutConfig,
+    false,
+  );
+  if (!initialCheck.ok) return initialCheck;
 
   const tracked = await readTrackedConfigPaths(
     checkout,
@@ -267,12 +288,21 @@ export async function runConfigSplitGates(options: {
   );
   if (!tracked.ok) return tracked;
 
+  const finalCheck = checkFilesystemPreconditions(
+    options.home,
+    options.stateRoot,
+    homeConfig,
+    checkoutConfig,
+    true,
+  );
+  if (!finalCheck.ok) return finalCheck;
+
   return {
     ok: true,
     checkout,
     checkoutConfig,
     homeConfig,
-    rootTarget: linkCheck.rootTarget,
+    rootTarget: finalCheck.rootTarget,
     trackedSet: tracked.trackedSet,
   };
 }

@@ -1,0 +1,41 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runProcess } from "agent-cli-kernel";
+import { setupCli } from "../../src/commands.ts";
+
+export const migrationApplyPauseWorkerPath = join(
+  import.meta.dir,
+  "migration-apply-pause-worker.ts",
+);
+
+if (import.meta.main) {
+  const targetAction = process.argv[2] ?? "";
+  const home = process.env.HOME ?? "";
+  const stateHome = process.env.XDG_STATE_HOME ?? join(home, ".local", "state");
+  const repoRoot = join(import.meta.dir, "../..");
+
+  let paused = false;
+
+  const { contract, setup } = setupCli({
+    repoRoot,
+    home,
+    stateRoot: join(stateHome, "setup"),
+    platform: process.platform,
+    onMigrationApplyProgress: (event) => {
+      if (
+        !paused &&
+        event.phase === "row-started" &&
+        event.action === targetAction
+      ) {
+        paused = true;
+        process.stdout.write("READY\n");
+        readFileSync(0);
+      }
+    },
+  });
+
+  await runProcess(
+    contract,
+    setup,
+  )(["migration", "apply", "config-split", "--json"]);
+}

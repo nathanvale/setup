@@ -115,10 +115,20 @@ function executeRealFolderRow(
   };
 }
 
+export type ApplyProgressEvent = {
+  readonly phase: "row-started" | "row-done";
+  readonly rowIndex: number;
+  readonly action: LedgerRow["action"];
+  readonly destination: string;
+};
+
+export type ApplyProgressHook = (event: ApplyProgressEvent) => void;
+
 export function executeConfigSplitApply(
   preflight: ConfigSplitPreflight,
   plan: PlannedConfigSplit,
   stateRoot: string,
+  onProgress?: ApplyProgressHook,
 ): ApplyExecutionResult {
   const handle: LedgerHandle = createLedgerDir(stateRoot, "config-split");
   const rows: LedgerRow[] = [...plan.rows];
@@ -137,12 +147,24 @@ export function executeConfigSplitApply(
     if (current === undefined) continue;
     rows[index] = { ...current, state: "started" };
     writeLedgerRows(handle, rows);
+    onProgress?.({
+      phase: "row-started",
+      rowIndex: index,
+      action: current.action,
+      destination: current.destination,
+    });
     try {
       rows[index] =
         current.action === "real-folder"
           ? executeRealFolderRow(current, preflight, stagingRoot)
           : executeChildRow(current, preflight, stagingRoot, mixedModes);
       writeLedgerRows(handle, rows);
+      onProgress?.({
+        phase: "row-done",
+        rowIndex: index,
+        action: current.action,
+        destination: current.destination,
+      });
     } catch (error) {
       return {
         ok: false,

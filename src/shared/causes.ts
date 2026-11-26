@@ -56,18 +56,10 @@ export const causes = {
     outcome: "failed",
     transactionState: "completed",
   },
-  DOMAIN_MIGRATION_APPLY_HELD: handoffRow,
-  DOMAIN_MIGRATION_APPLY_UNRESOLVED: handoffRow,
-  DOMAIN_MIGRATION_APPLY_UNAVAILABLE: handoffRow,
-  DOMAIN_MIGRATION_APPLY_UNCONFIRMED: {
-    ...handoffRow,
-    outcome: "failed",
-    transactionState: "unknown",
-  },
-  DOMAIN_MIGRATION_REVERT_HELD: handoffRow,
-  DOMAIN_MIGRATION_REVERT_UNRESOLVED: handoffRow,
-  DOMAIN_MIGRATION_REVERT_UNAVAILABLE: handoffRow,
-  DOMAIN_MIGRATION_REVERT_UNCONFIRMED: {
+  DOMAIN_MIGRATION_HELD: handoffRow,
+  DOMAIN_MIGRATION_UNRESOLVED: handoffRow,
+  DOMAIN_MIGRATION_UNAVAILABLE: handoffRow,
+  DOMAIN_MIGRATION_UNCONFIRMED: {
     ...handoffRow,
     outcome: "failed",
     transactionState: "unknown",

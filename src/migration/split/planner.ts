@@ -26,53 +26,117 @@ export type PlannedConfigSplit = {
 
 type EntryClassification = "tracked" | "runtime" | "mixed";
 
+function computeRebasedRelativeTarget(
+  src: string,
+  destination: string,
+  rawTarget: string,
+  checkoutConfig: string,
+  homeConfig: string,
+): string {
+  const resolvedTarget = resolve(dirname(src), rawTarget);
+  const relToCheckout = relative(checkoutConfig, resolvedTarget);
+  const insideCheckout =
+    relToCheckout === "" ||
+    (!relToCheckout.startsWith("..") && !isAbsolute(relToCheckout));
+  const postApplyTarget = insideCheckout
+    ? relToCheckout === ""
+      ? homeConfig
+      : join(homeConfig, relToCheckout)
+    : resolvedTarget;
+  const rebased = relative(dirname(destination), postApplyTarget);
+  return rebased === "" ? "." : rebased;
+}
+
+function symlinkNeedsRebase(
+  rel: string,
+  checkoutConfig: string,
+  homeConfig: string,
+): boolean {
+  const src = join(checkoutConfig, rel);
+  const rawTarget = readlinkSync(src);
+  if (isAbsolute(rawTarget)) return false;
+  const destination = join(homeConfig, rel);
+  const rebased = computeRebasedRelativeTarget(
+    src,
+    destination,
+    rawTarget,
+    checkoutConfig,
+    homeConfig,
+  );
+  return rebased !== rawTarget;
+}
+
+type DescendantScanState = {
+  hasTracked: boolean;
+  hasRuntime: boolean;
+  hasRebasedLink: boolean;
+};
+
+function inspectDescendantEntry(
+  child: string,
+  preflight: ConfigSplitPreflight,
+  state: DescendantScanState,
+  stack: string[],
+): void {
+  const rel = relative(preflight.checkoutConfig, child);
+  const stat = lstatSync(child);
+  if (preflight.trackedSet.has(rel)) {
+    state.hasTracked = true;
+    return;
+  }
+  if (stat.isSymbolicLink()) {
+    state.hasRuntime = true;
+    if (
+      symlinkNeedsRebase(rel, preflight.checkoutConfig, preflight.homeConfig)
+    ) {
+      state.hasRebasedLink = true;
+    }
+    return;
+  }
+  if (!stat.isDirectory()) {
+    state.hasRuntime = true;
+    return;
+  }
+  stack.push(child);
+}
+
 function walkDirectoryDescendants(
   dirPath: string,
-  baseDir: string,
-  trackedSet: ReadonlySet<string>,
-): { hasTracked: boolean; hasRuntime: boolean } {
-  let hasTracked = false;
-  let hasRuntime = false;
+  preflight: ConfigSplitPreflight,
+): DescendantScanState {
+  const state: DescendantScanState = {
+    hasTracked: false,
+    hasRuntime: false,
+    hasRebasedLink: false,
+  };
   const stack: string[] = [dirPath];
   while (stack.length > 0) {
     const current = stack.pop();
     if (current === undefined) continue;
     for (const name of readdirSync(current)) {
-      const child = join(current, name);
-      const rel = relative(baseDir, child);
-      const stat = lstatSync(child);
-      if (trackedSet.has(rel)) {
-        hasTracked = true;
-      } else if (stat.isSymbolicLink() || !stat.isDirectory()) {
-        hasRuntime = true;
-      } else {
-        stack.push(child);
-      }
-      if (hasTracked && hasRuntime) {
-        return { hasTracked, hasRuntime };
-      }
+      inspectDescendantEntry(join(current, name), preflight, state, stack);
+      if (state.hasTracked && state.hasRuntime) return state;
     }
   }
-  return { hasTracked, hasRuntime };
+  return state;
 }
 
 function classifyEntry(
   rel: string,
-  checkoutConfig: string,
-  trackedSet: ReadonlySet<string>,
+  preflight: ConfigSplitPreflight,
 ): EntryClassification {
-  if (trackedSet.has(rel)) return "tracked";
-  const full = join(checkoutConfig, rel);
+  if (preflight.trackedSet.has(rel)) return "tracked";
+  const full = join(preflight.checkoutConfig, rel);
   const stat = lstatSync(full);
   if (stat.isSymbolicLink() || !stat.isDirectory()) {
     return "runtime";
   }
-  const { hasTracked, hasRuntime } = walkDirectoryDescendants(
+  const { hasTracked, hasRuntime, hasRebasedLink } = walkDirectoryDescendants(
     full,
-    checkoutConfig,
-    trackedSet,
+    preflight,
   );
   if (hasTracked && hasRuntime) return "mixed";
+  if (!hasTracked && hasRebasedLink) return "mixed";
   return hasTracked ? "tracked" : "runtime";
 }
 
@@ -110,16 +174,23 @@ function buildRuntimeRow(
   if (before.kind === "symlink") {
     const rawTarget = readlinkSync(src);
     if (!isAbsolute(rawTarget)) {
-      const resolvedTarget = resolve(dirname(src), rawTarget);
-      const rebasedTarget = relative(dirname(destination), resolvedTarget);
-      return {
-        step: "config-split",
-        action: "move-link",
+      const rebasedTarget = computeRebasedRelativeTarget(
+        src,
         destination,
-        before,
-        after: plannedSymlinkAfter(rebasedTarget),
-        state: "planned",
-      };
+        rawTarget,
+        preflight.checkoutConfig,
+        preflight.homeConfig,
+      );
+      if (rebasedTarget !== rawTarget) {
+        return {
+          step: "config-split",
+          action: "move-link",
+          destination,
+          before,
+          after: plannedSymlinkAfter(rebasedTarget),
+          state: "planned",
+        };
+      }
     }
   }
   return {
@@ -148,11 +219,7 @@ export function buildConfigSplitPlan(
         : join(preflight.checkoutConfig, relDir);
     for (const name of readdirSync(fullDir).sort()) {
       const rel = relDir === "" ? name : `${relDir}/${name}`;
-      const kind = classifyEntry(
-        rel,
-        preflight.checkoutConfig,
-        preflight.trackedSet,
-      );
+      const kind = classifyEntry(rel, preflight);
       if (kind === "mixed") {
         const mode =
           lstatSync(join(preflight.checkoutConfig, rel)).mode & 0o7777;

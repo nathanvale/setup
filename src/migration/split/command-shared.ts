@@ -28,6 +28,46 @@ export function gateFailureFacts(
   } as const;
 }
 
+export function nonCompletedTransactionResult(
+  action: "apply" | "revert",
+  step: string,
+  outcome:
+    | {
+        readonly kind: "ran";
+        readonly proof: { readonly transactionState: string };
+      }
+    | { readonly kind: string },
+) {
+  if (outcome.kind !== "ran") {
+    const causeCode =
+      outcome.kind === "held-lock"
+        ? ("DOMAIN_MIGRATION_HELD" as const)
+        : outcome.kind === "unresolved-case"
+          ? ("DOMAIN_MIGRATION_UNRESOLVED" as const)
+          : ("DOMAIN_MIGRATION_UNAVAILABLE" as const);
+    return {
+      causeCode,
+      facts: {
+        message: `Migration ${action} did not run: ${outcome.kind}.`,
+        data: null,
+        effects: migrationNothingChanged,
+      },
+    };
+  }
+  if ("proof" in outcome && outcome.proof.transactionState === "unchanged") {
+    const verb = action === "apply" ? "applied" : "reverted";
+    return {
+      causeCode: "DOMAIN_MIGRATION_UNAVAILABLE" as const,
+      facts: {
+        message: `Nothing was ${verb} for ${step}.`,
+        data: null,
+        effects: migrationNothingChanged,
+      },
+    };
+  }
+  return null;
+}
+
 export type ConfigSplitReadOptions = {
   readonly home: string;
   readonly stateRoot: string;

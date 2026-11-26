@@ -37,11 +37,7 @@ import {
   resolveExecutable,
   runDomainProgram,
 } from "../shared/programs.ts";
-import {
-  formatBrewFailureDetails,
-  parseFailedBrewEntries,
-  writeBrewBundleFailureLog,
-} from "./brew-log.ts";
+import { collectBrewFailure, formatBrewFailureDetails } from "./brew-log.ts";
 import type {
   CheckItemResult,
   InstallItemStatus,
@@ -73,6 +69,7 @@ export type ToolsStepOutcome = {
   readonly miseExitCode: number | null;
   readonly timedOutTool: "brew bundle" | "mise install" | null;
   readonly brewLogPath: string | null;
+  readonly brewLogError: string | null;
   readonly failedBrewEntries: readonly string[];
 };
 
@@ -111,21 +108,17 @@ export async function runToolsStep<Effect extends string>(params: {
     );
     const timedOutTool = programTimedOut(brewResult) ? "brew bundle" : null;
     if (!confirmed || brewExitCode !== 0) {
-      const brewLogPath = await writeBrewBundleFailureLog(
+      const failure = await collectBrewFailure(
         params.stateRoot,
         brewResult.stdout,
         brewResult.stderr,
-      );
-      const failedBrewEntries = parseFailedBrewEntries(
-        `${brewResult.stdout}\n${brewResult.stderr}`,
       );
       return {
         confirmed,
         brewExitCode,
         miseExitCode,
         timedOutTool,
-        brewLogPath,
-        failedBrewEntries,
+        ...failure,
       };
     }
   }
@@ -151,6 +144,7 @@ export async function runToolsStep<Effect extends string>(params: {
       miseExitCode,
       timedOutTool,
       brewLogPath: null,
+      brewLogError: null,
       failedBrewEntries: [],
     };
   }
@@ -160,6 +154,7 @@ export async function runToolsStep<Effect extends string>(params: {
     miseExitCode,
     timedOutTool: null,
     brewLogPath: null,
+    brewLogError: null,
     failedBrewEntries: [],
   };
 }

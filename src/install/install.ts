@@ -284,6 +284,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         miseExitCode: null,
         timedOutTool: null,
         brewLogPath: null,
+        brewLogError: null,
         failedBrewEntries: [],
       };
       const appliedItems: InstallItemResult[] = [];

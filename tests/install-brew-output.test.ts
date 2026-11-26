@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -7,6 +8,8 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
@@ -263,6 +266,205 @@ describe("setup install brew bundle output logging (#16)", () => {
       );
       expect(checkedAfter.exitCode).toBe(0);
       expect(listBrewLogs(stateHome)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses symlinked logs folder without modifying target and preserves brew failure details", () => {
+    const root = testFolder("install-brew-log-symlink-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      const stateRoot = join(stateHome, "setup");
+      const targetDir = join(root, "outside-target");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateRoot, { recursive: true });
+      mkdirSync(targetDir, { recursive: true });
+      chmodSync(targetDir, 0o755);
+      const sentinelPath = join(targetDir, "keep.txt");
+      writeFileSync(sentinelPath, "untouched\n", "utf8");
+      symlinkSync(targetDir, join(stateRoot, "logs"));
+
+      const { binDir } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+        STUB_BREW_FAIL: "1",
+        STUB_BREW_STDOUT: [
+          "Installing ripgrep has failed!",
+          "Installing ghostty has failed!",
+        ].join("\n"),
+      };
+
+      const failed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(failed.exitCode).toBe(3);
+      expect(failed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+        },
+      });
+
+      expect(statSync(targetDir).mode & 0o777).toBe(0o755);
+      expect(readdirSync(targetDir)).toEqual(["keep.txt"]);
+      expect(readFileSync(sentinelPath, "utf8")).toBe("untouched\n");
+
+      const message = readEnvelopeMessage(failed.parsed);
+      expect(message).toContain("brew bundle");
+      expect(message).toContain("exit 1");
+      expect(message).toContain("Failed Brewfile entries: ripgrep, ghostty.");
+      expect(message).toContain("Could not save output log");
+      expect(message).toContain("symlink");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves brew failure details when logs path is a regular file", () => {
+    const root = testFolder("install-brew-log-file-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      const stateRoot = join(stateHome, "setup");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateRoot, { recursive: true });
+      const logsPath = join(stateRoot, "logs");
+      writeFileSync(logsPath, "not a folder\n", "utf8");
+
+      const { binDir } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+        STUB_BREW_FAIL: "1",
+        STUB_BREW_STDOUT: "Installing ripgrep has failed!\n",
+      };
+
+      const failed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(failed.exitCode).toBe(3);
+      expect(failed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+        },
+      });
+
+      expect(lstatSync(logsPath).isFile()).toBe(true);
+      expect(readFileSync(logsPath, "utf8")).toBe("not a folder\n");
+
+      const message = readEnvelopeMessage(failed.parsed);
+      expect(message).toContain("brew bundle");
+      expect(message).toContain("exit 1");
+      expect(message).toContain("Failed Brewfile entries: ripgrep.");
+      expect(message).toContain("Could not save output log");
+      expect(message).toContain("not a directory");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("preserves brew failure details when logs path is a dangling symlink", () => {
+    const root = testFolder("install-brew-log-dangling-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      const stateRoot = join(stateHome, "setup");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateRoot, { recursive: true });
+      const missingTarget = join(root, "missing-target");
+      const logsPath = join(stateRoot, "logs");
+      symlinkSync(missingTarget, logsPath);
+
+      const { binDir } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+        STUB_BREW_FAIL: "1",
+        STUB_BREW_STDOUT: "Installing ghostty has failed!\n",
+      };
+
+      const failed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(failed.exitCode).toBe(3);
+      expect(failed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+        },
+      });
+
+      expect(lstatSync(logsPath).isSymbolicLink()).toBe(true);
+      expect(existsSync(missingTarget)).toBe(false);
+
+      const message = readEnvelopeMessage(failed.parsed);
+      expect(message).toContain("brew bundle");
+      expect(message).toContain("exit 1");
+      expect(message).toContain("Failed Brewfile entries: ghostty.");
+      expect(message).toContain("Could not save output log");
+      expect(message).toContain("symlink");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps existing 0755 logs folder mode unchanged when writing brew failure log", () => {
+    const root = testFolder("install-brew-log-existing-mode-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      const logsDir = join(stateHome, "setup", "logs");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(logsDir, { recursive: true });
+      chmodSync(logsDir, 0o755);
+
+      const { binDir } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+        STUB_BREW_FAIL: "1",
+        STUB_BREW_STDOUT: "Installing ripgrep has failed!\n",
+      };
+
+      const failed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(failed.exitCode).toBe(3);
+      expect(failed.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.install",
+          outcome: "failed",
+          causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+        },
+      });
+
+      expect(statSync(logsDir).mode & 0o777).toBe(0o755);
+      const logPath = expectSingleBrewLog(stateHome);
+      expect(lstatSync(logPath).mode & 0o777).toBe(0o600);
+      expect(readFileSync(logPath, "utf8")).toContain(
+        "Installing ripgrep has failed!",
+      );
+
+      const message = readEnvelopeMessage(failed.parsed);
+      expect(message).toContain("brew bundle");
+      expect(message).toContain("exit 1");
+      expect(message).toContain(logPath);
+      expect(message).toContain("Failed Brewfile entries: ripgrep.");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

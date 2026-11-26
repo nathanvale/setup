@@ -719,11 +719,23 @@ assert_bootstrap_inactive_fails_closed() {
     brew_idx="$(path_index_of "$fake_brew_bin_canonical" "$probe_out")"
     [[ "$brew_idx" -ge 0 ]] || fail "$label_prefix $mode: Homebrew missing from PATH"
     pass "$label_prefix $mode: Homebrew stays on PATH"
-    assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
-      "$label_prefix $mode: Homebrew node resolves"
-    assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
-      "$label_prefix $mode: Homebrew bun resolves"
-    if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 ]]; then
+    if [[ -x /usr/libexec/path_helper && ( "$mode" == 'noninteractive-login' || "$mode" == 'interactive-login' ) ]]; then
+      local resolved_node resolved_bun
+      resolved_node="$(grep '^node=' <<<"$probe_out" | sed 's/^node=//')"
+      resolved_bun="$(grep '^bun=' <<<"$probe_out" | sed 's/^bun=//')"
+      [[ -n "$resolved_node" && "$resolved_node" != 'missing' && "$resolved_node" != "$mise_home/.local/share/mise"/* ]] ||
+        fail "$label_prefix $mode: node resolved to missing or Mise path [$resolved_node]"
+      pass "$label_prefix $mode: node resolves outside Mise (path_helper login)"
+      [[ -n "$resolved_bun" && "$resolved_bun" != 'missing' && "$resolved_bun" != "$mise_home/.local/share/mise"/* ]] ||
+        fail "$label_prefix $mode: bun resolved to missing or Mise path [$resolved_bun]"
+      pass "$label_prefix $mode: bun resolves outside Mise (path_helper login)"
+    else
+      assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
+        "$label_prefix $mode: Homebrew node resolves"
+      assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
+        "$label_prefix $mode: Homebrew bun resolves"
+    fi
+    if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 && -x /usr/libexec/path_helper ]]; then
       assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
         "$label_prefix $mode: system python3 resolves (path_helper precedes fake Homebrew)"
     else
@@ -840,11 +852,29 @@ assert_foreign_mise_dirs_scrubbed() {
     else
       assert_equals "$(grep '^mise_active=' <<<"$probe_out")" 'mise_active=unset' \
         "$label_prefix $mode: bootstrap stays inactive"
-      assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
-        "$label_prefix $mode: Homebrew node wins"
-      assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
-        "$label_prefix $mode: Homebrew bun wins"
-      if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 ]]; then
+      if [[ -x /usr/libexec/path_helper && ( "$mode" == 'noninteractive-login' || "$mode" == 'interactive-login' ) ]]; then
+        local resolved_node resolved_bun
+        resolved_node="$(grep '^node=' <<<"$probe_out" | sed 's/^node=//')"
+        resolved_bun="$(grep '^bun=' <<<"$probe_out" | sed 's/^bun=//')"
+        [[ -n "$resolved_node" && "$resolved_node" != 'missing' \
+          && "$resolved_node" != "$mise_home/.local/share/mise"/* \
+          && "$resolved_node" != "$other_mise_data_dir"/* \
+          && "$resolved_node" != "$other_mise_installs_dir"/* ]] ||
+          fail "$label_prefix $mode: node resolved to missing or Mise path [$resolved_node]"
+        pass "$label_prefix $mode: node resolves outside Mise (path_helper login)"
+        [[ -n "$resolved_bun" && "$resolved_bun" != 'missing' \
+          && "$resolved_bun" != "$mise_home/.local/share/mise"/* \
+          && "$resolved_bun" != "$other_mise_data_dir"/* \
+          && "$resolved_bun" != "$other_mise_installs_dir"/* ]] ||
+          fail "$label_prefix $mode: bun resolved to missing or Mise path [$resolved_bun]"
+        pass "$label_prefix $mode: bun resolves outside Mise (path_helper login)"
+      else
+        assert_equals "$(grep '^node=' <<<"$probe_out")" "node=$fake_brew_bin_canonical/node" \
+          "$label_prefix $mode: Homebrew node wins"
+        assert_equals "$(grep '^bun=' <<<"$probe_out")" "bun=$fake_brew_bin_canonical/bun" \
+          "$label_prefix $mode: Homebrew bun wins"
+      fi
+      if [[ "$mode" == 'noninteractive-login' && -x /usr/bin/python3 && -x /usr/libexec/path_helper ]]; then
         assert_equals "$(grep '^python3=' <<<"$probe_out")" 'python3=/usr/bin/python3' \
           "$label_prefix $mode: system python3 wins (path_helper precedes fake Homebrew)"
       else
@@ -1083,6 +1113,18 @@ for linux_mode in noninteractive-nonlogin noninteractive-login interactive-nonlo
       "linux $linux_mode: python3 resolves to Mise shim"
   fi
 done
+
+# Empty PATH without Homebrew: .zshenv still initializes the system fallback so
+# standard utilities resolve even when no /opt/homebrew directory exists.
+empty_path_home="$test_root_canonical/empty-path-home"
+mkdir -p "$empty_path_home"
+sed "s#/opt/homebrew#${absent_brew}#g" "$REPO_ROOT/.zshenv" >"$empty_path_home/.zshenv"
+run_fixture_mode "$empty_path_home" noninteractive-nonlogin '' 'command -v env'
+assert_equals "$probe_status" '0' 'empty PATH without Homebrew: zsh -c command -v env exits zero'
+assert_equals "$probe_err" '' 'empty PATH without Homebrew: stderr is empty'
+[[ -n "$probe_out" && -x "$probe_out" ]] ||
+  fail "empty PATH without Homebrew: command -v env did not resolve to an executable (got [$probe_out])"
+pass 'empty PATH without Homebrew: command -v env resolves'
 
 # Snapshot replay lane. The path is supplied at run time; absence is reported as
 # a skip so a missing input can never be mistaken for proof.

@@ -1,7 +1,12 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
-import { causes } from "../shared/causes.ts";
+import {
+  causes,
+  handoffGuidance,
+  nothingChanged,
+  stationWords,
+} from "../shared/causes.ts";
 import {
   inspectProfileState,
   loadProfilePlan,
@@ -30,25 +35,6 @@ import {
   unconfirmedInstallMessage,
 } from "./steps.ts";
 
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
-} as const;
-
-const nothingChanged = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
-
-const statusStep = {
-  kind: "command",
-  command: "setup.status",
-  args: [],
-} as const;
-
 const unresolvedRepair =
   "Run setup status to inspect unfinished setup operations, check the affected tools and files by hand, then run setup install again.";
 
@@ -66,16 +52,6 @@ export type InstallCommandOptions = {
   readonly validatePath: PathValidator;
   readonly toolsTimeoutMilliseconds?: number;
 };
-
-function handoffGuidance(reason: string) {
-  return {
-    handoff: {
-      owner: "human",
-      reason,
-      inspect: [statusStep],
-    },
-  } as const;
-}
 
 export function createInstallCommand(options: InstallCommandOptions) {
   return changing({

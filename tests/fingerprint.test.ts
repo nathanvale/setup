@@ -436,3 +436,40 @@ test("scan-log allowance rejects a file replaced by rename", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("marks SSH keys, certificate files, and .ssh or .gnupg paths as secret without hashing", () => {
+  const root = testFolder("fingerprint-ssh-cert-");
+  const rsaKey = join(root, "id_rsa");
+  const pemFile = join(root, "a.pem");
+  writeFileSync(rsaKey, "PRIVATE KEY MATERIAL\n");
+  writeFileSync(pemFile, "CERT MATERIAL\n");
+  chmodSync(rsaKey, 0o000);
+  chmodSync(pemFile, 0o000);
+  try {
+    expect(secretPathPattern.test(".ssh/config")).toBe(true);
+    expect(secretPathPattern.test(".ssh/id_ed25519")).toBe(true);
+    expect(secretPathPattern.test(".gnupg/secring.gpg")).toBe(true);
+    expect(secretPathPattern.test("id_rsa")).toBe(true);
+    expect(secretPathPattern.test("keys/id_ed25519")).toBe(true);
+    expect(secretPathPattern.test("cert.pem")).toBe(true);
+    expect(secretPathPattern.test("server.key")).toBe(true);
+    expect(secretPathPattern.test("bundle.p12")).toBe(true);
+    expect(secretPathPattern.test("bundle.pfx")).toBe(true);
+    expect(secretPathPattern.test("app.keystore")).toBe(true);
+    expect(secretPathPattern.test("vault.kdbx")).toBe(true);
+    expect(secretPathPattern.test(".claude/rules/keynotes.md")).toBe(false);
+    expect(secretPathPattern.test("code/dotfiles-private/x")).toBe(false);
+
+    const snapshot = captureFingerprint(root);
+    const rsaEntry = snapshot.entries.get("id_rsa");
+    const pemEntry = snapshot.entries.get("a.pem");
+    expect(rsaEntry?.secret).toBe(true);
+    expect(rsaEntry?.sha256).toBeNull();
+    expect(pemEntry?.secret).toBe(true);
+    expect(pemEntry?.sha256).toBeNull();
+  } finally {
+    chmodSync(rsaKey, 0o600);
+    chmodSync(pemFile, 0o600);
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { runSetupCli } from "./support/install-fixture.ts";
 import {
   countHookCommand,
@@ -17,7 +17,10 @@ import { loadOwnedKeySpecs } from "../src/shared/owned-keys.ts";
 
 setDefaultTimeout(30_000);
 
+const repoRoot = join(import.meta.dir, "..");
 const ownedGitSafetyCommand =
+  'CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
+const previousBareBunGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow bun run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
 const oldGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow bun run "$HOME/.claude/hooks/git/git-safety.ts"';
@@ -213,6 +216,107 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
         { harness: "claude", source: "owned-key/bad.json" },
       ]);
       expect(loaded.ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("wired git-safety command includes bare-bun command in replaces and refuses git push --force origin main with PATH=/usr/bin:/bin", () => {
+    const loaded = loadOwnedKeySpecs(repoRoot, [
+      { harness: "claude", source: "owned-key/claude-settings.json" },
+      { harness: "codex", source: "owned-key/codex-hooks.json" },
+    ]);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    for (const spec of loaded.specs) {
+      const preTool = spec.hooks.find((hook) => hook.event === "PreToolUse");
+      expect(preTool?.command).toBe(ownedGitSafetyCommand);
+      expect(preTool?.replaces).toContain(previousBareBunGitSafetyCommand);
+    }
+
+    const root = testFolder("owned-git-safety-min-path-");
+    try {
+      const { home, env } = makeOwnedKeyFixtureEnv(root);
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(installed.exitCode).toBe(0);
+
+      mkdirSync(join(home, "code"), { recursive: true });
+      symlinkSync(repoRoot, join(home, "code", "setup"));
+      const miseBunBinDir = join(
+        home,
+        ".local",
+        "share",
+        "mise",
+        "installs",
+        "bun",
+        "1.4.4",
+        "bin",
+      );
+      mkdirSync(miseBunBinDir, { recursive: true });
+      symlinkSync(process.execPath, join(miseBunBinDir, "bun"));
+
+      const minimalPath = `${join(sep, "usr", "bin")}:${join(sep, "bin")}`;
+      const miseBin = Bun.which("mise");
+      if (miseBin !== null) {
+        const reshim = Bun.spawnSync([miseBin, "reshim"], {
+          cwd: root,
+          env: { HOME: home, PATH: minimalPath },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        });
+        expect(reshim.exitCode).toBe(0);
+      } else {
+        const shimsDir = join(home, ".local", "share", "mise", "shims");
+        mkdirSync(shimsDir, { recursive: true });
+        symlinkSync(process.execPath, join(shimsDir, "bun"));
+      }
+
+      const claudeDoc = readJsonObject(join(home, ".claude", "settings.json"));
+      const hooks: unknown = Reflect.get(claudeDoc, "hooks");
+      const preToolGroups: unknown =
+        typeof hooks === "object" && hooks !== null
+          ? Reflect.get(hooks, "PreToolUse")
+          : undefined;
+      const firstGroup: unknown = Array.isArray(preToolGroups)
+        ? preToolGroups[0]
+        : undefined;
+      const groupHooks: unknown =
+        typeof firstGroup === "object" && firstGroup !== null
+          ? Reflect.get(firstGroup, "hooks")
+          : undefined;
+      const firstHook: unknown = Array.isArray(groupHooks)
+        ? groupHooks[0]
+        : undefined;
+      const wiredCommand: unknown =
+        typeof firstHook === "object" && firstHook !== null
+          ? Reflect.get(firstHook, "command")
+          : undefined;
+      expect(typeof wiredCommand).toBe("string");
+      if (typeof wiredCommand !== "string") return;
+
+      const payload = JSON.stringify({
+        tool_name: "Bash",
+        tool_input: { command: "git push --force origin main" },
+      });
+      const shBin = join(sep, "bin", "sh");
+      for (const pathValue of [minimalPath, ""]) {
+        const denied = Bun.spawnSync([shBin, "-c", wiredCommand], {
+          cwd: root,
+          env: { HOME: home, PATH: pathValue },
+          stdin: Buffer.from(payload),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        });
+        expect(denied.exitCode).toBe(2);
+        expect(
+          `${denied.stdout.toString()}\n${denied.stderr.toString()}`,
+        ).toContain("deny");
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -19,6 +19,7 @@ import {
   makeInstallStubBin,
   runSetupCli,
   seedPointerTargets,
+  seedResultsOf,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -130,15 +131,13 @@ describe("copy-when-missing seeds (MAG-227)", () => {
               "pointers",
               "owned-keys",
             ],
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "missing",
-              },
-            ],
           },
         },
+      });
+      expect(seedResultsOf(planned.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "missing",
       });
 
       const installed = runSetupCli(
@@ -152,17 +151,13 @@ describe("copy-when-missing seeds (MAG-227)", () => {
       expect(installed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "created",
-                changed: true,
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(installed.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "created",
+        changed: true,
       });
 
       expect(lstatSync(join(home, ".local")).mode & 0o777).toBe(0o700);
@@ -218,16 +213,12 @@ describe("copy-when-missing seeds (MAG-227)", () => {
         result: {
           commandIdentity: "setup.check",
           causeCode: "SUCCESS_UNCHANGED",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "present",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(checked.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "present",
       });
 
       const secondInstall = runSetupCli(
@@ -243,16 +234,14 @@ describe("copy-when-missing seeds (MAG-227)", () => {
           commandIdentity: "setup.install",
           data: {
             changedCount: 0,
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "present",
-                changed: false,
-              },
-            ],
           },
         },
+      });
+      expect(seedResultsOf(secondInstall.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "present",
+        changed: false,
       });
       expect(readFileSync(liveSettingsPath, "utf8")).toBe(editedContent);
     } finally {
@@ -280,17 +269,13 @@ describe("copy-when-missing seeds (MAG-227)", () => {
       expect(installed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
-          data: {
-            seeds: [
-              {
-                destination: existingDir,
-                source: "config/superwhisper",
-                status: "present",
-                changed: false,
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(installed.parsed)).toContainEqual({
+        destination: existingDir,
+        source: "config/superwhisper",
+        status: "present",
+        changed: false,
       });
       expect(collectRelativeFiles(existingDir)).toEqual(["custom.json"]);
       expect(readFileSync(customFile, "utf8")).toBe('{"mine":1}\n');
@@ -334,16 +319,12 @@ describe("copy-when-missing seeds (MAG-227)", () => {
       expect(checked.parsed).toMatchObject({
         result: {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "linked",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(checked.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "linked",
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -384,16 +365,12 @@ describe("copy-when-missing seeds (MAG-227)", () => {
       expect(checked.parsed).toMatchObject({
         result: {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "linked",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(checked.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "linked",
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -420,10 +397,22 @@ describe("copy-when-missing seeds (MAG-227)", () => {
         result: {
           commandIdentity: "setup.install",
           data: {
-            seeds: [],
+            seeds: [
+              {
+                destination: join(home, ".config", "qmd", "index.yml"),
+                source: "config/qmd/index.yml",
+                status: "created",
+                changed: true,
+              },
+            ],
           },
         },
       });
+      expect(
+        existsSync(
+          join(home, ".local", "state", "gogcli", "config", "config.json"),
+        ),
+      ).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -334,20 +334,25 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
     const root = testFolder("backup-linked-ancestor-");
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
-      const outsideConfig = join(root, "outside-config");
-      mkdirSync(outsideConfig, { recursive: true });
-      const originalContent = "# custom git file under linked .config\n";
-      const outsideGitFile = join(outsideConfig, "git");
-      writeFileSync(outsideGitFile, originalContent, { mode: 0o640 });
-      chmodSync(outsideGitFile, 0o640);
-      symlinkSync(outsideConfig, join(home, ".config"));
+      const outsideLaunchAgents = join(root, "outside-launch-agents");
+      mkdirSync(outsideLaunchAgents, { recursive: true });
+      const originalContent =
+        "<!-- custom plist under linked LaunchAgents -->\n";
+      const outsidePlistFile = join(
+        outsideLaunchAgents,
+        "com.nathanvale.herdr-gui-server.plist",
+      );
+      writeFileSync(outsidePlistFile, originalContent, { mode: 0o640 });
+      chmodSync(outsidePlistFile, 0o640);
+      mkdirSync(join(home, "Library"), { recursive: true });
+      symlinkSync(outsideLaunchAgents, join(home, "Library", "LaunchAgents"));
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
-      const beforeOutside = captureFingerprint(outsideConfig);
+      const beforeOutside = captureFingerprint(outsideLaunchAgents);
 
       const planned = runSetupCli(
-        ["plan", "--profile", "shell", "--json"],
+        ["plan", "--profile", "desktop", "--json"],
         env,
       );
       expect({ exitCode: planned.exitCode, stderr: planned.stderr }).toEqual({
@@ -365,7 +370,7 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
       });
 
       const installed = runSetupCli(
-        ["install", "--profile", "shell", "--backup", "--json"],
+        ["install", "--profile", "desktop", "--backup", "--json"],
         env,
       );
       expect(installed.exitCode).toBe(3);
@@ -376,10 +381,10 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
         },
       });
 
-      expect(lstatSync(outsideGitFile).isFile()).toBe(true);
-      expect(lstatSync(outsideGitFile).isSymbolicLink()).toBe(false);
-      expect(readFileSync(outsideGitFile, "utf8")).toBe(originalContent);
-      expect(lstatSync(outsideGitFile).mode & 0o777).toBe(0o640);
+      expect(lstatSync(outsidePlistFile).isFile()).toBe(true);
+      expect(lstatSync(outsidePlistFile).isSymbolicLink()).toBe(false);
+      expect(readFileSync(outsidePlistFile, "utf8")).toBe(originalContent);
+      expect(lstatSync(outsidePlistFile).mode & 0o777).toBe(0o640);
       expect(
         listBackupRuns(
           join(home, ".local", "share", "my-agent-dojo", "setup", "backups"),
@@ -392,8 +397,10 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
         compareFingerprints(beforeState, captureFingerprint(stateHome)).equal,
       ).toBe(true);
       expect(
-        compareFingerprints(beforeOutside, captureFingerprint(outsideConfig))
-          .equal,
+        compareFingerprints(
+          beforeOutside,
+          captureFingerprint(outsideLaunchAgents),
+        ).equal,
       ).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });

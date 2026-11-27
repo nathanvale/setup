@@ -118,6 +118,13 @@ export function runSetupCli(
   };
 }
 
+export function seedResultsOf(parsed: unknown): readonly unknown[] {
+  const result: unknown = Reflect.get(Object(parsed), "result");
+  const data: unknown = Reflect.get(Object(result), "data");
+  const seeds: unknown = Reflect.get(Object(data), "seeds");
+  return Array.isArray(seeds) ? seeds : [];
+}
+
 export function seedPointerTargets(home: string): void {
   const agentHome = join(home, "code", "agent-home");
   const wikiPersonal = join(home, "code", "wiki-personal");

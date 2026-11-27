@@ -18,7 +18,11 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
+import {
+  makeInstallStubBin,
+  runSetupCli,
+  seedResultsOf,
+} from "./support/install-fixture.ts";
 import { seedPublishPauseWorkerPath } from "./support/seed-publish-pause-worker.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -137,16 +141,12 @@ function expectSeedEnvelope(
   expect(parsed).toMatchObject({
     result: {
       commandIdentity,
-      data: {
-        seeds: [
-          {
-            destination,
-            source: "config/superwhisper",
-            ...seed,
-          },
-        ],
-      },
     },
+  });
+  expect(seedResultsOf(parsed)).toContainEqual({
+    destination,
+    source: "config/superwhisper",
+    ...seed,
   });
 }
 

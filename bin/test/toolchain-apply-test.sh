@@ -617,10 +617,13 @@ source_refusal() {
   assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" "$label never reaches Mise lock or install"
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 }
+malformed_source_line=$(( $(wc -l <"$TEST_ROOT/source.lock-refusal") + 1 ))
 { cat "$TEST_ROOT/source.lock-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 18: unterminated string' 'malformed Mise source TOML'
+source_refusal "mise_source_toml_invalid: line $malformed_source_line: unterminated string" 'malformed Mise source TOML'
+node_pin_line="$(grep -n -m 1 '^node = "26\.9\.1"$' "$TEST_ROOT/source.lock-refusal" | cut -d: -f1)"
+duplicate_node_line=$((node_pin_line + 1))
 awk '{ print } /^node = "26\.9\.1"$/ { print }' "$TEST_ROOT/source.lock-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 4: duplicate key' 'duplicate Node request key'
+source_refusal "mise_source_toml_invalid: line $duplicate_node_line: duplicate key" 'duplicate Node request key'
 grep -v '^node = ' "$TEST_ROOT/source.lock-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
 : >"$LEDGER"
 missing_node_refusal="$(run_cli update --apply --json)"

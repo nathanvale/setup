@@ -11,7 +11,7 @@ import { testFolder } from "./support/test-folder.ts";
 import {
   probeZshNicePermission,
   probeZshSystemPath,
-  shouldSkipZshHostLayout,
+  zshHostLayoutSkipReason,
   type ZshHostLayoutOptions,
 } from "./support/zsh-host-layout-probe.ts";
 
@@ -172,7 +172,7 @@ function runGatedShellTest(
   timeoutMs: number,
   options?: ZshHostLayoutOptions,
 ): "skipped" | "passed" {
-  const hostLayoutSkip = shouldSkipZshHostLayout(name, options);
+  const hostLayoutSkip = zshHostLayoutSkipReason(name, options);
   if (hostLayoutSkip !== null) return "skipped";
   runShellTestScript(name, scriptPath, timeoutMs);
   return "passed";
@@ -239,7 +239,7 @@ describe("needs-zsh-host-layout gate", () => {
     const niceReason = "nice(5) refused in this environment";
 
     expect(() =>
-      shouldSkipZshHostLayout("zsh-startup-silence-test.sh", {
+      zshHostLayoutSkipReason("zsh-startup-silence-test.sh", {
         probeSystemPath: () => pathReason,
         probeNicePermission: () => null,
         env: { CI: "true" },
@@ -248,7 +248,7 @@ describe("needs-zsh-host-layout gate", () => {
     ).toThrow("needs-zsh-host-layout");
 
     expect(() =>
-      shouldSkipZshHostLayout("zsh-effective-behavior-test.sh", {
+      zshHostLayoutSkipReason("zsh-effective-behavior-test.sh", {
         probeSystemPath: () => null,
         probeNicePermission: () => niceReason,
         env: { CI: "true" },
@@ -375,7 +375,7 @@ describe("needs-zsh-host-layout gate", () => {
 
   test("ignores unrelated shell test names without running probes", () => {
     let called = false;
-    const result = shouldSkipZshHostLayout("ghh-test.sh", {
+    const result = zshHostLayoutSkipReason("ghh-test.sh", {
       probeSystemPath: () => {
         called = true;
         return "unexpected";
@@ -422,7 +422,7 @@ describe("kept dotfiles shell tests", () => {
       test.skip(`${name} (skipped: ${reason})`, () => {});
       continue;
     }
-    const hostLayoutSkip = shouldSkipZshHostLayout(name);
+    const hostLayoutSkip = zshHostLayoutSkipReason(name);
     if (hostLayoutSkip !== null) {
       test.skip(`${name} (skipped: ${hostLayoutSkip})`, () => {});
       continue;

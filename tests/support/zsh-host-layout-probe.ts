@@ -123,7 +123,7 @@ function missingHostLayoutReason(
   return null;
 }
 
-export function shouldSkipZshHostLayout(
+export function zshHostLayoutSkipReason(
   testName: string,
   options: ZshHostLayoutOptions = {},
 ): string | null {

@@ -40,8 +40,8 @@ function escapeDoubleQuotedShellArg(value: string): string {
 }
 
 function formatBackupRepairCommand(repoRoot: string, profile: Profile): string {
-  const cliPath = escapeDoubleQuotedShellArg(join(repoRoot, "src", "cli.ts"));
-  return `"$HOME/.local/bin/mise" exec -- bun run "${cliPath}" install --profile ${profile} --backup`;
+  const escapedRepoRoot = escapeDoubleQuotedShellArg(repoRoot);
+  return `cd "${escapedRepoRoot}" && PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts install --profile ${profile} --backup`;
 }
 
 function formatConflictRefusalMessage(params: {

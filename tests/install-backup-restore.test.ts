@@ -9,7 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   gitconfigContent,
   listBackupRuns,
@@ -82,10 +82,85 @@ describe("setup install --backup and setup restore (issue 15)", () => {
 
       const humanRefused = runSetupCli(["install", "--profile", "shell"], env);
       expect(humanRefused.exitCode).toBe(3);
-      const expectedRepair = `"$HOME/.local/bin/mise" exec -- bun run "${join(repoRoot, "src", "cli.ts")}" install --profile shell --backup`;
+      const expectedRepair = `cd "${repoRoot}" && PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts install --profile shell --backup`;
       expect(`${humanRefused.stdout}\n${humanRefused.stderr}`).toContain(
         expectedRepair,
       );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("running the printed --backup repair command verbatim from HOME with minimal PATH backs up conflicting files and completes install", () => {
+    const root = testFolder("backup-repair-verbatim-");
+    try {
+      const { home, stateHome, env } = makeBackupTestFixture(root);
+      const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+      const localBinDir = join(home, ".local", "bin");
+      mkdirSync(localBinDir, { recursive: true });
+      const fakeMisePath = join(localBinDir, "mise");
+      writeFileSync(
+        fakeMisePath,
+        `#!/bin/sh
+if [ "$1" = "exec" ] && [ "$2" = "--" ] && [ "$3" = "bun" ]; then
+  if [ ! -f "$PWD/mise.toml" ]; then
+    printf 'mise ERROR "bun" could not exec process: mise.toml not in scope\\n' >&2
+    exit 1
+  fi
+  shift 3
+  exec "${process.execPath}" "$@"
+fi
+exit 0
+`,
+      );
+      chmodSync(fakeMisePath, 0o755);
+
+      const refused = runSetupCli(["install", "--profile", "shell"], env);
+      expect(refused.exitCode).toBe(3);
+      const combined = `${refused.stdout}\n${refused.stderr}`;
+      const match =
+        /Run (.+?) to back up conflicting regular files before linking\./.exec(
+          combined,
+        );
+      expect(match?.[1]).toBeDefined();
+      const printedCommand = match?.[1] ?? "";
+
+      const shBin = join(sep, "bin", "sh");
+      const minimalPath = `${join(sep, "usr", "bin")}:${join(sep, "bin")}`;
+      const repairRun = Bun.spawnSync([shBin, "-c", printedCommand], {
+        cwd: home,
+        env: {
+          HOME: home,
+          PATH: minimalPath,
+          XDG_STATE_HOME: stateHome,
+          BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 20_000,
+      });
+
+      expect({
+        exitCode: repairRun.exitCode,
+        stderr: repairRun.stderr.toString(),
+      }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(lstatSync(zprofilePath).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(zprofilePath)).toBe(join(repoRoot, ".zprofile"));
+      expect(lstatSync(gitconfigPath).isSymbolicLink()).toBe(true);
+      expect(readlinkSync(gitconfigPath)).toBe(join(repoRoot, ".gitconfig"));
+
+      const backupsRoot = join(
+        home,
+        ".local",
+        "share",
+        "my-agent-dojo",
+        "setup",
+        "backups",
+      );
+      expect(listBackupRuns(backupsRoot)).toHaveLength(1);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

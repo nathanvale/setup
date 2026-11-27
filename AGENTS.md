@@ -11,7 +11,6 @@ Keep domain implementation in separate files and preserve one public application
 Check command: bun run check
 Smoke: bun run start --help
 Source packet: /Users/nathanvale/.local/state/my-agent-dojo/agent-coordination/super-coordinator/research/dotfiles-untangle/PLAN.md
-Template source: c300ddfa58311700af355d2829f8854924d4e626
 
 ## Comments
 

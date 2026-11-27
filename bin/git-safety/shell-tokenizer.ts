@@ -122,12 +122,33 @@ function tryStartCommandOrParamExpansion(
 	return false
 }
 
+function isGroupingBraceBoundary(ch: string | undefined): boolean {
+	return (
+		ch === undefined ||
+		/\s/.test(ch) ||
+		ch === ';' ||
+		ch === '|' ||
+		ch === '&' ||
+		ch === '(' ||
+		ch === ')'
+	)
+}
+
 function tryConsumeOperator(ctx: LexerContext, ch: string): boolean {
 	const { command, length } = ctx
-	if (ch === ';') {
-		pushOperatorToken(ctx, ';')
+	if (ch === ';' || ch === '\n' || ch === '(' || ch === ')') {
+		pushOperatorToken(ctx, ch)
 		ctx.i++
 		return true
+	}
+	if (ch === '{' || ch === '}') {
+		const prev = ctx.i > 0 ? command[ctx.i - 1] : undefined
+		const next = ctx.i + 1 < length ? command[ctx.i + 1] : undefined
+		if (isGroupingBraceBoundary(prev) && isGroupingBraceBoundary(next)) {
+			pushOperatorToken(ctx, ch)
+			ctx.i++
+			return true
+		}
 	}
 	if (ch === '&' && ctx.i + 1 < length && command[ctx.i + 1] === '&') {
 		pushOperatorToken(ctx, '&&')
@@ -557,6 +578,19 @@ export function tokenizeShell(command: string): TokenizeResult {
 	return { tokens: ctx.tokens, unbalanced }
 }
 
+const LEADING_CONTROL_FLOW_KEYWORD =
+	/^(?:if|then|elif|else|fi|while|until|do|done|esac|!)(?=\s|$)/
+
+function stripLeadingControlFlowKeywords(segment: string): string {
+	let current = segment.trim()
+	while (current.length > 0) {
+		const match = current.match(LEADING_CONTROL_FLOW_KEYWORD)
+		if (!match) break
+		current = current.slice(match[0].length).trimStart()
+	}
+	return current
+}
+
 export function splitShellSegments(command: string): ShellParseResult {
 	const { tokens, unbalanced } = tokenizeShell(command)
 	const segments: string[] = []
@@ -564,20 +598,19 @@ export function splitShellSegments(command: string): ShellParseResult {
 
 	for (const token of tokens) {
 		if (token.type === 'operator') {
-			const trimmed = current.trim()
-			if (trimmed.length > 0) {
-				segments.push(trimmed)
+			const normalized = stripLeadingControlFlowKeywords(current)
+			if (normalized.length > 0) {
+				segments.push(normalized)
 			}
 			current = ''
 		} else if (token.type === 'text') {
 			current += token.value
 		}
-
 	}
 
-	const trimmed = current.trim()
-	if (trimmed.length > 0) {
-		segments.push(trimmed)
+	const normalized = stripLeadingControlFlowKeywords(current)
+	if (normalized.length > 0) {
+		segments.push(normalized)
 	}
 
 	return { segments, unbalanced }
@@ -782,13 +815,34 @@ function consumeCommandSubstitution(
 	return i
 }
 
+interface WordSpan {
+	word: string
+	start: number
+	end: number
+}
+
 interface WordScanState {
 	segment: string
-	words: string[]
+	spans: WordSpan[]
 	current: string
+	wordStart: number
 	inSingle: boolean
 	inDouble: boolean
 	i: number
+}
+
+function flushWordSpan(state: WordScanState): void {
+	if (state.current.length === 0) return
+	const word = unquoteWord(state.current)
+	if (word.length > 0) {
+		state.spans.push({
+			word,
+			start: state.wordStart,
+			end: state.i,
+		})
+	}
+	state.current = ''
+	state.wordStart = -1
 }
 
 function stepWordScan(state: WordScanState): void {
@@ -796,12 +850,13 @@ function stepWordScan(state: WordScanState): void {
 	const ch = segment[state.i] || ''
 
 	if (!state.inSingle && !state.inDouble && /\s/.test(ch)) {
-		if (state.current.length > 0) {
-			state.words.push(unquoteWord(state.current))
-			state.current = ''
-		}
+		flushWordSpan(state)
 		state.i++
 		return
+	}
+
+	if (state.wordStart === -1) {
+		state.wordStart = state.i
 	}
 
 	if (!state.inSingle && ch === '\\' && state.i + 1 < segment.length) {
@@ -835,16 +890,12 @@ function stepWordScan(state: WordScanState): void {
 	state.i++
 }
 
-export function splitShellWords(segment: string): string[] {
-
-	if (!/['"`$\\]/.test(segment)) {
-		return segment.trim().split(/\s+/).filter(Boolean)
-	}
-
+function splitShellWordsWithSpans(segment: string): WordSpan[] {
 	const state: WordScanState = {
 		segment,
-		words: [],
+		spans: [],
 		current: '',
+		wordStart: -1,
 		inSingle: false,
 		inDouble: false,
 		i: 0,
@@ -854,23 +905,30 @@ export function splitShellWords(segment: string): string[] {
 		stepWordScan(state)
 	}
 
-	if (state.current.length > 0) {
-		state.words.push(unquoteWord(state.current))
-	}
+	flushWordSpan(state)
 
-	return state.words.filter((word) => word.length > 0)
+	return state.spans
+}
+
+export function splitShellWords(segment: string): string[] {
+	if (!/['"`$\\]/.test(segment)) {
+		return segment.trim().split(/\s+/).filter(Boolean)
+	}
+	return splitShellWordsWithSpans(segment).map((span) => span.word)
+}
+
+function findCommandWordIndex(words: readonly string[]): number {
+	for (let i = 0; i < words.length; i++) {
+		const word = words[i] || ''
+		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue
+		return i
+	}
+	return -1
 }
 
 export function getCommandWords(segment: string): CommandWords {
 	const words = splitShellWords(segment)
-	let cmdIndex = -1
-
-	for (let i = 0; i < words.length; i++) {
-		const word = words[i] || ''
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue
-		cmdIndex = i
-		break
-	}
+	const cmdIndex = findCommandWordIndex(words)
 
 	if (cmdIndex === -1) {
 		return { words, cmdIndex: -1, head: null }
@@ -1202,18 +1260,33 @@ const EXECUTION_PREFIX_HEADS = new Set([
 	'setsid',
 ])
 
+function sliceSegmentFromWord(
+	segment: string,
+	spans: readonly WordSpan[],
+	index: number,
+): string | null {
+	const target = spans[index]
+	if (!target) return null
+	return segment.slice(target.start).trim() || null
+}
+
 function extractExecutionPrefixWrappedCommand(
+	segment: string,
+	spans: readonly WordSpan[],
 	words: string[],
 	cmdIndex: number,
 ): string | null {
 	const { headIndex, skippedPrefix } = stripExecutionPrefixes(words, cmdIndex)
-	if (!skippedPrefix || headIndex >= words.length) return null
-	return words.slice(headIndex).join(' ').trim() || null
+	if (!skippedPrefix || headIndex >= spans.length) return null
+	return sliceSegmentFromWord(segment, spans, headIndex)
 }
 
 export function extractWrappedShellCommand(segment: string): string | null {
-	const { words, cmdIndex, head } = getCommandWords(segment)
+	const spans = splitShellWordsWithSpans(segment)
+	const words = spans.map((span) => span.word)
+	const cmdIndex = findCommandWordIndex(words)
 	if (cmdIndex < 0) return null
+	const head = words[cmdIndex] || null
 	const normalizedHead = normalizeExecutableName(head)
 	const args = words.slice(cmdIndex + 1)
 
@@ -1226,18 +1299,19 @@ export function extractWrappedShellCommand(segment: string): string | null {
 	}
 
 	if (normalizedHead === 'env') {
-		return args.slice(skipEnvOptionsAndAssignments(args)).join(' ').trim() || null
+		const nextArgIndex = skipEnvOptionsAndAssignments(args)
+		return sliceSegmentFromWord(segment, spans, cmdIndex + 1 + nextArgIndex)
 	}
 
 	if (normalizedHead === 'xargs') {
-		const i = skipPrefixOptions(args, 0, (arg) =>
+		const nextArgIndex = skipPrefixOptions(args, 0, (arg) =>
 			XARGS_OPTIONS_WITH_VALUE.has(arg),
 		)
-		return args.slice(i).join(' ').trim() || null
+		return sliceSegmentFromWord(segment, spans, cmdIndex + 1 + nextArgIndex)
 	}
 
 	if (normalizedHead !== null && EXECUTION_PREFIX_HEADS.has(normalizedHead)) {
-		return extractExecutionPrefixWrappedCommand(words, cmdIndex)
+		return extractExecutionPrefixWrappedCommand(segment, spans, words, cmdIndex)
 	}
 
 	return null

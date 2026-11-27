@@ -108,11 +108,13 @@ function assertOutcome(
     } else {
       expect(result.exitCode).toBe(2);
       expect(result.stderr.trim().length).toBeGreaterThan(0);
-      const hookOutput = parseJsonRecord(JSON.stringify(json.hookSpecificOutput));
-      expect(hookOutput.permissionDecision).toBe("deny");
-      expect(String(hookOutput.permissionDecisionReason).length).toBeGreaterThan(
-        0,
+      const hookOutput = parseJsonRecord(
+        JSON.stringify(json.hookSpecificOutput),
       );
+      expect(hookOutput.permissionDecision).toBe("deny");
+      expect(
+        String(hookOutput.permissionDecisionReason).length,
+      ).toBeGreaterThan(0);
     }
     return;
   }

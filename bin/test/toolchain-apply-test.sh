@@ -707,10 +707,13 @@ source_refusal() {
   assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" "$label never reaches Mise lock or install"
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 }
+malformed_source_line=$(( $(wc -l <"$TEST_ROOT/source.beads-refusal") + 1 ))
 { cat "$TEST_ROOT/source.beads-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 16: unterminated string' 'malformed Mise source TOML'
+source_refusal "mise_source_toml_invalid: line $malformed_source_line: unterminated string" 'malformed Mise source TOML'
+beads_pin_line="$(grep -n -m 1 '^"github:gastownhall/beads" = "1.3.0"$' "$TEST_ROOT/source.beads-refusal" | cut -d: -f1)"
+duplicate_beads_line=$((beads_pin_line + 1))
 awk '{ print } /^"github:gastownhall\/beads" = "1.3.0"$/ { print }' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'mise_source_toml_invalid: line 7: duplicate key' 'duplicate Beads request key'
+source_refusal "mise_source_toml_invalid: line $duplicate_beads_line: duplicate key" 'duplicate Beads request key'
 grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
 source_refusal 'beads_request_missing' 'missing Beads request'
 { grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal"; printf '%s\n' '' '[tools."github:gastownhall/beads"]' 'version = "1.3.0"'; } >"$FIXTURE_REPO/config/mise/source.toml"

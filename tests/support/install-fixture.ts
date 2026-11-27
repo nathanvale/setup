@@ -118,6 +118,15 @@ export function runSetupCli(
   };
 }
 
+export function seedPointerTargets(home: string): void {
+  const agentHome = join(home, "code", "agent-home");
+  const wikiPersonal = join(home, "code", "wiki-personal");
+  mkdirSync(agentHome, { recursive: true });
+  mkdirSync(wikiPersonal, { recursive: true });
+  writeFileSync(join(agentHome, "startup.md"), "# agent-home startup\n");
+  writeFileSync(join(wikiPersonal, "startup.md"), "# wiki-personal startup\n");
+}
+
 export function writeDoneLayerCutoverLedger(
   stateHome: string,
   home: string,

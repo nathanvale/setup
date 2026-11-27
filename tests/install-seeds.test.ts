@@ -18,6 +18,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -56,6 +57,7 @@ function makeFixtureEnv(root: string) {
   const stateHome = join(root, "state");
   mkdirSync(home, { recursive: true });
   mkdirSync(stateHome, { recursive: true });
+  seedPointerTargets(home);
   const { binDir } = makeInstallStubBin(root);
   return {
     home,

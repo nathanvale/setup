@@ -51,11 +51,14 @@ export type CheckItemResult = {
   readonly status: CheckItemStatus;
 };
 
+export type PointerCheckStatus = CheckItemStatus | "missing-target";
+
 export type PointerCheckResult = {
   readonly harness: HarnessName;
   readonly destination: string;
   readonly source: string;
-  readonly status: CheckItemStatus;
+  readonly status: PointerCheckStatus;
+  readonly missingTargets?: readonly string[];
 };
 
 export type PointerInstallResult = {

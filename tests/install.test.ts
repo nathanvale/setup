@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   lstatSync,
   mkdirSync,
+  readFileSync,
   readlinkSync,
   rmSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import {
   makeInstallStubBin,
   readStubCalls,
   runSetupCli,
+  seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -31,6 +33,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -101,6 +104,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -124,7 +128,9 @@ describe("setup install, check, and plan (AC-02)", () => {
       ).toBe(true);
       const emptyCalls = readStubCalls(logFile);
       expect(emptyCalls.length).toBe(2);
-      expect(emptyCalls[0]).toStartWith("brew bundle check --file=");
+      expect(emptyCalls[0]).toStartWith(
+        "brew bundle check --no-upgrade --file=",
+      );
       expect(emptyCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
       expect(emptyCheck.stdout).toContain("missing");
 
@@ -152,7 +158,9 @@ describe("setup install, check, and plan (AC-02)", () => {
       ).toBe(true);
       const cleanCalls = readStubCalls(logFile);
       expect(cleanCalls.length).toBe(2);
-      expect(cleanCalls[0]).toStartWith("brew bundle check --file=");
+      expect(cleanCalls[0]).toStartWith(
+        "brew bundle check --no-upgrade --file=",
+      );
       expect(cleanCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
 
       rmSync(join(home, ".zshrc"));
@@ -175,7 +183,9 @@ describe("setup install, check, and plan (AC-02)", () => {
       ).toBe(true);
       const driftCalls = readStubCalls(logFile);
       expect(driftCalls.length).toBe(2);
-      expect(driftCalls[0]).toStartWith("brew bundle check --file=");
+      expect(driftCalls[0]).toStartWith(
+        "brew bundle check --no-upgrade --file=",
+      );
       expect(driftCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -238,6 +248,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -291,6 +302,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -333,5 +345,19 @@ describe("setup install, check, and plan (AC-02)", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("Brewfile excludes yarn and keeps pnpm", () => {
+    const brewfile = readFileSync(
+      join(repoRoot, "config", "brew", "Brewfile"),
+      "utf8",
+    );
+    const requirements = readFileSync(
+      join(repoRoot, "config", "brew", "profile-requirements.tsv"),
+      "utf8",
+    );
+    expect(brewfile).not.toMatch(/^\s*brew\s+"yarn"/m);
+    expect(brewfile).toMatch(/^\s*brew\s+"pnpm"/m);
+    expect(requirements).not.toMatch(/\byarn\b/);
   });
 });

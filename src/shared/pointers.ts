@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import type {
@@ -140,19 +140,73 @@ function inspectPointerStatus(
   return actual.equals(expected) ? "in-place" : "different";
 }
 
+function statOrNull(filePath: string) {
+  try {
+    return statSync(filePath);
+  } catch (error) {
+    if (isMissingError(error)) return null;
+    throw error;
+  }
+}
+
+const pointerTargetPattern = /(?:~|\$HOME)\/[A-Za-z0-9._/-]+/g;
+
+function extractPointerTargets(sourceText: string): readonly string[] {
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const match of sourceText.matchAll(pointerTargetPattern)) {
+    const raw = match[0];
+    const normalized = raw.startsWith("$HOME/")
+      ? `~/${raw.slice("$HOME/".length)}`
+      : raw;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      targets.push(normalized);
+    }
+  }
+  return targets;
+}
+
+function findMissingPointerTargets(
+  sourcePath: string,
+  home: string,
+): readonly string[] {
+  const sourceText = readFileSync(sourcePath, "utf8");
+  const targets = extractPointerTargets(sourceText);
+  return targets.filter((target) => {
+    const resolved = expandHomePath(target, home);
+    const stat = statOrNull(resolved);
+    return stat === null || !stat.isFile();
+  });
+}
+
 export function inspectPointerEntries(
   entries: readonly PointerEntry[],
   home: string,
   repoRoot: string,
+  options?: { readonly checkTargets?: boolean },
 ): readonly PointerCheckResult[] {
   return entries.map((entry) => {
     const destination = expandHomePath(entry.destination, home);
     const source = join(repoRoot, entry.source);
+    const status = inspectPointerStatus(destination, source, home);
+    if (status === "in-place" && options?.checkTargets === true) {
+      const missingTargets = findMissingPointerTargets(source, home);
+      if (missingTargets.length > 0) {
+        return {
+          harness: entry.harness,
+          destination: entry.destination,
+          source: entry.source,
+          status: "missing-target",
+          missingTargets,
+        };
+      }
+    }
     return {
       harness: entry.harness,
       destination: entry.destination,
       source: entry.source,
-      status: inspectPointerStatus(destination, source, home),
+      status,
     };
   });
 }

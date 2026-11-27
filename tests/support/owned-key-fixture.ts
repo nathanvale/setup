@@ -6,6 +6,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedPointerTargets,
 } from "./install-fixture.ts";
 
 export const ownedDiskHygieneCommand =
@@ -20,6 +21,7 @@ export function makeOwnedKeyFixtureEnv(root: string) {
   const stateHome = join(root, "state");
   mkdirSync(home, { recursive: true });
   mkdirSync(stateHome, { recursive: true });
+  seedPointerTargets(home);
   const { binDir } = makeInstallStubBin(root);
   return {
     home,

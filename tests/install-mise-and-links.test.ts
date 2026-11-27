@@ -113,6 +113,13 @@ describe("mise check, config binding, and dangling links", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
+      writeFileSync(
+        join(home, "code", "wiki-personal", "startup.md"),
+        "# ok\n",
+      );
 
       const miseStub = `#!/bin/sh
 case "$*" in
@@ -178,6 +185,13 @@ exit 0
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
+      writeFileSync(
+        join(home, "code", "wiki-personal", "startup.md"),
+        "# ok\n",
+      );
       mkdirSync(otherProject, { recursive: true });
       writeFileSync(
         join(otherProject, "mise.toml"),
@@ -218,9 +232,13 @@ exit 0
       expect(checked.exitCode).toBe(0);
 
       const lines = readFileSync(logFile, "utf8").trim().split("\n");
-      expect(lines.length).toBe(2);
+      expect(lines.length).toBe(4);
       expect(lines[0]).toContain(`-C ${repoRoot} install`);
-      expect(lines[1]).toContain(`-C ${repoRoot} ls --json`);
+      expect(lines[1]).toContain("lock --global");
+      expect(lines[2]).toContain(
+        "install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+      );
+      expect(lines[3]).toContain(`-C ${repoRoot} ls --json`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

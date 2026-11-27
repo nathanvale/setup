@@ -96,6 +96,8 @@ describe("setup install --backup and setup restore (issue 15)", () => {
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
       const localBinDir = join(home, ".local", "bin");
       mkdirSync(localBinDir, { recursive: true });
       const fakeMisePath = join(localBinDir, "mise");
@@ -210,6 +212,8 @@ exit 0
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
 
       const installed = runSetupCli(
         ["install", "--profile", "shell", "--backup", "--json"],

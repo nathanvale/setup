@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
+import { runMiseToolsInstall } from "../shared/agent-clis.ts";
 import type { BackupRunResult } from "../shared/backup.ts";
 import {
   applyAtomicSymlink,
@@ -8,6 +9,10 @@ import {
   inspectLinkEntries,
   inspectLinkStatus,
 } from "../shared/filesystem.ts";
+import type {
+  InstructionRepoInstallResult,
+  InstructionReposStepOutcome,
+} from "../shared/instruction-repos.ts";
 import {
   applyOwnedKeysFile,
   inspectOwnedKeyEntries,
@@ -73,6 +78,7 @@ export async function runToolsStep<Effect extends string>(params: {
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
   readonly profile: Profile;
+  readonly home: string;
   readonly repoRoot: string;
   readonly stateRoot: string;
   readonly brewPath: string | null;
@@ -85,7 +91,6 @@ export async function runToolsStep<Effect extends string>(params: {
   const timeoutMilliseconds =
     params.toolsTimeoutMilliseconds ?? installToolsTimeoutMilliseconds;
   let brewExitCode: number | null = null;
-  let miseExitCode: number | null = null;
   if (params.profile !== "shell" && params.brewPath !== null) {
     const brewResult = await runDomainProgram(
       params.programs,
@@ -112,33 +117,28 @@ export async function runToolsStep<Effect extends string>(params: {
       return {
         confirmed,
         brewExitCode,
-        miseExitCode,
+        miseExitCode: null,
         timedOutTool,
         ...failure,
       };
     }
   }
   if (params.misePath !== null) {
-    const miseResult = await runDomainProgram(
-      params.programs,
-      params.recorded,
-      params.validatePath(params.misePath),
-      ["-C", params.repoRoot, "install"],
-      undefined,
-      undefined,
+    const miseOutcome = await runMiseToolsInstall({
+      programs: params.programs,
+      recorded: params.recorded,
+      home: params.home,
+      repoRoot: params.repoRoot,
+      misePath: params.misePath,
+      validatePath: params.validatePath,
+      signal: params.signal,
       timeoutMilliseconds,
-    );
-    miseExitCode = miseResult.exitCode;
-    const confirmed = isConfirmedProgramResult(
-      miseResult,
-      params.signal.aborted,
-    );
-    const timedOutTool = programTimedOut(miseResult) ? "mise install" : null;
+    });
     return {
-      confirmed,
+      confirmed: miseOutcome.confirmed,
       brewExitCode,
-      miseExitCode,
-      timedOutTool,
+      miseExitCode: miseOutcome.exitCode,
+      timedOutTool: miseOutcome.timedOut ? "mise install" : null,
       brewLogPath: null,
       brewLogError: null,
       failedBrewEntries: [],
@@ -147,7 +147,7 @@ export async function runToolsStep<Effect extends string>(params: {
   return {
     confirmed: true,
     brewExitCode,
-    miseExitCode,
+    miseExitCode: null,
     timedOutTool: null,
     brewLogPath: null,
     brewLogError: null,
@@ -295,6 +295,7 @@ export function toolFailed(tools: ToolsStepOutcome): boolean {
 export function toolFailureMessage(
   profile: Profile,
   tools: ToolsStepOutcome,
+  instructionRepos?: InstructionReposStepOutcome,
 ): string {
   if (tools.brewExitCode !== null && tools.brewExitCode !== 0) {
     return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).${formatBrewFailureDetails(tools)}`;
@@ -302,15 +303,29 @@ export function toolFailureMessage(
   if (tools.miseExitCode !== null && tools.miseExitCode !== 0) {
     return `Install step mise install failed for ${profile} (exit ${String(tools.miseExitCode)}).`;
   }
+  if (instructionRepos !== undefined && instructionRepos.failedRepo !== null) {
+    const exitDetail =
+      instructionRepos.failedExitCode === null
+        ? "missing executable"
+        : `exit ${String(instructionRepos.failedExitCode)}`;
+    return `Install step instruction-repos failed for ${profile} (${instructionRepos.failedRepo}: ${exitDetail}).`;
+  }
   return `Install for ${profile} stopped after completing an earlier effect.`;
 }
 
 export function unconfirmedInstallMessage(
   profile: Profile,
   tools: ToolsStepOutcome,
+  instructionRepos?: InstructionReposStepOutcome,
 ): string {
   if (tools.timedOutTool !== null) {
     return `Install step ${tools.timedOutTool} timed out for ${profile}.${formatBrewFailureDetails(tools)}`;
+  }
+  if (
+    instructionRepos !== undefined &&
+    instructionRepos.timedOutRepo !== null
+  ) {
+    return `Install step instruction-repos timed out for ${profile} (${instructionRepos.timedOutRepo}).`;
   }
   return `Install for ${profile} was not confirmed.${formatBrewFailureDetails(tools)}`;
 }
@@ -368,19 +383,38 @@ export function buildInstallSuccessPayload(params: {
   readonly appliedSeeds: readonly SeedInstallResult[];
   readonly appliedPointers: readonly PointerInstallResult[];
   readonly appliedOwnedKeys: readonly OwnedKeyInstallResult[];
+  readonly appliedInstructionRepos: readonly InstructionRepoInstallResult[];
 }) {
   const changedCount =
     params.appliedItems.filter((item) => item.changed).length +
     params.appliedSeeds.filter((item) => item.changed).length +
     params.appliedPointers.filter((item) => item.changed).length +
-    params.appliedOwnedKeys.filter((item) => item.changed).length;
+    params.appliedOwnedKeys.filter((item) => item.changed).length +
+    params.appliedInstructionRepos.filter((item) => item.changed).length;
+  const presentRepoCount = params.appliedInstructionRepos.filter(
+    (item) => item.status === "present",
+  ).length;
   const unchangedCount =
     params.appliedItems.length +
     params.appliedSeeds.length +
     params.appliedPointers.length +
-    params.appliedOwnedKeys.length -
-    changedCount;
-  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).`;
+    params.appliedOwnedKeys.length +
+    presentRepoCount -
+    (changedCount -
+      params.appliedInstructionRepos.filter((item) => item.changed).length);
+  const skippedRepos = params.appliedInstructionRepos.filter(
+    (item) => item.status === "skipped",
+  );
+  const skippedSuffix =
+    skippedRepos.length === 0
+      ? ""
+      : ` ${skippedRepos
+          .map(
+            (item) =>
+              `Skipped ${item.destination}: ${item.repair ?? "not available"}.`,
+          )
+          .join(" ")}`;
+  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).${skippedSuffix}`;
   const data = {
     profile: params.profile,
     changedCount,
@@ -398,6 +432,7 @@ export function buildInstallSuccessPayload(params: {
     seeds: params.appliedSeeds,
     pointers: params.appliedPointers,
     ownedKeys: params.appliedOwnedKeys,
+    instructionRepos: params.appliedInstructionRepos,
   };
   return { baseMessage, data };
 }

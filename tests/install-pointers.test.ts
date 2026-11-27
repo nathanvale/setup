@@ -118,6 +118,7 @@ describe("harness instruction pointers (AC-04)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "instruction-repos",
             ],
             pointers: expectedPointers.map((entry) => ({
               harness: entry.harness,

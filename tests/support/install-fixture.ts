@@ -71,13 +71,58 @@ case "$*" in
   *--json*)
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
     ;;
+  *"lock --global"*)
+    if [ -n "\${MISE_GLOBAL_CONFIG_FILE:-}" ]; then
+      lock_dir="$(dirname "$MISE_GLOBAL_CONFIG_FILE")"
+      printf '# fake mise.lock\\n' > "$lock_dir/mise.lock"
+    fi
+    ;;
 esac
+exit 0
+`;
+  const gitStub = `#!/bin/sh
+printf 'git %s\\n' "$*" >> "${logFile}"
+if [ -n "\${STUB_GIT_ENV_LOG:-}" ]; then
+  env >> "$STUB_GIT_ENV_LOG"
+fi
+if [ -n "\${STUB_GIT_FAIL:-}" ]; then
+  exit 1
+fi
+if [ "\${1:-}" = "clone" ] && [ -n "\${3:-}" ]; then
+  mkdir -p "$3"
+  if [ -n "\${STUB_GIT_SEED_STARTUP:-}" ]; then
+    printf '# cloned agent-home\\n' > "$3/startup.md"
+  fi
+fi
+exit 0
+`;
+  const ghStub = `#!/bin/sh
+printf 'gh %s\\n' "$*" >> "${logFile}"
+if [ "\${1:-}" = "auth" ] && [ "\${2:-}" = "status" ]; then
+  if [ -n "\${STUB_GH_AUTH_OK:-}" ]; then
+    exit 0
+  fi
+  exit 1
+fi
+if [ -n "\${STUB_GH_FAIL:-}" ]; then
+  exit 1
+fi
+if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "clone" ] && [ -n "\${4:-}" ]; then
+  mkdir -p "$4"
+  if [ -n "\${STUB_GH_SEED_STARTUP:-}" ]; then
+    printf '# cloned wiki-personal\\n' > "$4/startup.md"
+  fi
+fi
 exit 0
 `;
   writeFileSync(join(binDir, "brew"), brewStub);
   writeFileSync(join(binDir, "mise"), miseStub);
+  writeFileSync(join(binDir, "git"), gitStub);
+  writeFileSync(join(binDir, "gh"), ghStub);
   chmodSync(join(binDir, "brew"), 0o755);
   chmodSync(join(binDir, "mise"), 0o755);
+  chmodSync(join(binDir, "git"), 0o755);
+  chmodSync(join(binDir, "gh"), 0o755);
 
   return { binDir, logFile };
 }

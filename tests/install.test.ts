@@ -51,9 +51,13 @@ describe("setup install, check, and plan (AC-02)", () => {
       });
 
       const calls = readStubCalls(logFile);
-      expect(calls.length).toBe(2);
+      expect(calls.length).toBe(4);
       expect(calls[0]).toStartWith("brew bundle --file=");
       expect(calls[1]).toBe(`mise -C ${repoRoot} install`);
+      expect(calls[2]).toBe("mise lock --global");
+      expect(calls[3]).toBe(
+        "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+      );
 
       expect(lstatSync(join(home, ".zshrc")).isSymbolicLink()).toBe(true);
       expect(readlinkSync(join(home, ".zshrc"))).toBe(join(repoRoot, ".zshrc"));
@@ -279,6 +283,7 @@ describe("setup install, check, and plan (AC-02)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "instruction-repos",
             ],
           },
         },
@@ -322,7 +327,11 @@ describe("setup install, check, and plan (AC-02)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expect(readStubCalls(logFile)).toEqual([`mise -C ${repoRoot} install`]);
+      expect(readStubCalls(logFile)).toEqual([
+        `mise -C ${repoRoot} install`,
+        "mise lock --global",
+        "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+      ]);
 
       writeFileSync(logFile, "");
       const beforeHome = captureFingerprint(home);

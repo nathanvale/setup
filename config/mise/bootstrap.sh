@@ -142,7 +142,27 @@ if [ -n "$dotfiles_mise_home" ] &&
   fi
 fi
 
-unset dotfiles_mise_clean_path dotfiles_mise_config dotfiles_mise_current
+dotfiles_mise_agent_clis="$dotfiles_mise_home/.local/share/mise/agent-clis.toml"
+if [ "${DOTFILES_MISE_ACTIVE:-0}" != 1 ] &&
+  [ -n "$dotfiles_mise_home" ] &&
+  [ ! -L "$dotfiles_mise_home/.local" ] &&
+  [ ! -L "$dotfiles_mise_home/.local/share" ] &&
+  [ ! -L "$dotfiles_mise_home/.local/share/mise" ] &&
+  [ -f "$dotfiles_mise_agent_clis" ] &&
+  [ ! -L "$dotfiles_mise_agent_clis" ] &&
+  [ -r "$dotfiles_mise_agent_clis" ] &&
+  command -v mise >/dev/null 2>&1; then
+  MISE_GLOBAL_CONFIG_FILE=$dotfiles_mise_agent_clis
+  MISE_DATA_DIR="$dotfiles_mise_home/.local/share/mise"
+  MISE_INSTALLS_DIR="$MISE_DATA_DIR/installs"
+  MISE_SHIMS_DIR="$MISE_DATA_DIR/shims"
+  DOTFILES_MISE_CONFIG_FILE=$dotfiles_mise_agent_clis
+  DOTFILES_MISE_ACTIVE=1
+  PATH="$dotfiles_mise_default_shims:$PATH"
+  export MISE_GLOBAL_CONFIG_FILE MISE_DATA_DIR MISE_INSTALLS_DIR MISE_SHIMS_DIR DOTFILES_MISE_CONFIG_FILE DOTFILES_MISE_ACTIVE PATH
+fi
+
+unset dotfiles_mise_agent_clis dotfiles_mise_clean_path dotfiles_mise_config dotfiles_mise_current
 unset dotfiles_mise_default_installs dotfiles_mise_default_shims dotfiles_mise_home
 unset dotfiles_mise_home_spelling dotfiles_mise_home_spelling_installs
 unset dotfiles_mise_home_spelling_shims dotfiles_mise_inherited_data_dir

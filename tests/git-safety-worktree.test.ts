@@ -223,6 +223,7 @@ describe("checkCloneOrWorktreeTargetWarnings", () => {
       'T=$(mktemp -d) && git clone https://x/y.git "$T/../../outside"',
       "git clone",
     ],
+    ['T="$TMPDIR" && git clone https://x/y.git "$T/../outside"', "git clone"],
   ])(
     "warns with mktemp -d repair for outside target: %s",
     (command, fragment) => {

@@ -1469,25 +1469,10 @@ function isTempDirCanonicalization(
 	env: Record<string, string | undefined>,
 ): boolean {
 	const parsed = splitShellSegments(innerCommand)
-	if (parsed.unbalanced || parsed.segments.length === 0) return false
-	if (parsed.segments.length === 2) {
-		const cdTarget = extractCdTargetWord(parsed.segments[0] || '')
-		if (!cdTarget || !isPwdCommand(parsed.segments[1] || '')) return false
-		return isPathInTempRoot(cdTarget, currentCwd, mktempVars, env)
-	}
-	if (parsed.segments.length === 1) {
-		const { words, cmdIndex, head } = getCommandWords(parsed.segments[0] || '')
-		if (cmdIndex < 0) return false
-		const exe = normalizeExecutableName(head)
-		if (exe !== 'realpath' && exe !== 'readlink') return false
-		const nonFlags = words
-			.slice(cmdIndex + 1)
-			.filter((arg) => !arg.startsWith('-'))
-		const target = nonFlags[nonFlags.length - 1]
-		if (!target) return false
-		return isPathInTempRoot(target, currentCwd, mktempVars, env)
-	}
-	return false
+	if (parsed.unbalanced || parsed.segments.length !== 2) return false
+	const cdTarget = extractCdTargetWord(parsed.segments[0] || '')
+	if (!cdTarget || !isPwdCommand(parsed.segments[1] || '')) return false
+	return isPathInTempRoot(cdTarget, currentCwd, mktempVars, env)
 }
 
 const ASSIGNMENT_DECLARATION_HEADS = new Set([
@@ -1530,29 +1515,16 @@ function updateMktempVarsForSegment(
 	const assignment = parseStandaloneAssignment(segment)
 	if (!assignment) return
 	const substBody = extractCommandSubstitutionBody(assignment.rawValue)
-	if (substBody !== null) {
-		if (
-			isMktempDirCommand(substBody) ||
-			isTempDirCanonicalization(substBody, currentCwd, mktempVars, env)
-		) {
-			mktempVars.add(assignment.name)
-		} else {
-			mktempVars.delete(assignment.name)
-		}
+	if (
+		substBody !== null &&
+		(isMktempDirCommand(substBody) ||
+			(mktempVars.has(assignment.name) &&
+				isTempDirCanonicalization(substBody, currentCwd, mktempVars, env)))
+	) {
+		mktempVars.add(assignment.name)
 		return
 	}
-	const rawTrimmed = assignment.rawValue.trim()
-	const unquoted =
-		rawTrimmed.length >= 2 &&
-		rawTrimmed.startsWith('"') &&
-		rawTrimmed.endsWith('"')
-			? rawTrimmed.slice(1, -1)
-			: rawTrimmed
-	if (isPathInTempRoot(unquoted, currentCwd, mktempVars, env)) {
-		mktempVars.add(assignment.name)
-	} else {
-		mktempVars.delete(assignment.name)
-	}
+	mktempVars.delete(assignment.name)
 }
 
 function extractGitDashCTargets(segment: string): string[] {

@@ -1,7 +1,19 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { testFolder } from "./support/test-folder.ts";
+import {
+  probeZshNicePermission,
+  probeZshSystemPath,
+  shouldSkipZshHostLayout,
+  type ZshHostLayoutOptions,
+} from "./support/zsh-host-layout-probe.ts";
 
 const shellTestTimeoutMs = 300_000;
 const bunTestTimeoutHeadroomMs = 15_000;
@@ -64,7 +76,7 @@ function hasZsh(): boolean {
   return Bun.which("zsh") !== null && existsSync("/bin/zsh");
 }
 
-function hasSilentCompinit(): boolean {
+function hasCleanCompaudit(): boolean {
   if (!hasZsh()) return false;
   try {
     const probe = Bun.spawnSync(
@@ -72,7 +84,7 @@ function hasSilentCompinit(): boolean {
         "/bin/zsh",
         "-f",
         "-c",
-        "autoload -Uz compaudit && [[ -z $(compaudit 2>/dev/null) ]] && nice -n 5 true",
+        "autoload -Uz compaudit && [[ -z $(compaudit 2>/dev/null) ]]",
       ],
       {
         stdout: "pipe",
@@ -91,7 +103,6 @@ function hasSilentCompinit(): boolean {
 
 const psAvailable = canRunProcessList();
 const zshAvailable = hasZsh();
-const compinitSilent = hasSilentCompinit();
 const plutilAvailable = Bun.which("plutil") !== null;
 const lockfAvailable = Bun.which("lockf") !== null;
 const isDarwin = process.platform === "darwin";
@@ -114,8 +125,8 @@ function skipReasonFor(name: string): string | null {
   if (macOnlyTests.has(name) && !isDarwin) {
     return "requires macOS host environment";
   }
-  if (name === "zsh-startup-silence-test.sh" && !compinitSilent) {
-    return "requires clean zsh compaudit and nice(5) permission for silent compinit";
+  if (name === "zsh-startup-silence-test.sh" && !hasCleanCompaudit()) {
+    return "requires clean zsh compaudit for silent compinit";
   }
   return null;
 }
@@ -155,6 +166,238 @@ function runShellTestScript(
   expect(child.exitCode).toBe(0);
 }
 
+function runGatedShellTest(
+  name: string,
+  scriptPath: string,
+  timeoutMs: number,
+  options?: ZshHostLayoutOptions,
+): "skipped" | "passed" {
+  const hostLayoutSkip = shouldSkipZshHostLayout(name, options);
+  if (hostLayoutSkip !== null) return "skipped";
+  runShellTestScript(name, scriptPath, timeoutMs);
+  return "passed";
+}
+
+describe("needs-zsh-host-layout gate", () => {
+  test("skips and prints one line naming the gate and reason when the host layout is missing and CI is unset", () => {
+    const folder = testFolder("zsh-host-layout-skip-");
+    try {
+      const scriptPath = join(folder, "planted-failing-test.sh");
+      writeFileSync(scriptPath, "#!/usr/bin/env bash\nexit 1\n", {
+        mode: 0o755,
+      });
+      const notices: string[] = [];
+      const report = (line: string) => {
+        notices.push(line);
+      };
+      const pathReason =
+        "paths.d/homebrew puts homebrew/bin on the login-shell system PATH";
+      const niceReason = "nice(5) refused in this environment";
+
+      const silenceOutcome = runGatedShellTest(
+        "zsh-startup-silence-test.sh",
+        scriptPath,
+        shellTestTimeoutMs,
+        {
+          probeSystemPath: () => pathReason,
+          probeNicePermission: () => null,
+          env: {},
+          report,
+        },
+      );
+      expect(silenceOutcome).toBe("skipped");
+
+      const behaviorOutcome = runGatedShellTest(
+        "zsh-effective-behavior-test.sh",
+        scriptPath,
+        shellTestTimeoutMs,
+        {
+          probeSystemPath: () => pathReason,
+          probeNicePermission: () => niceReason,
+          env: {},
+          report,
+        },
+      );
+      expect(behaviorOutcome).toBe("skipped");
+
+      expect(notices).toEqual([
+        `needs-zsh-host-layout: skipped zsh-startup-silence-test.sh, ${pathReason}`,
+        `needs-zsh-host-layout: skipped zsh-effective-behavior-test.sh, ${niceReason}`,
+      ]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("fails with a message naming the gate when the host layout is missing under CI=true", () => {
+    const notices: string[] = [];
+    const report = (line: string) => {
+      notices.push(line);
+    };
+    const pathReason =
+      "paths.d/homebrew puts homebrew/bin on the login-shell system PATH";
+    const niceReason = "nice(5) refused in this environment";
+
+    expect(() =>
+      shouldSkipZshHostLayout("zsh-startup-silence-test.sh", {
+        probeSystemPath: () => pathReason,
+        probeNicePermission: () => null,
+        env: { CI: "true" },
+        report,
+      }),
+    ).toThrow("needs-zsh-host-layout");
+
+    expect(() =>
+      shouldSkipZshHostLayout("zsh-effective-behavior-test.sh", {
+        probeSystemPath: () => null,
+        probeNicePermission: () => niceReason,
+        env: { CI: "true" },
+        report,
+      }),
+    ).toThrow("needs-zsh-host-layout");
+
+    expect(notices).toEqual([]);
+  });
+
+  test("fails when the host layout is present and the shell script fails", () => {
+    const folder = testFolder("zsh-host-layout-fail-");
+    try {
+      const scriptPath = join(folder, "planted-failing-test.sh");
+      writeFileSync(
+        scriptPath,
+        "#!/usr/bin/env bash\nprintf 'planted failure\\n' >&2\nexit 1\n",
+        { mode: 0o755 },
+      );
+      const notices: string[] = [];
+      expect(() =>
+        runGatedShellTest(
+          "zsh-startup-silence-test.sh",
+          scriptPath,
+          shellTestTimeoutMs,
+          {
+            probeSystemPath: () => null,
+            probeNicePermission: () => null,
+            env: {},
+            report: (line) => {
+              notices.push(line);
+            },
+          },
+        ),
+      ).toThrow("planted failure");
+      expect(notices).toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("passes when the host layout is present and the shell script passes", () => {
+    const folder = testFolder("zsh-host-layout-pass-");
+    try {
+      const scriptPath = join(folder, "planted-passing-test.sh");
+      writeFileSync(scriptPath, "#!/usr/bin/env bash\nexit 0\n", {
+        mode: 0o755,
+      });
+      const notices: string[] = [];
+      const outcome = runGatedShellTest(
+        "zsh-effective-behavior-test.sh",
+        scriptPath,
+        shellTestTimeoutMs,
+        {
+          probeSystemPath: () => "ignored for effective-behavior test",
+          probeNicePermission: () => null,
+          env: {},
+          report: (line) => {
+            notices.push(line);
+          },
+        },
+      );
+      expect(outcome).toBe("passed");
+      expect(notices).toEqual([]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("probeZshSystemPath detects a Homebrew entry in paths.d and accepts clean files", () => {
+    const folder = testFolder("zsh-system-path-probe-");
+    try {
+      const pathsFile = join(folder, "paths");
+      const pathsDir = join(folder, "paths.d");
+      const fakePrefix = join(folder, "fake-homebrew");
+      mkdirSync(pathsDir);
+      writeFileSync(pathsFile, `${join(folder, "bin")}\n`);
+      writeFileSync(
+        join(pathsDir, "10-other"),
+        `${join(folder, "other", "bin")}\n`,
+      );
+
+      expect(
+        probeZshSystemPath({
+          pathsFile,
+          pathsDir,
+          homebrewPrefix: fakePrefix,
+        }),
+      ).toBeNull();
+
+      const homebrewEntryFile = join(pathsDir, "homebrew");
+      const homebrewBin = join(fakePrefix, "bin");
+      writeFileSync(homebrewEntryFile, `${homebrewBin}\n`);
+
+      const detected = probeZshSystemPath({
+        pathsFile,
+        pathsDir,
+        homebrewPrefix: fakePrefix,
+      });
+      expect(detected).toContain(homebrewEntryFile);
+      expect(detected).toContain(homebrewBin);
+
+      rmSync(homebrewEntryFile);
+      writeFileSync(pathsFile, `${fakePrefix}-other/bin\n`);
+      expect(
+        probeZshSystemPath({
+          pathsFile,
+          pathsDir,
+          homebrewPrefix: fakePrefix,
+        }),
+      ).toBeNull();
+
+      writeFileSync(pathsFile, `${homebrewBin}\n`);
+      const detectedInPaths = probeZshSystemPath({
+        pathsFile,
+        pathsDir,
+        homebrewPrefix: fakePrefix,
+      });
+      expect(detectedInPaths).toContain(pathsFile);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  });
+
+  test("ignores unrelated shell test names without running probes", () => {
+    let called = false;
+    const result = shouldSkipZshHostLayout("ghh-test.sh", {
+      probeSystemPath: () => {
+        called = true;
+        return "unexpected";
+      },
+      probeNicePermission: () => {
+        called = true;
+        return "unexpected";
+      },
+      env: { CI: "true" },
+    });
+    expect(result).toBeNull();
+    expect(called).toBe(false);
+  });
+
+  test("probeZshNicePermission returns either null or the refusal reason", () => {
+    const result = probeZshNicePermission();
+    expect(
+      result === null || result === "nice(5) refused in this environment",
+    ).toBe(true);
+  });
+});
+
 describe("kept dotfiles shell tests", () => {
   test("reports the script name and time limit when a shell test runs past its timeout", () => {
     const folder = testFolder("shell-test-timeout-");
@@ -177,6 +420,11 @@ describe("kept dotfiles shell tests", () => {
     const reason = skipReasonFor(name);
     if (reason !== null) {
       test.skip(`${name} (skipped: ${reason})`, () => {});
+      continue;
+    }
+    const hostLayoutSkip = shouldSkipZshHostLayout(name);
+    if (hostLayoutSkip !== null) {
+      test.skip(`${name} (skipped: ${hostLayoutSkip})`, () => {});
       continue;
     }
     test(

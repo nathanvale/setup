@@ -60,6 +60,8 @@ export const causes = {
     guidance: "next",
   },
   DOMAIN_SETUP_OLD_CHECKOUT_PRESENT: refusalWithDataRow,
+  DOMAIN_SETUP_AGENT_CLI_PIN_INVALID: refusalWithDataRow,
+  DOMAIN_SETUP_AGENT_CLI_STATE_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_HARNESS_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_SEED_LINKED: refusalWithDataRow,
   DOMAIN_SETUP_BACKUP_LINKED: refusalWithDataRow,

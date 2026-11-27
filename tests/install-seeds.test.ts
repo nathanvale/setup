@@ -130,6 +130,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "instruction-repos",
             ],
           },
         },

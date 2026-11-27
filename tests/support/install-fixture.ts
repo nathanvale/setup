@@ -62,22 +62,153 @@ if [ -n "\${STUB_BREW_FAIL:-}" ]; then
 fi
 exit 0
 `;
+  const fakeMiseInstallsRoot = join(root, "fake-mise-installs");
   const miseStub = `#!/bin/sh
 printf 'mise %s\\n' "$*" >> "${logFile}"
 if [ -n "\${STUB_MISE_FAIL:-}" ]; then
   exit 1
 fi
+installs_root="${fakeMiseInstallsRoot}"
+tool_slug() {
+  printf '%s' "$1" | tr ':/' '--'
+}
+tool_bin() {
+  case "$1" in
+    aqua:anthropics/claude-code) printf 'claude' ;;
+    aqua:openai/codex) printf 'codex' ;;
+    aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
+    *) printf '%s' "\${1##*/}" ;;
+  esac
+}
 case "$*" in
-  *--json*)
+  *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
+    ;;
+  *--json*)
+    if [ -n "\${STUB_MISE_AGENT_CLIS_JSON:-}" ]; then
+      printf '%s\\n' "$STUB_MISE_AGENT_CLIS_JSON"
+      exit 0
+    fi
+    printf '{'
+    first=1
+    for tool in aqua:anthropics/claude-code aqua:openai/codex aqua:google-antigravity/antigravity-cli; do
+      slug="$(tool_slug "$tool")"
+      tool_dir="$installs_root/$slug"
+      if [ "$first" = 0 ]; then
+        printf ','
+      fi
+      first=0
+      printf '"%s":[' "$tool"
+      vfirst=1
+      if [ -d "$tool_dir" ]; then
+        for vdir in "$tool_dir"/*; do
+          [ -d "$vdir" ] || continue
+          ver="$(basename "$vdir")"
+          if [ "$vfirst" = 0 ]; then
+            printf ','
+          fi
+          vfirst=0
+          printf '{"version":"%s","requested_version":"%s","installed":true,"active":true}' "$ver" "$ver"
+        done
+      fi
+      printf ']'
+    done
+    printf '}\\n'
+    ;;
+  *"lock --global"*)
+    if [ -n "\${MISE_GLOBAL_CONFIG_FILE:-}" ]; then
+      lock_dir="$(dirname "$MISE_GLOBAL_CONFIG_FILE")"
+      printf '# fake mise.lock\\n' > "$lock_dir/mise.lock"
+    fi
+    ;;
+  "install "*)
+    shift
+    for spec in "$@"; do
+      case "$spec" in
+        aqua:*@*)
+          tool="\${spec%@*}"
+          ver="\${spec#*@}"
+          slug="$(tool_slug "$tool")"
+          bin_name="$(tool_bin "$tool")"
+          target_dir="$installs_root/$slug/$ver"
+          mkdir -p "$target_dir"
+          printf '#!/bin/sh\\nprintf "%s %s\\\\n" "%s" "%s"\\n' "$bin_name" "$ver" "$bin_name" "$ver" > "$target_dir/$bin_name"
+          chmod +x "$target_dir/$bin_name"
+          ;;
+      esac
+    done
+    ;;
+  "where "*)
+    spec="\${2:-}"
+    case "$spec" in
+      aqua:*@*)
+        tool="\${spec%@*}"
+        ver="\${spec#*@}"
+        slug="$(tool_slug "$tool")"
+        target_dir="$installs_root/$slug/$ver"
+        if [ -d "$target_dir" ]; then
+          printf '%s\\n' "$target_dir"
+          exit 0
+        fi
+        exit 1
+        ;;
+    esac
+    exit 1
     ;;
 esac
 exit 0
 `;
+  const gitStub = `#!/bin/sh
+printf 'git %s\\n' "$*" >> "${logFile}"
+if [ -n "\${STUB_GIT_ENV_LOG:-}" ]; then
+  env >> "$STUB_GIT_ENV_LOG"
+fi
+if [ "\${1:-}" = "clone" ] && [ -n "\${3:-}" ] && [ -n "\${STUB_GIT_FAIL_AFTER_MKDIR:-}" ]; then
+  mkdir -p "$3/.git"
+  exit "\${STUB_GIT_EXIT_CODE:-128}"
+fi
+if [ -n "\${STUB_GIT_FAIL:-}" ]; then
+  exit "\${STUB_GIT_EXIT_CODE:-1}"
+fi
+if [ "\${1:-}" = "clone" ] && [ -n "\${3:-}" ]; then
+  mkdir -p "$3"
+  if [ -n "\${STUB_GIT_SEED_STARTUP:-}" ]; then
+    printf '# cloned agent-home\\n' > "$3/startup.md"
+  fi
+fi
+exit 0
+`;
+  const ghStub = `#!/bin/sh
+printf 'gh %s\\n' "$*" >> "${logFile}"
+if [ "\${1:-}" = "auth" ] && [ "\${2:-}" = "status" ]; then
+  if [ -n "\${STUB_GH_AUTH_OK:-}" ]; then
+    exit 0
+  fi
+  exit 1
+fi
+if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "clone" ] && [ -n "\${4:-}" ] && [ -n "\${STUB_GH_FAIL_AFTER_MKDIR:-}" ]; then
+  mkdir -p "$4/.git"
+  exit "\${STUB_GH_EXIT_CODE:-1}"
+fi
+if [ -n "\${STUB_GH_FAIL:-}" ]; then
+  exit "\${STUB_GH_EXIT_CODE:-1}"
+fi
+if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "clone" ] && [ -n "\${4:-}" ]; then
+  mkdir -p "$4"
+  if [ -n "\${STUB_GH_SEED_STARTUP:-}" ]; then
+    printf '# cloned wiki-personal\\n' > "$4/startup.md"
+  fi
+fi
+exit 0
+`;
   writeFileSync(join(binDir, "brew"), brewStub);
   writeFileSync(join(binDir, "mise"), miseStub);
+  writeFileSync(join(binDir, "git"), gitStub);
+  writeFileSync(join(binDir, "gh"), ghStub);
   chmodSync(join(binDir, "brew"), 0o755);
   chmodSync(join(binDir, "mise"), 0o755);
+  chmodSync(join(binDir, "git"), 0o755);
+  chmodSync(join(binDir, "gh"), 0o755);
 
   return { binDir, logFile };
 }

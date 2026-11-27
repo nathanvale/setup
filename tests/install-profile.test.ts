@@ -1,6 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -12,7 +11,10 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { seedPointerTargets } from "./support/install-fixture.ts";
+import {
+  makeInstallStubBin,
+  seedPointerTargets,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -21,23 +23,7 @@ const repoRoot = join(import.meta.dir, "..");
 const cliPath = join(repoRoot, "src/cli.ts");
 
 function makeStubBin(root: string): string {
-  const binDir = join(root, "stub-bin");
-  mkdirSync(binDir, { recursive: true });
-  writeFileSync(join(binDir, "brew"), "#!/bin/sh\nexit 0\n");
-  writeFileSync(
-    join(binDir, "mise"),
-    `#!/bin/sh
-case "$*" in
-  *--json*)
-    printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
-    ;;
-esac
-exit 0
-`,
-  );
-  chmodSync(join(binDir, "brew"), 0o755);
-  chmodSync(join(binDir, "mise"), 0o755);
-  return binDir;
+  return makeInstallStubBin(root).binDir;
 }
 
 function runCli(

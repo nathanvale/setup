@@ -21,7 +21,8 @@
     },
     "/enabledPlugins/nathanvale-skills@nathanvale": true,
     "/enabledPlugins/nathanvale-skills-private@nathanvale-private": true,
-    "/enabledPlugins/mattpocock-skills@mattpocock": true
+    "/enabledPlugins/mattpocock-skills@mattpocock": true,
+    "/env/DISABLE_AUTOUPDATER": "1"
   },
   "hooks": [
     {

@@ -1,6 +1,12 @@
 import { join } from "node:path";
 import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import {
+  type AgentCliBackupCandidate,
+  findConflictingAgentCliLinks,
+  validateAgentCliStatePaths,
+  validatePinnedAgentCliTools,
+} from "../shared/agent-clis.ts";
+import {
   type BackupCandidate,
   findBackupableLinkConflicts,
 } from "../shared/backup.ts";
@@ -65,6 +71,23 @@ function formatConflictRefusalMessage(params: {
   return `${prefix} Run ${repairCommand} to back up conflicting regular files before linking.`;
 }
 
+function selectBackupCandidates(
+  backup: boolean,
+  regularFiles: readonly BackupCandidate[],
+  agentCliRegularFiles: readonly AgentCliBackupCandidate[],
+): {
+  readonly backupCandidates: readonly BackupCandidate[];
+  readonly agentCliBackupCandidates: readonly AgentCliBackupCandidate[];
+} {
+  if (!backup) {
+    return { backupCandidates: [], agentCliBackupCandidates: [] };
+  }
+  return {
+    backupCandidates: regularFiles,
+    agentCliBackupCandidates: agentCliRegularFiles,
+  };
+}
+
 function findMissingTools(
   profile: Profile,
   brewPath: string | null,
@@ -87,6 +110,8 @@ export type InstallPreflightRefusal =
       readonly ok: false;
       readonly causeCode:
         | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
+        | "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID"
+        | "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED"
         | "DOMAIN_SETUP_OWNED_KEY_INVALID"
         | "DOMAIN_SETUP_HARNESS_LINKED"
         | "DOMAIN_SETUP_SEED_LINKED"
@@ -103,6 +128,7 @@ export type InstallPreflightReady = {
   readonly activePointers: readonly PointerEntry[];
   readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
   readonly backupCandidates: readonly BackupCandidate[];
+  readonly agentCliBackupCandidates: readonly AgentCliBackupCandidate[];
   readonly brewPath: string | null;
   readonly misePath: string | null;
 };
@@ -211,14 +237,23 @@ export function runInstallPreflight(params: {
     };
   }
 
-  const { regularFiles, nonRegularPaths } = findBackupableLinkConflicts(
+  const linkConflictScan = findBackupableLinkConflicts(
     activeLinks,
     home,
     repoRoot,
   );
+  const agentCliConflictScan = findConflictingAgentCliLinks(home);
+  const regularDestinations = [
+    ...linkConflictScan.regularFiles.map((entry) => entry.destination),
+    ...agentCliConflictScan.regularFiles.map((entry) => entry.destination),
+  ];
+  const nonRegularPaths = [
+    ...linkConflictScan.nonRegularPaths,
+    ...agentCliConflictScan.nonRegularPaths,
+  ];
   const linkConflicts = backup
     ? nonRegularPaths
-    : [...regularFiles.map((entry) => entry.destination), ...nonRegularPaths];
+    : [...regularDestinations, ...nonRegularPaths];
   const conflicts = [
     ...linkConflicts,
     ...findConflictingSeedAncestors(activeSeeds, home, xdgDataHome),
@@ -232,7 +267,7 @@ export function runInstallPreflight(params: {
       message: formatConflictRefusalMessage({
         conflictCount: conflicts.length,
         backup,
-        backupableCount: regularFiles.length,
+        backupableCount: regularDestinations.length,
         repoRoot,
         profile,
       }),
@@ -247,6 +282,30 @@ export function runInstallPreflight(params: {
       causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
       message: `Refused: ${String(invalidSettings.length)} harness settings file(s) contain invalid JSON.`,
       data: { profile, invalidSettings },
+    };
+  }
+
+  const agentCliPins = validatePinnedAgentCliTools(repoRoot);
+  if (!agentCliPins.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID",
+      message: `Refused: ${agentCliPins.reason}`,
+      data: { profile, missingTools: agentCliPins.missingTools },
+    };
+  }
+
+  const agentCliPaths = validateAgentCliStatePaths(home);
+  if (!agentCliPaths.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED",
+      message: `Refused: agent CLI path ${agentCliPaths.linkedPath} is unsafe (${agentCliPaths.reason}).`,
+      data: {
+        profile,
+        linkedPath: agentCliPaths.linkedPath,
+        reason: agentCliPaths.reason,
+      },
     };
   }
 
@@ -266,7 +325,11 @@ export function runInstallPreflight(params: {
     ok: true,
     activePointers,
     ownedKeySpecs,
-    backupCandidates: backup ? regularFiles : [],
+    ...selectBackupCandidates(
+      backup,
+      linkConflictScan.regularFiles,
+      agentCliConflictScan.regularFiles,
+    ),
     brewPath,
     misePath,
   };

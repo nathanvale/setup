@@ -2,6 +2,11 @@ import type { commonCauses } from "agent-cli-kernel";
 import { changing } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
+  allAgentCliLinksInPlace,
+  applyAgentCliLinks,
+  resolveAgentCliBackupCandidates,
+} from "../shared/agent-clis.ts";
+import {
   allBackupRowsDone,
   applyBackupRun,
   type BackupProgressHook,
@@ -14,6 +19,12 @@ import {
   loadProfilePlan,
   writeProfileState,
 } from "../shared/filesystem.ts";
+import {
+  allInstructionReposSettled,
+  applyInstructionReposStep,
+  type InstructionRepoInstallResult,
+  type InstructionReposStepOutcome,
+} from "../shared/instruction-repos.ts";
 import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
 import { allPointersInPlace } from "../shared/pointers.ts";
 import type { PathValidator } from "../shared/programs.ts";
@@ -79,6 +90,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     effects: [
       "backup.apply",
       "install.tools",
+      "instruction-repos.apply",
       "links.apply",
       "missing-seeds.apply",
       "pointers.apply",
@@ -142,6 +154,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         activePointers,
         ownedKeySpecs,
         backupCandidates,
+        agentCliBackupCandidates,
         brewPath,
         misePath,
       } = preflight;
@@ -153,6 +166,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         brewLogPath: null,
         brewLogError: null,
         failedBrewEntries: [],
+        agentCliLinks: [],
       };
       let backupResult: BackupRunResult | null = null;
       let backupConfirmed = false;
@@ -160,6 +174,14 @@ export function createInstallCommand(options: InstallCommandOptions) {
       const appliedSeeds: SeedInstallResult[] = [];
       const appliedPointers: PointerInstallResult[] = [];
       const appliedOwnedKeys: OwnedKeyInstallResult[] = [];
+      const appliedInstructionRepos: InstructionRepoInstallResult[] = [];
+      let instructionReposOutcome: InstructionReposStepOutcome = {
+        confirmed: true,
+        failedRepo: null,
+        failedExitCode: null,
+        failedRepair: null,
+        timedOutRepo: null,
+      };
 
       const outcome = await options.state.transaction(
         context.state,
@@ -177,6 +199,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 programs: context.programs,
                 recorded,
                 profile,
+                home: options.home,
                 repoRoot: options.repoRoot,
                 stateRoot: options.stateRoot,
                 brewPath,
@@ -195,13 +218,23 @@ export function createInstallCommand(options: InstallCommandOptions) {
           );
           if (!tools.confirmed || toolFailed(tools)) return;
 
+          const resolvedBackupCandidates = backup
+            ? [
+                ...backupCandidates,
+                ...resolveAgentCliBackupCandidates(
+                  agentCliBackupCandidates,
+                  tools.agentCliLinks,
+                ),
+              ]
+            : [];
+
           backupResult = await transaction.record(
             "backup.apply",
             () =>
-              (backup && backupCandidates.length > 0) ||
+              (backup && resolvedBackupCandidates.length > 0) ||
               hasUnfinishedBackupRun(options.home, options.xdgDataHome)
                 ? applyBackupRun({
-                    candidates: backup ? backupCandidates : [],
+                    candidates: resolvedBackupCandidates,
                     home: options.home,
                     ...(options.xdgDataHome === undefined
                       ? {}
@@ -242,16 +275,19 @@ export function createInstallCommand(options: InstallCommandOptions) {
 
           await transaction.record(
             "links.apply",
-            () =>
-              applyLinksStep(
+            async () => {
+              await applyLinksStep(
                 activeLinks,
                 options.home,
                 options.repoRoot,
                 appliedItems,
-              ),
+              );
+              await applyAgentCliLinks(tools.agentCliLinks);
+            },
             () =>
               Promise.resolve(
-                allLinksInPlace(activeLinks, options.home, options.repoRoot),
+                allLinksInPlace(activeLinks, options.home, options.repoRoot) &&
+                  allAgentCliLinksInPlace(tools.agentCliLinks),
               ),
           );
 
@@ -281,6 +317,33 @@ export function createInstallCommand(options: InstallCommandOptions) {
             () =>
               Promise.resolve(allOwnedKeysInPlace(ownedKeySpecs, options.home)),
           );
+
+          instructionReposOutcome = await transaction.record(
+            "instruction-repos.apply",
+            (recorded) =>
+              applyInstructionReposStep({
+                programs: context.programs,
+                recorded,
+                home: options.home,
+                validatePath: options.validatePath,
+                signal: context.signal,
+                results: appliedInstructionRepos,
+              }),
+            (result) =>
+              Promise.resolve(
+                result.confirmed &&
+                  allInstructionReposSettled(
+                    appliedInstructionRepos,
+                    options.home,
+                  ),
+              ),
+          );
+          if (
+            !instructionReposOutcome.confirmed ||
+            instructionReposOutcome.failedRepo !== null
+          ) {
+            return;
+          }
 
           await transaction.record(
             "profile.write",
@@ -329,7 +392,11 @@ export function createInstallCommand(options: InstallCommandOptions) {
             causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
           },
           {
-            message: toolFailureMessage(profile, tools),
+            message: toolFailureMessage(
+              profile,
+              tools,
+              instructionReposOutcome,
+            ),
             data: null,
             transaction: outcome.proof,
           },
@@ -343,7 +410,11 @@ export function createInstallCommand(options: InstallCommandOptions) {
             causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
           },
           {
-            message: unconfirmedInstallMessage(profile, tools),
+            message: unconfirmedInstallMessage(
+              profile,
+              tools,
+              instructionReposOutcome,
+            ),
             data: null,
             transaction: outcome.proof,
           },
@@ -363,6 +434,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         appliedSeeds,
         appliedPointers,
         appliedOwnedKeys,
+        appliedInstructionRepos,
       });
       if (interruptedToolsIds.length > 0) {
         return context.result(

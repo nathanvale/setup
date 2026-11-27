@@ -264,11 +264,18 @@ export type AgentCliBinaryLink = {
   readonly source: string;
 };
 
+export type AgentCliBackupCandidate = {
+  readonly destination: string;
+  readonly templateDestination: string;
+  readonly tool: AgentCliToolSpec["tool"];
+  readonly homeRelativePath: string;
+};
+
 export function findConflictingAgentCliLinks(home: string): {
-  readonly regularFiles: readonly BackupCandidate[];
+  readonly regularFiles: readonly AgentCliBackupCandidate[];
   readonly nonRegularPaths: readonly string[];
 } {
-  const regularFiles: BackupCandidate[] = [];
+  const regularFiles: AgentCliBackupCandidate[] = [];
   const nonRegularPaths: string[] = [];
   for (const spec of agentCliTools) {
     const destination = agentCliLinkPath(home, spec.binary);
@@ -280,8 +287,7 @@ export function findConflictingAgentCliLinks(home: string): {
         regularFiles.push({
           destination,
           templateDestination,
-          source: spec.tool,
-          expectedSource: spec.tool,
+          tool: spec.tool,
           homeRelativePath: join(".local", "bin", spec.binary),
         });
       } else {
@@ -292,6 +298,30 @@ export function findConflictingAgentCliLinks(home: string): {
     }
   }
   return { regularFiles, nonRegularPaths };
+}
+
+export function resolveAgentCliBackupCandidates(
+  candidates: readonly AgentCliBackupCandidate[],
+  links: readonly AgentCliBinaryLink[],
+): readonly BackupCandidate[] {
+  const sourceByDestination = new Map(
+    links.map((link) => [link.destination, link.source]),
+  );
+  return candidates.map((candidate) => {
+    const expectedSource = sourceByDestination.get(candidate.destination);
+    if (expectedSource === undefined) {
+      throw new Error(
+        `Missing resolved link target for agent CLI backup destination: ${candidate.destination}`,
+      );
+    }
+    return {
+      destination: candidate.destination,
+      templateDestination: candidate.templateDestination,
+      source: candidate.tool,
+      expectedSource,
+      homeRelativePath: candidate.homeRelativePath,
+    };
+  });
 }
 
 export async function applyAgentCliLinks(

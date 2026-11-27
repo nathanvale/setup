@@ -4,6 +4,7 @@ import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
   allAgentCliLinksInPlace,
   applyAgentCliLinks,
+  resolveAgentCliBackupCandidates,
 } from "../shared/agent-clis.ts";
 import {
   allBackupRowsDone,
@@ -153,6 +154,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         activePointers,
         ownedKeySpecs,
         backupCandidates,
+        agentCliBackupCandidates,
         brewPath,
         misePath,
       } = preflight;
@@ -216,13 +218,23 @@ export function createInstallCommand(options: InstallCommandOptions) {
           );
           if (!tools.confirmed || toolFailed(tools)) return;
 
+          const resolvedBackupCandidates = backup
+            ? [
+                ...backupCandidates,
+                ...resolveAgentCliBackupCandidates(
+                  agentCliBackupCandidates,
+                  tools.agentCliLinks,
+                ),
+              ]
+            : [];
+
           backupResult = await transaction.record(
             "backup.apply",
             () =>
-              (backup && backupCandidates.length > 0) ||
+              (backup && resolvedBackupCandidates.length > 0) ||
               hasUnfinishedBackupRun(options.home, options.xdgDataHome)
                 ? applyBackupRun({
-                    candidates: backup ? backupCandidates : [],
+                    candidates: resolvedBackupCandidates,
                     home: options.home,
                     ...(options.xdgDataHome === undefined
                       ? {}

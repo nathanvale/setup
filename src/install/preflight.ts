@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import {
+  type AgentCliBackupCandidate,
   findConflictingAgentCliLinks,
   validateAgentCliStatePaths,
   validatePinnedAgentCliTools,
@@ -70,6 +71,23 @@ function formatConflictRefusalMessage(params: {
   return `${prefix} Run ${repairCommand} to back up conflicting regular files before linking.`;
 }
 
+function selectBackupCandidates(
+  backup: boolean,
+  regularFiles: readonly BackupCandidate[],
+  agentCliRegularFiles: readonly AgentCliBackupCandidate[],
+): {
+  readonly backupCandidates: readonly BackupCandidate[];
+  readonly agentCliBackupCandidates: readonly AgentCliBackupCandidate[];
+} {
+  if (!backup) {
+    return { backupCandidates: [], agentCliBackupCandidates: [] };
+  }
+  return {
+    backupCandidates: regularFiles,
+    agentCliBackupCandidates: agentCliRegularFiles,
+  };
+}
+
 function findMissingTools(
   profile: Profile,
   brewPath: string | null,
@@ -110,6 +128,7 @@ export type InstallPreflightReady = {
   readonly activePointers: readonly PointerEntry[];
   readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
   readonly backupCandidates: readonly BackupCandidate[];
+  readonly agentCliBackupCandidates: readonly AgentCliBackupCandidate[];
   readonly brewPath: string | null;
   readonly misePath: string | null;
 };
@@ -224,9 +243,9 @@ export function runInstallPreflight(params: {
     repoRoot,
   );
   const agentCliConflictScan = findConflictingAgentCliLinks(home);
-  const regularFiles = [
-    ...linkConflictScan.regularFiles,
-    ...agentCliConflictScan.regularFiles,
+  const regularDestinations = [
+    ...linkConflictScan.regularFiles.map((entry) => entry.destination),
+    ...agentCliConflictScan.regularFiles.map((entry) => entry.destination),
   ];
   const nonRegularPaths = [
     ...linkConflictScan.nonRegularPaths,
@@ -234,7 +253,7 @@ export function runInstallPreflight(params: {
   ];
   const linkConflicts = backup
     ? nonRegularPaths
-    : [...regularFiles.map((entry) => entry.destination), ...nonRegularPaths];
+    : [...regularDestinations, ...nonRegularPaths];
   const conflicts = [
     ...linkConflicts,
     ...findConflictingSeedAncestors(activeSeeds, home, xdgDataHome),
@@ -248,7 +267,7 @@ export function runInstallPreflight(params: {
       message: formatConflictRefusalMessage({
         conflictCount: conflicts.length,
         backup,
-        backupableCount: regularFiles.length,
+        backupableCount: regularDestinations.length,
         repoRoot,
         profile,
       }),
@@ -306,7 +325,11 @@ export function runInstallPreflight(params: {
     ok: true,
     activePointers,
     ownedKeySpecs,
-    backupCandidates: backup ? regularFiles : [],
+    ...selectBackupCandidates(
+      backup,
+      linkConflictScan.regularFiles,
+      agentCliConflictScan.regularFiles,
+    ),
     brewPath,
     misePath,
   };

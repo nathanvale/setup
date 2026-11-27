@@ -1,7 +1,10 @@
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
-import { runMiseToolsInstall } from "../shared/agent-clis.ts";
+import {
+  type AgentCliBinaryLink,
+  runMiseToolsInstall,
+} from "../shared/agent-clis.ts";
 import type { BackupRunResult } from "../shared/backup.ts";
 import {
   applyAtomicSymlink,
@@ -72,6 +75,7 @@ export type ToolsStepOutcome = {
   readonly brewLogPath: string | null;
   readonly brewLogError: string | null;
   readonly failedBrewEntries: readonly string[];
+  readonly agentCliLinks: readonly AgentCliBinaryLink[];
 };
 
 export async function runToolsStep<Effect extends string>(params: {
@@ -120,6 +124,7 @@ export async function runToolsStep<Effect extends string>(params: {
         miseExitCode: null,
         timedOutTool,
         ...failure,
+        agentCliLinks: [],
       };
     }
   }
@@ -142,6 +147,7 @@ export async function runToolsStep<Effect extends string>(params: {
       brewLogPath: null,
       brewLogError: null,
       failedBrewEntries: [],
+      agentCliLinks: miseOutcome.binaryLinks,
     };
   }
   return {
@@ -152,6 +158,7 @@ export async function runToolsStep<Effect extends string>(params: {
     brewLogPath: null,
     brewLogError: null,
     failedBrewEntries: [],
+    agentCliLinks: [],
   };
 }
 

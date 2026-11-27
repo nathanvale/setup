@@ -10,7 +10,12 @@ import { chmod, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
-import { applyAtomicSymlink, isMissingError } from "./filesystem.ts";
+import type { BackupCandidate } from "./backup.ts";
+import {
+  applyAtomicSymlink,
+  inspectLinkStatus,
+  isMissingError,
+} from "./filesystem.ts";
 import { findLinkedPathInHome, writeAtomicFile } from "./pointers.ts";
 import type { PathValidator } from "./programs.ts";
 import {
@@ -254,10 +259,62 @@ export function resolveBinaryInInstallDir(
   return null;
 }
 
+export type AgentCliBinaryLink = {
+  readonly destination: string;
+  readonly source: string;
+};
+
+export function findConflictingAgentCliLinks(home: string): {
+  readonly regularFiles: readonly BackupCandidate[];
+  readonly nonRegularPaths: readonly string[];
+} {
+  const regularFiles: BackupCandidate[] = [];
+  const nonRegularPaths: string[] = [];
+  for (const spec of agentCliTools) {
+    const destination = agentCliLinkPath(home, spec.binary);
+    const templateDestination = `~/.local/bin/${spec.binary}`;
+    try {
+      const stat = lstatSync(destination);
+      if (stat.isSymbolicLink()) continue;
+      if (stat.isFile()) {
+        regularFiles.push({
+          destination,
+          templateDestination,
+          source: spec.tool,
+          expectedSource: spec.tool,
+          homeRelativePath: join(".local", "bin", spec.binary),
+        });
+      } else {
+        nonRegularPaths.push(templateDestination);
+      }
+    } catch (error) {
+      if (!isMissingError(error)) throw error;
+    }
+  }
+  return { regularFiles, nonRegularPaths };
+}
+
+export async function applyAgentCliLinks(
+  links: readonly AgentCliBinaryLink[],
+): Promise<void> {
+  for (const link of links) {
+    await applyAtomicSymlink(link.destination, link.source);
+  }
+}
+
+export function allAgentCliLinksInPlace(
+  links: readonly AgentCliBinaryLink[],
+): boolean {
+  return links.every(
+    (link) => inspectLinkStatus(link.destination, link.source) === "in-place",
+  );
+}
+
 type MiseToolsOutcome = {
   readonly confirmed: boolean;
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly binaryLinks: readonly AgentCliBinaryLink[];
 };
 
 async function runSingleMiseCommand<Effect extends string>(params: {
@@ -283,10 +340,11 @@ async function runSingleMiseCommand<Effect extends string>(params: {
     confirmed: isConfirmedProgramResult(result, params.signal.aborted),
     exitCode: result.exitCode,
     timedOut: programTimedOut(result),
+    binaryLinks: [],
   };
 }
 
-async function linkPinnedAgentCliBinaries(params: {
+async function resolvePinnedAgentCliLinks(params: {
   readonly programs: ProgramsCapability;
   readonly home: string;
   readonly misePath: string;
@@ -296,6 +354,7 @@ async function linkPinnedAgentCliBinaries(params: {
   readonly signal: AbortSignal;
 }): Promise<MiseToolsOutcome> {
   const validatedMise = params.validatePath(params.misePath);
+  const binaryLinks: AgentCliBinaryLink[] = [];
   for (const entry of params.entries) {
     const whereResult = await runInspectProgram(
       params.programs,
@@ -313,22 +372,23 @@ async function linkPinnedAgentCliBinaries(params: {
         confirmed,
         exitCode: whereResult.exitCode,
         timedOut: programTimedOut(whereResult),
+        binaryLinks: [],
       };
     }
     const installDir = whereResult.stdout.trim();
     if (installDir.length === 0) {
-      return { confirmed: true, exitCode: 1, timedOut: false };
+      return { confirmed: true, exitCode: 1, timedOut: false, binaryLinks: [] };
     }
     const binaryPath = resolveBinaryInInstallDir(installDir, entry.binary);
     if (binaryPath === null) {
-      return { confirmed: true, exitCode: 1, timedOut: false };
+      return { confirmed: true, exitCode: 1, timedOut: false, binaryLinks: [] };
     }
-    await applyAtomicSymlink(
-      agentCliLinkPath(params.home, entry.binary),
-      binaryPath,
-    );
+    binaryLinks.push({
+      destination: agentCliLinkPath(params.home, entry.binary),
+      source: binaryPath,
+    });
   }
-  return { confirmed: true, exitCode: 0, timedOut: false };
+  return { confirmed: true, exitCode: 0, timedOut: false, binaryLinks };
 }
 
 export async function runMiseToolsInstall<Effect extends string>(params: {
@@ -356,7 +416,7 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
 
   const pins = validatePinnedAgentCliTools(params.repoRoot);
   if (!pins.ok) {
-    return { confirmed: true, exitCode: 1, timedOut: false };
+    return { confirmed: true, exitCode: 1, timedOut: false, binaryLinks: [] };
   }
   await ensureAgentClisConfig(params.home, pins.entries);
   const miseEnv = agentClisMiseEnv(params.home);
@@ -388,7 +448,7 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
     return installOutcome;
   }
 
-  return linkPinnedAgentCliBinaries({
+  return resolvePinnedAgentCliLinks({
     programs: params.programs,
     home: params.home,
     misePath: params.misePath,

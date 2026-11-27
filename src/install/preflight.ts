@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import {
+  findConflictingAgentCliLinks,
   validateAgentCliStatePaths,
   validatePinnedAgentCliTools,
 } from "../shared/agent-clis.ts";
@@ -217,11 +218,20 @@ export function runInstallPreflight(params: {
     };
   }
 
-  const { regularFiles, nonRegularPaths } = findBackupableLinkConflicts(
+  const linkConflictScan = findBackupableLinkConflicts(
     activeLinks,
     home,
     repoRoot,
   );
+  const agentCliConflictScan = findConflictingAgentCliLinks(home);
+  const regularFiles = [
+    ...linkConflictScan.regularFiles,
+    ...agentCliConflictScan.regularFiles,
+  ];
+  const nonRegularPaths = [
+    ...linkConflictScan.nonRegularPaths,
+    ...agentCliConflictScan.nonRegularPaths,
+  ];
   const linkConflicts = backup
     ? nonRegularPaths
     : [...regularFiles.map((entry) => entry.destination), ...nonRegularPaths];

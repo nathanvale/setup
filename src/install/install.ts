@@ -2,6 +2,10 @@ import type { commonCauses } from "agent-cli-kernel";
 import { changing } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
+  allAgentCliLinksInPlace,
+  applyAgentCliLinks,
+} from "../shared/agent-clis.ts";
+import {
   allBackupRowsDone,
   applyBackupRun,
   type BackupProgressHook,
@@ -160,6 +164,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         brewLogPath: null,
         brewLogError: null,
         failedBrewEntries: [],
+        agentCliLinks: [],
       };
       let backupResult: BackupRunResult | null = null;
       let backupConfirmed = false;
@@ -258,16 +263,19 @@ export function createInstallCommand(options: InstallCommandOptions) {
 
           await transaction.record(
             "links.apply",
-            () =>
-              applyLinksStep(
+            async () => {
+              await applyLinksStep(
                 activeLinks,
                 options.home,
                 options.repoRoot,
                 appliedItems,
-              ),
+              );
+              await applyAgentCliLinks(tools.agentCliLinks);
+            },
             () =>
               Promise.resolve(
-                allLinksInPlace(activeLinks, options.home, options.repoRoot),
+                allLinksInPlace(activeLinks, options.home, options.repoRoot) &&
+                  allAgentCliLinksInPlace(tools.agentCliLinks),
               ),
           );
 

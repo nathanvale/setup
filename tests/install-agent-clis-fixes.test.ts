@@ -369,4 +369,102 @@ describe("agent CLIs check drift, atomic clones, named clone failures, and prefl
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  test("existing real file or directory at ~/.local/bin/claude is refused in preflight without --backup, and a real file is backed up and linked with --backup", () => {
+    const root = testFolder("install-agent-cli-conflict-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(join(home, ".local", "bin"), { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
+      const { binDir, logFile } = makeInstallStubBin(root);
+      const env = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+        PATH: `${binDir}:/usr/bin:/bin`,
+      };
+
+      const claudeDest = join(home, ".local", "bin", "claude");
+      writeFileSync(claudeDest, "#!/bin/sh\necho native-claude\n");
+      chmodSync(claudeDest, 0o755);
+
+      const beforeRefuse = captureFingerprint(home);
+      const refused = runSetupCli(
+        ["install", "--profile", "shell", "--json"],
+        env,
+      );
+      expect(refused.exitCode).toBe(3);
+      expect(refused.parsed).toMatchObject({
+        result: {
+          outcome: "refused",
+          causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+          transactionState: "unchanged",
+        },
+      });
+      expect(readStubCalls(logFile)).toEqual([]);
+      expect(
+        compareFingerprints(beforeRefuse, captureFingerprint(home)).equal,
+      ).toBe(true);
+
+      const backedUp = runSetupCli(
+        ["install", "--profile", "shell", "--backup", "--json"],
+        env,
+      );
+      expect({ exitCode: backedUp.exitCode, stderr: backedUp.stderr }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(readlinkSync(claudeDest)).toBe(
+        join(
+          root,
+          "fake-mise-installs",
+          "aqua-anthropics-claude-code",
+          "2.1.332",
+          "claude",
+        ),
+      );
+      const backupsDir = join(
+        home,
+        ".local",
+        "share",
+        "my-agent-dojo",
+        "setup",
+        "backups",
+      );
+      const runs = readdirSync(backupsDir);
+      expect(runs.length).toBe(1);
+      const runDir = runs[0] ?? "";
+      expect(
+        readFileSync(
+          join(backupsDir, runDir, ".local", "bin", "claude"),
+          "utf8",
+        ),
+      ).toBe("#!/bin/sh\necho native-claude\n");
+
+      const dirHome = join(root, "home-dir");
+      const dirState = join(root, "state-dir");
+      mkdirSync(join(dirHome, ".local", "bin", "claude"), { recursive: true });
+      mkdirSync(dirState, { recursive: true });
+      seedPointerTargets(dirHome);
+      const dirRefused = runSetupCli(
+        ["install", "--profile", "shell", "--backup", "--json"],
+        {
+          HOME: dirHome,
+          XDG_STATE_HOME: dirState,
+          PATH: `${binDir}:/usr/bin:/bin`,
+        },
+      );
+      expect(dirRefused.exitCode).toBe(3);
+      expect(dirRefused.parsed).toMatchObject({
+        result: {
+          outcome: "refused",
+          causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
+          transactionState: "unchanged",
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

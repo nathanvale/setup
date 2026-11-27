@@ -2,7 +2,7 @@
 #
 # This is the declared desktop and server baseline. It records the exact versions consumed
 # by `bin/dotfiles/toolchain`; it is not an installer lockfile or an apply plan.
-# Mise owns the selected Node, Bun, Python, Beads, Greptile, QMD, and npm defaults. npm is
+# Mise owns the selected Node, Bun, Python, Greptile, QMD, and npm defaults. npm is
 # explicitly subordinate to Node. Mise is the only configured Node owner; the
 # existing pyenv and Homebrew runtimes remain live fallbacks until a separately
 # authorized migration.
@@ -11,7 +11,6 @@
 node|26.9.0|mise|source_declared|-
 bun|1.4.4|mise|source_declared|-
 python|3.11.9|mise|source_declared|-
-bd|1.3.0|mise|source_declared|-
 greptile|3.8.0|mise|source_declared|-
 qmd|2.9.0|mise|source_declared|-
 git|2.50.1|system|unqualified|-

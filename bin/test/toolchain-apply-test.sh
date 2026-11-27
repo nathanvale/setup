@@ -18,15 +18,9 @@ LOCK_ORACLE="$TEST_ROOT/lock.oracle"
 LOCK_PRE_ORACLE="$TEST_ROOT/lock.pre.oracle"
 LOCK_V3_ORACLE="$TEST_ROOT/lock.v3.oracle"
 LOCK_V4_FRESH_ORACLE="$TEST_ROOT/lock.v4-fresh.oracle"
-LOCK_WITHOUT_BEADS_ORACLE="$TEST_ROOT/lock.without-beads.oracle"
-LOCK_STALE_BEADS_ORACLE="$TEST_ROOT/lock.stale-beads.oracle"
 NEGATIVE_LOCKS="$TEST_ROOT/negative-locks"
 LOCK_OUTPUT_LEDGER="$TEST_ROOT/lock-output-ledger"
 CONTRACT_ORACLE="$TEST_ROOT/contract.oracle"
-BEADS_LOCK_VERSION='1.3.0'
-BEADS_LOCK_ASSET='beads_1.3.0_darwin_arm64.tar.gz'
-BEADS_LOCK_URL="https://github.com/gastownhall/beads/releases/download/v$BEADS_LOCK_VERSION/$BEADS_LOCK_ASSET"
-BEADS_LOCK_SHA256='7cc77367d0b84c50243a1108bc1f73648699211257d414b917540bf868e6bb85'
 assertion_count=0
 
 cleanup() { chmod -R u+w "$TEST_ROOT" 2>/dev/null || true; rm -rf "$TEST_ROOT"; }
@@ -65,13 +59,12 @@ assert_process_group_gone() {
 # the column selected by MISE_TEST_ORACLE_COLUMN (default 2), so a test that
 # declares another version must also select the column that matches it.
 # Columns 2 through 8: Node 26.9.0 through 26.9.6. Column 9: Node 26.9.7
-# (sealed control). Column 10: Beads 1.2.2 (verified rollback baseline).
+# (sealed control). Column 10: Bun 1.4.3 (verified rollback baseline).
 # Column 11: independently wrong npm control for Node 26.9.1.
 cat >"$ORACLE" <<'EOF'
 node|26.9.0|26.9.1|26.9.2|26.9.3|26.9.4|26.9.5|26.9.6|26.9.7|26.9.0|26.9.1
-bun|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4
+bun|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.3|1.4.4
 python|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9
-bd|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.3.0|1.2.2|1.3.0
 greptile|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0
 qmd|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0
 npm|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.1|11.19.0
@@ -79,7 +72,7 @@ EOF
 # Independent oracle: these lock bodies are test-owned TOML in the
 # `lockfile_version = 2` shape Mise 2026.9.10 writes. They are never derived
 # from the source declaration or from production parsing. Each negative fixture
-# perturbs exactly one fact about the Beads record.
+# perturbs one lock structure or format invariant.
 write_lock() {
   local path="$1" format="${2-lockfile_version = 2}"
   {
@@ -94,109 +87,50 @@ node_lock_entry() {
     'checksum = "sha256:6f3de7ed853ee283b4bf24b6e426618f1d357401ce5815db1866eb85eb4b05d9"' \
     'url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-arm64.tar.gz"' ''
 }
-beads_lock_entry() {
-  local version="$1" backend="$2" specifiers="$3" checksum="$4" url="$5"
-  printf '%s\n' '[[tools."github:gastownhall/beads"]]' "version = \"$version\"" "backend = \"$backend\"" "specifiers = $specifiers" '' \
-    '[tools."github:gastownhall/beads"."platforms.macos-arm64"]' "checksum = \"sha256:$checksum\"" "url = \"$url\""
-}
-official_beads_lock_entry() {
-  beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' "[\"$BEADS_LOCK_VERSION\"]" "$BEADS_LOCK_SHA256" "$BEADS_LOCK_URL"
-}
 mkdir -p "$NEGATIVE_LOCKS"
-{ node_lock_entry; official_beads_lock_entry; } | write_lock "$LOCK_PRE_ORACLE"
-# Install enrichment adds a Node platform and Mise-owned Beads asset metadata.
+node_lock_entry | write_lock "$LOCK_PRE_ORACLE"
+# Install enrichment adds a Node platform entry to the lock.
 {
   node_lock_entry
   printf '%s\n' '[tools.node."platforms.macos-x64"]' \
     'checksum = "sha256:06b2e742ed9025dc84adc830243b3f731956eac9c321bccd0ede384209af02a8"' \
-    'url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-x64.tar.gz"' ''
-  official_beads_lock_entry
-  printf '%s\n' 'url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566378329"' 'provenance = "github-attestations"'
+    'url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-x64.tar.gz"'
 } | write_lock "$LOCK_ORACLE"
-node_lock_entry | write_lock "$LOCK_WITHOUT_BEADS_ORACLE"
-{
-  node_lock_entry
-  beads_lock_entry '1.2.2' 'github:gastownhall/beads' '["1.2.2"]' \
-    '2aa1245c666419900d2d6993a05049e92c40e0e601d19579cca5b07a7bb8021d' \
-    'https://github.com/gastownhall/beads/releases/download/v1.2.2/beads_1.2.2_darwin_arm64.tar.gz'
-} | write_lock "$LOCK_STALE_BEADS_ORACLE"
-{ node_lock_entry; official_beads_lock_entry | sed '$s/"$//'; } | write_lock "$NEGATIVE_LOCKS/malformed.lock"
-# Every Beads fact is intact; the only defect is a tolerated extra field whose
-# bare value is not TOML. A lenient reader would accept this lock.
-{ node_lock_entry; official_beads_lock_entry; printf '%s\n' 'extra = nope'; } | write_lock "$NEGATIVE_LOCKS/bare-value.lock"
+node_lock_entry | sed '/^url = /s/"$//' | write_lock "$NEGATIVE_LOCKS/malformed.lock"
+# Every lock record is intact; the only defect is an extra field whose bare
+# value is not TOML. A lenient reader would accept this lock.
+{ node_lock_entry; printf '%s\n' 'extra = nope'; } | write_lock "$NEGATIVE_LOCKS/bare-value.lock"
 # Shape-valid but semantically impossible date: Python tomllib rejects it, and
 # no required Mise lock field is a date or time, so the reader must not accept
 # any bare date or time scalar.
-{ node_lock_entry; official_beads_lock_entry; printf '%s\n' 'extra = 2026-99-99'; } | write_lock "$NEGATIVE_LOCKS/malformed-date.lock"
+{ node_lock_entry; printf '%s\n' 'extra = 2026-99-99'; } | write_lock "$NEGATIVE_LOCKS/malformed-date.lock"
 {
-  node_lock_entry; official_beads_lock_entry
-  printf '%s\n' '' '[tools."github:gastownhall/beads"."platforms.macos-arm64"]' "checksum = \"sha256:$BEADS_LOCK_SHA256\"" "url = \"$BEADS_LOCK_URL\""
+  node_lock_entry
+  printf '%s\n' '[tools.node."platforms.macos-arm64"]' \
+    'checksum = "sha256:6f3de7ed853ee283b4bf24b6e426618f1d357401ce5815db1866eb85eb4b05d9"' \
+    'url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-arm64.tar.gz"'
 } | write_lock "$NEGATIVE_LOCKS/duplicate-platform.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'ubi:gastownhall/beads' "[\"$BEADS_LOCK_VERSION\"]" "$BEADS_LOCK_SHA256" "$BEADS_LOCK_URL"; } | write_lock "$NEGATIVE_LOCKS/wrong-backend.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' '["1.2.2"]' "$BEADS_LOCK_SHA256" "$BEADS_LOCK_URL"; } | write_lock "$NEGATIVE_LOCKS/wrong-specifier.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' "[\"$BEADS_LOCK_VERSION\", \"$BEADS_LOCK_VERSION\"]" "$BEADS_LOCK_SHA256" "$BEADS_LOCK_URL"; } | write_lock "$NEGATIVE_LOCKS/duplicate-specifier.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' "\"$BEADS_LOCK_VERSION\"" "$BEADS_LOCK_SHA256" "$BEADS_LOCK_URL"; } | write_lock "$NEGATIVE_LOCKS/string-specifier.lock"
-{ node_lock_entry; official_beads_lock_entry | grep -v '^specifiers = '; } | write_lock "$NEGATIVE_LOCKS/missing-specifier.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' "[\"$BEADS_LOCK_VERSION\"]" "$BEADS_LOCK_SHA256" "${BEADS_LOCK_URL/darwin_arm64/darwin_amd64}"; } | write_lock "$NEGATIVE_LOCKS/wrong-url.lock"
-{ node_lock_entry; beads_lock_entry "$BEADS_LOCK_VERSION" 'github:gastownhall/beads' "[\"$BEADS_LOCK_VERSION\"]" "${BEADS_LOCK_SHA256/7cc7/7cc8}" "$BEADS_LOCK_URL"; } | write_lock "$NEGATIVE_LOCKS/wrong-checksum.lock"
-{ node_lock_entry; official_beads_lock_entry; printf '\n'; official_beads_lock_entry; } | write_lock "$NEGATIVE_LOCKS/duplicate-entry.lock"
-{ node_lock_entry; official_beads_lock_entry | sed -n '1,4p'; } | write_lock "$NEGATIVE_LOCKS/missing-platform.lock"
-{ node_lock_entry; official_beads_lock_entry | sed '1s/^\[\[\(.*\)\]\]$/[\1]/'; } | write_lock "$NEGATIVE_LOCKS/plain-table-entry.lock"
-{ node_lock_entry; official_beads_lock_entry; } | write_lock "$NEGATIVE_LOCKS/legacy-format.lock" ''
-{ node_lock_entry; official_beads_lock_entry; } | write_lock "$NEGATIVE_LOCKS/future-format.lock" 'lockfile_version = 5'
-{ node_lock_entry; official_beads_lock_entry; } | write_lock "$NEGATIVE_LOCKS/string-format.lock" 'lockfile_version = "4"'
-{ node_lock_entry; official_beads_lock_entry; } | write_lock "$LOCK_V3_ORACLE" 'lockfile_version = 3'
+node_lock_entry | write_lock "$NEGATIVE_LOCKS/legacy-format.lock" ''
+node_lock_entry | write_lock "$NEGATIVE_LOCKS/future-format.lock" 'lockfile_version = 5'
+node_lock_entry | write_lock "$NEGATIVE_LOCKS/string-format.lock" 'lockfile_version = "4"'
+node_lock_entry | write_lock "$LOCK_V3_ORACLE" 'lockfile_version = 3'
 cat >"$LOCK_V4_FRESH_ORACLE" <<'EOF'
 # @generated - this file is auto-generated by `mise lock` https://mise.jdx.dev/dev-tools/mise-lock.html
 
 lockfile_version = 4
 
-[[tools."github:gastownhall/beads"]]
-version = "1.3.0"
-backend = "github:gastownhall/beads"
-specifiers = ["1.3.0"]
+[[tools.node]]
+version = "26.9.0"
+backend = "core:node"
+specifiers = ["26.9.0"]
 
-[tools."github:gastownhall/beads"."platforms.linux-arm64"]
-checksum = "sha256:4ce9446a68edc13202b76c84a47d66fb3dad2787b6464c9522a108faf9c1c608"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364067"
-provenance = "github-attestations"
+[tools.node."platforms.macos-arm64"]
+checksum = "sha256:6f3de7ed853ee283b4bf24b6e426618f1d357401ce5815db1866eb85eb4b05d9"
+url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-arm64.tar.gz"
 
-[tools."github:gastownhall/beads"."platforms.linux-arm64-musl"]
-checksum = "sha256:4ce9446a68edc13202b76c84a47d66fb3dad2787b6464c9522a108faf9c1c608"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364067"
-provenance = "github-attestations"
-
-[tools."github:gastownhall/beads"."platforms.linux-x64"]
-checksum = "sha256:2f92b904ecf35b607e44dc5c39229173af69c54f1183e8d709f1773540cdcf3b"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364019"
-provenance = "github-attestations"
-
-[tools."github:gastownhall/beads"."platforms.linux-x64-musl"]
-checksum = "sha256:2f92b904ecf35b607e44dc5c39229173af69c54f1183e8d709f1773540cdcf3b"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364019"
-provenance = "github-attestations"
-
-[tools."github:gastownhall/beads"."platforms.macos-arm64"]
-checksum = "sha256:7cc77367d0b84c50243a1108bc1f73648699211257d414b917540bf868e6bb85"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566378329"
-provenance = "github-attestations"
-
-[tools."github:gastownhall/beads"."platforms.macos-x64"]
-checksum = "sha256:dfd8a6918bc2a58a0dbc727f7e4039766e323dfa15e4ccab250d640851e290d5"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566378411"
-provenance = "github-attestations"
-
-[tools."github:gastownhall/beads"."platforms.windows-x64"]
-checksum = "sha256:fa4c72c5d27f68f906e89a759656b5a051b330088c4acc38fa445cbb561e5cdf"
-url = "https://github.com/gastownhall/beads/releases/download/v1.3.0/beads_1.3.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/gastownhall/beads/releases/assets/566364168"
-provenance = "github-attestations"
+[tools.node."platforms.macos-x64"]
+checksum = "sha256:06b2e742ed9025dc84adc830243b3f731956eac9c321bccd0ede384209af02a8"
+url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-x64.tar.gz"
 
 [[tools."npm:@tobilu/qmd"]]
 version = "2.9.0"
@@ -279,11 +213,7 @@ case "$1" in
   elif [[ -n "${MISE_TEST_FORCE_LOCK_FIXTURE:-}" && "$post_install_refresh" == false ]]; then
     cp "$MISE_TEST_FORCE_LOCK_FIXTURE" "$lock_file"
   elif [[ ! -e "$lock_file" && ! -L "$lock_file" ]]; then
-    if [[ -n "${MISE_TEST_LOCK_MUTATION_MARKER:-}" && -e "$MISE_TEST_LOCK_MUTATION_MARKER" ]]; then
-      cp "$TOOLCHAIN_LOCK_WITHOUT_BEADS_ORACLE" "$lock_file"
-    else
-      cp "$TOOLCHAIN_LOCK_PRE_ORACLE" "$lock_file"
-    fi
+    cp "$TOOLCHAIN_LOCK_PRE_ORACLE" "$lock_file"
   fi
   [[ "$post_install_refresh" == false ]] || rm -f "$MISE_TEST_POST_INSTALL_LOCK_MARKER"
   if [[ -n "${MISE_TEST_LOCK_OUTPUT_LEDGER:-}" ]]; then
@@ -314,7 +244,7 @@ case "$1" in
   [[ -z "${MISE_TEST_POST_INSTALL_LOCK_MARKER:-}" ]] || printf '%s\n' "$MISE_GLOBAL_CONFIG_FILE" >"$MISE_TEST_POST_INSTALL_LOCK_MARKER"
   ;;
  which)
-  case "$2" in node|bun|python|bd|greptile|qmd) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
+  case "$2" in node|bun|python|greptile|qmd) printf '%s/%s\n' "$TOOLCHAIN_FAKE_RUNTIME" "$2" ;; *) exit 97;; esac
  ;;
  exec)
   # Independent oracle: every answer comes from the test-owned table, never
@@ -333,7 +263,7 @@ case "$1" in
   elif [[ "$tool" == node && "${MISE_TEST_VERIFY_FAILURE_MODE:-}" == always ]]; then
     version='0.0.0'
   fi
-  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; bd) printf 'bd version %s (fixture)\n' "$version";; greptile) [[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96; printf '%s\n' "$version";; qmd) printf 'qmd %s (fixture)\n' "$version";; *) exit 97;; esac
+  case "$tool" in node) printf 'v%s\n' "$version";; bun) printf '%s\n' "$version";; python) printf 'Python %s\n' "$version";; greptile) [[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96; printf '%s\n' "$version";; qmd) printf 'qmd %s (fixture)\n' "$version";; *) exit 97;; esac
   ;;
  *) exit 97;;
 esac
@@ -454,7 +384,6 @@ export TOOLCHAIN_MISE_CONTEXT_LEDGER="$MISE_CONTEXT_LEDGER"
 export TOOLCHAIN_MISE_PYTHON_ATTESTATION_LEDGER="$MISE_PYTHON_ATTESTATION_LEDGER"
 export TOOLCHAIN_FAKE_RUNTIME="$TEST_ROOT/runtime" TOOLCHAIN_ORACLE="$ORACLE"
 export TOOLCHAIN_LOCK_ORACLE="$LOCK_ORACLE" TOOLCHAIN_LOCK_PRE_ORACLE="$LOCK_PRE_ORACLE"
-export TOOLCHAIN_LOCK_WITHOUT_BEADS_ORACLE="$LOCK_WITHOUT_BEADS_ORACLE"
 export MISE_TEST_LOCK_OUTPUT_LEDGER="$LOCK_OUTPUT_LEDGER"
 unset MISE_GLOBAL_CONFIG_FILE MISE_CEILING_PATHS
 export MISE_DATA_DIR="$TEST_ROOT/hostile-mise-data"
@@ -583,16 +512,12 @@ assert_file "$state/revisions/$revision/config.toml" 'apply publishes the staged
 assert_file "$state/revisions/$revision/mise.lock" 'apply publishes a generated lock'
 assert_file "$state/revisions/$revision/receipt.json" 'apply publishes a bounded receipt'
 assert_file "$state/revisions/$revision/manifest.tsv" 'apply publishes the snapshotted manifest'
-assert_equals 'bd|1.3.0|mise|source_declared|-' "$(grep '^bd|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Beads 1.3.0 under Mise'
 assert_equals 'greptile|3.8.0|mise|source_declared|-' "$(grep '^greptile|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins Greptile 3.8.0 under Mise'
 assert_equals '1' "$(grep -Fxc '"npm:greptile" = "3.8.0"' "$state/revisions/$revision/config.toml" || true)" 'published config requests Greptile 3.8.0 from the npm backend'
 assert_equals 'qmd|2.9.0|mise|source_declared|-' "$(grep '^qmd|' "$state/revisions/$revision/manifest.tsv")" 'published manifest pins QMD 2.9.0 under Mise'
 assert_equals '1' "$(grep -Fxc '"npm:@tobilu/qmd" = "2.9.0"' "$state/revisions/$revision/config.toml" || true)" 'published config requests QMD 2.9.0 from the npm backend'
 assert_file "$state/revisions/$revision/contract.txt" 'apply publishes the application contract'
 assert_file "$lock_mutation_marker" 'first install mutates the generated lock'
-assert_equals '1' "$(grep -Fxc "version = \"$BEADS_LOCK_VERSION\"" "$state/revisions/$revision/mise.lock" || true)" 'published post-install lock retains Beads 1.3.0'
-assert_equals '1' "$(grep -Fxc "url = \"$BEADS_LOCK_URL\"" "$state/revisions/$revision/mise.lock" || true)" 'published post-install lock retains the official Beads darwin arm64 release URL'
-assert_equals '1' "$(grep -Fxc "checksum = \"sha256:$BEADS_LOCK_SHA256\"" "$state/revisions/$revision/mise.lock" || true)" 'published post-install lock retains the official Beads SHA-256'
 expected_revision="$(fixture_content_id "$FIXTURE_REPO/config/toolchain/versions.tsv" "$FIXTURE_REPO/config/mise/source.toml")"
 expected_lock_hash="$(shasum -a 256 "$LOCK_ORACLE" | awk '{print $1}')"
 pre_lock_hash="$(shasum -a 256 "$LOCK_PRE_ORACLE" | awk '{print $1}')"
@@ -600,7 +525,7 @@ assert_equals "$expected_revision" "$revision" 'published content identity inclu
 assert_equals '2' "$(grep -Ec '^lock --global$' "$LEDGER")" 'first apply regenerates the lock after install'
 assert_equals '1' "$(grep -Ec '^install --locked$' "$LEDGER")" 'first apply installs only through Mise locked mode'
 assert_equals "$pre_lock_hash" "$(sed -n '1p' "$LOCK_OUTPUT_LEDGER")" 'first lock output is the pre-install bytes'
-assert_equals "$expected_lock_hash" "$(sed -n '2p' "$LOCK_OUTPUT_LEDGER")" 'install enriches the existing lock while retaining Beads'
+assert_equals "$expected_lock_hash" "$(sed -n '2p' "$LOCK_OUTPUT_LEDGER")" 'install enriches the existing lock'
 assert_equals "$expected_lock_hash" "$(sed -n '3p' "$LOCK_OUTPUT_LEDGER")" 'post-install refresh preserves the enriched lock bytes'
 assert_equals "$expected_lock_hash" "$(shasum -a 256 "$state/revisions/$revision/mise.lock" | awk '{print $1}')" 'published lock matches the independent final-lock oracle'
 assert_equals "$revision" "$(jq -r '.content_id' "$state/revisions/$revision/receipt.json")" 'receipt content identity matches the published revision'
@@ -650,15 +575,13 @@ assert_equals "$revision" "$(readlink "$state/current" | sed 's#^revisions/##')"
 assert_equals '1' "$(find "$state/revisions" -mindepth 1 -maxdepth 1 -type d -print | wc -l | tr -d ' ')" 'next apply reuses the published revision without a duplicate'
 unset MISE_TEST_MUTATE_LOCK_ON_INSTALL
 
-# Beads lock evidence is validated as parsed TOML structure before install,
-# after the post-install refresh, and during revision verification. Every
-# expected predicate below is a test-owned literal; each fixture perturbs one
-# fact about the record Mise consumes under locked installation.
-cp "$FIXTURE_REPO/config/mise/source.toml" "$TEST_ROOT/source.before-beads-lock-refusal"
-cp "$FIXTURE_REPO/config/toolchain/versions.tsv" "$TEST_ROOT/manifest.before-beads-lock-refusal"
-sed 's/node = "26.9.0"/node = "26.9.1"/' "$TEST_ROOT/source.before-beads-lock-refusal" >"$TEST_ROOT/source.beads-refusal"
-sed 's/node|26.9.0|/node|26.9.1|/' "$TEST_ROOT/manifest.before-beads-lock-refusal" >"$FIXTURE_REPO/config/toolchain/versions.tsv"
-cp "$TEST_ROOT/source.beads-refusal" "$FIXTURE_REPO/config/mise/source.toml"
+# Lock evidence is validated as parsed TOML structure and lockfile format before
+# install, after the post-install refresh, and during revision verification.
+cp "$FIXTURE_REPO/config/mise/source.toml" "$TEST_ROOT/source.before-lock-refusal"
+cp "$FIXTURE_REPO/config/toolchain/versions.tsv" "$TEST_ROOT/manifest.before-lock-refusal"
+sed 's/node = "26.9.0"/node = "26.9.1"/' "$TEST_ROOT/source.before-lock-refusal" >"$TEST_ROOT/source.lock-refusal"
+sed 's/node|26.9.0|/node|26.9.1|/' "$TEST_ROOT/manifest.before-lock-refusal" >"$FIXTURE_REPO/config/toolchain/versions.tsv"
+cp "$TEST_ROOT/source.lock-refusal" "$FIXTURE_REPO/config/mise/source.toml"
 export MISE_TEST_ORACLE_COLUMN=3
 lock_refusal_current="$(readlink "$state/current")"
 while IFS='|' read -r fixture predicate label; do
@@ -666,35 +589,22 @@ while IFS='|' read -r fixture predicate label; do
   refusal="$(MISE_TEST_FORCE_LOCK_FIXTURE="$fixture" run_cli update --apply --json </dev/null)"
   refusal_json="$(sed -n '2,$p' <<<"$refusal")"
   assert_equals '70' "$(sed -n '1p' <<<"$refusal")" "$label fails before publication"
-  assert_equals 'beads_lock_invalid' "$(jq -r '.error.code' <<<"$refusal_json")" "$label has a specific error code"
+  assert_equals 'mise_lock_invalid' "$(jq -r '.error.code' <<<"$refusal_json")" "$label has a specific error code"
   assert_contains "$(jq -r '.error.message' <<<"$refusal_json")" "$predicate" "$label reports the failed predicate"
-  assert_equals 'restore_a_lock_with_the_declared_beads_macos_arm64_release_and_retry' "$(jq -r '.error.action' <<<"$refusal_json")" "$label names its repair path"
+  assert_equals 'repair_mise_lock_inputs_and_retry' "$(jq -r '.error.action' <<<"$refusal_json")" "$label names its repair path"
   assert_equals '0' "$(grep -Ec '^install --locked$' "$LEDGER" || true)" "$label fails before install"
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 done <<EOF
-$LOCK_WITHOUT_BEADS_ORACLE|beads_lock_entry_missing|missing Beads lock entry
-$LOCK_STALE_BEADS_ORACLE|beads_lock_version_mismatch|stale 1.2.2 Beads lock entry
-$NEGATIVE_LOCKS/malformed.lock|beads_lock_toml_invalid: line 21: unterminated string|malformed lock TOML
-$NEGATIVE_LOCKS/bare-value.lock|beads_lock_toml_invalid: line 22: invalid value|non-TOML bare value in a tolerated lock field
-$NEGATIVE_LOCKS/malformed-date.lock|beads_lock_toml_invalid: line 22: invalid value|malformed bare date in a tolerated lock field
-$NEGATIVE_LOCKS/duplicate-platform.lock|beads_lock_toml_invalid: line 23: duplicate table|duplicate macOS arm64 platform table
-$NEGATIVE_LOCKS/wrong-backend.lock|beads_lock_backend_mismatch|wrong Beads backend
-$NEGATIVE_LOCKS/wrong-specifier.lock|beads_lock_specifier_mismatch: observed 1.2.2|wrong Beads request specifier
-$NEGATIVE_LOCKS/duplicate-specifier.lock|beads_lock_specifier_mismatch: observed 2 specifiers|duplicate Beads request specifier
-$NEGATIVE_LOCKS/string-specifier.lock|beads_lock_specifier_mismatch: observed string 1.3.0|non-array Beads request specifier
-$NEGATIVE_LOCKS/missing-specifier.lock|beads_lock_specifier_mismatch: observed absent|missing Beads request specifier
-$NEGATIVE_LOCKS/wrong-url.lock|beads_lock_url_mismatch|wrong Beads asset URL
-$NEGATIVE_LOCKS/wrong-checksum.lock|beads_lock_checksum_mismatch|wrong Beads asset checksum
-$NEGATIVE_LOCKS/duplicate-entry.lock|beads_lock_entry_duplicate|duplicate Beads tool record
-$NEGATIVE_LOCKS/missing-platform.lock|beads_lock_macos_arm64_entry_missing|missing macOS arm64 platform entry
-$NEGATIVE_LOCKS/plain-table-entry.lock|beads_lock_entry_invalid|plain-table Beads record
-$NEGATIVE_LOCKS/legacy-format.lock|beads_lock_format_unsupported: lockfile_version absent|legacy lockfile format
-$NEGATIVE_LOCKS/future-format.lock|beads_lock_format_unsupported: lockfile_version 5|unsupported lockfile format
-$NEGATIVE_LOCKS/string-format.lock|beads_lock_format_unsupported: lockfile_version 4|string lockfile format
+$NEGATIVE_LOCKS/malformed.lock|mise_lock_toml_invalid: line 12: unterminated string|malformed lock TOML
+$NEGATIVE_LOCKS/bare-value.lock|mise_lock_toml_invalid: line 14: invalid value|non-TOML bare value in a tolerated lock field
+$NEGATIVE_LOCKS/malformed-date.lock|mise_lock_toml_invalid: line 14: invalid value|malformed bare date in a tolerated lock field
+$NEGATIVE_LOCKS/duplicate-platform.lock|mise_lock_toml_invalid: line 14: duplicate table|duplicate macOS arm64 platform table
+$NEGATIVE_LOCKS/legacy-format.lock|mise_lock_format_unsupported: lockfile_version absent|legacy lockfile format
+$NEGATIVE_LOCKS/future-format.lock|mise_lock_format_unsupported: lockfile_version 5|unsupported lockfile format
+$NEGATIVE_LOCKS/string-format.lock|mise_lock_format_unsupported: lockfile_version 4|string lockfile format
 EOF
 
-# The staged Mise source is parsed as TOML and must declare exactly one
-# supported Beads request before any Mise process runs.
+# The staged Mise source is parsed as TOML before any Mise process runs.
 source_refusal() {
   local expected_predicate="$1" label="$2" refusal refusal_json
   : >"$LEDGER"
@@ -703,75 +613,76 @@ source_refusal() {
   assert_equals '65' "$(sed -n '1p' <<<"$refusal")" "$label is rejected before Mise runs"
   assert_equals 'mise_source_invalid' "$(jq -r '.error.code' <<<"$refusal_json")" "$label has a specific error code"
   assert_contains "$(jq -r '.error.message' <<<"$refusal_json")" "$expected_predicate" "$label reports the failed predicate"
-  assert_equals 'repair_the_mise_source_beads_declaration_then_retry' "$(jq -r '.error.action' <<<"$refusal_json")" "$label names its repair path"
+  assert_equals 'repair_the_mise_source_then_retry' "$(jq -r '.error.action' <<<"$refusal_json")" "$label names its repair path"
   assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" "$label never reaches Mise lock or install"
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 }
-malformed_source_line=$(( $(wc -l <"$TEST_ROOT/source.beads-refusal") + 1 ))
-{ cat "$TEST_ROOT/source.beads-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
+malformed_source_line=$(( $(wc -l <"$TEST_ROOT/source.lock-refusal") + 1 ))
+{ cat "$TEST_ROOT/source.lock-refusal"; printf 'broken = "unterminated\n'; } >"$FIXTURE_REPO/config/mise/source.toml"
 source_refusal "mise_source_toml_invalid: line $malformed_source_line: unterminated string" 'malformed Mise source TOML'
-beads_pin_line="$(grep -n -m 1 '^"github:gastownhall/beads" = "1.3.0"$' "$TEST_ROOT/source.beads-refusal" | cut -d: -f1)"
-duplicate_beads_line=$((beads_pin_line + 1))
-awk '{ print } /^"github:gastownhall\/beads" = "1.3.0"$/ { print }' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal "mise_source_toml_invalid: line $duplicate_beads_line: duplicate key" 'duplicate Beads request key'
-grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'beads_request_missing' 'missing Beads request'
-{ grep -v '^"github:gastownhall/beads" = ' "$TEST_ROOT/source.beads-refusal"; printf '%s\n' '' '[tools."github:gastownhall/beads"]' 'version = "1.3.0"'; } >"$FIXTURE_REPO/config/mise/source.toml"
-source_refusal 'beads_request_invalid' 'table-form Beads request'
-sed 's/"github:gastownhall\/beads" = "1.3.0"/"github:gastownhall\/beads" = "9.9.9"/' "$TEST_ROOT/source.beads-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
-sed 's/bd|1.3.0|/bd|9.9.9|/' "$TEST_ROOT/manifest.before-beads-lock-refusal" >"$FIXTURE_REPO/config/toolchain/versions.tsv"
-source_refusal 'beads_request_unsupported: 9.9.9' 'unsupported Beads request'
-sed 's/node|26.9.0|/node|26.9.1|/' "$TEST_ROOT/manifest.before-beads-lock-refusal" >"$FIXTURE_REPO/config/toolchain/versions.tsv"
-cp "$TEST_ROOT/source.beads-refusal" "$FIXTURE_REPO/config/mise/source.toml"
+node_pin_line="$(grep -n -m 1 '^node = "26\.9\.1"$' "$TEST_ROOT/source.lock-refusal" | cut -d: -f1)"
+duplicate_node_line=$((node_pin_line + 1))
+awk '{ print } /^node = "26\.9\.1"$/ { print }' "$TEST_ROOT/source.lock-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
+source_refusal "mise_source_toml_invalid: line $duplicate_node_line: duplicate key" 'duplicate Node request key'
+grep -v '^node = ' "$TEST_ROOT/source.lock-refusal" >"$FIXTURE_REPO/config/mise/source.toml"
+: >"$LEDGER"
+missing_node_refusal="$(run_cli update --apply --json)"
+assert_equals '65' "$(sed -n '1p' <<<"$missing_node_refusal")" 'missing Node request is rejected before Mise runs'
+assert_equals 'snapshot_invalid' "$(jq -r '.error.code' <<<"$(sed -n '2,$p' <<<"$missing_node_refusal")")" 'missing Node request names the inconsistent snapshot'
+assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" 'missing Node request never reaches Mise lock or install'
+{ grep -v '^node = ' "$TEST_ROOT/source.lock-refusal"; printf '%s\n' '' '[tools.node]' 'version = "26.9.1"'; } >"$FIXTURE_REPO/config/mise/source.toml"
+: >"$LEDGER"
+table_node_refusal="$(run_cli update --apply --json)"
+assert_equals '65' "$(sed -n '1p' <<<"$table_node_refusal")" 'table-form Node request is rejected before Mise runs'
+assert_equals 'snapshot_invalid' "$(jq -r '.error.code' <<<"$(sed -n '2,$p' <<<"$table_node_refusal")")" 'table-form Node request names the inconsistent snapshot'
+assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" 'table-form Node request never reaches Mise lock or install'
+cp "$TEST_ROOT/source.lock-refusal" "$FIXTURE_REPO/config/mise/source.toml"
 
-# A valid pre-install lock that the post-install refresh loses or corrupts
-# fails after the attempted locked install and before selection. The staging
-# lock is seeded from the verified current revision, so its probes must answer
-# from the current revision's column.
+# A valid pre-install lock that the post-install refresh corrupts fails after
+# the attempted locked install and before selection. The staging lock is seeded
+# from the verified current revision, so its probes must answer from the
+# current revision's column.
 export MISE_TEST_ORACLE_COLUMN=2
 while IFS='|' read -r fixture predicate label; do
   : >"$LEDGER"
   refusal="$(MISE_TEST_FORCE_POST_INSTALL_LOCK_FIXTURE="$fixture" run_cli update --apply --json </dev/null)"
   refusal_json="$(sed -n '2,$p' <<<"$refusal")"
   assert_equals '70' "$(sed -n '1p' <<<"$refusal")" "$label fails before publication"
-  assert_equals 'beads_lock_invalid' "$(jq -r '.error.code' <<<"$refusal_json")" "$label has a specific error code"
+  assert_equals 'mise_lock_invalid' "$(jq -r '.error.code' <<<"$refusal_json")" "$label has a specific error code"
   assert_contains "$(jq -r '.error.message' <<<"$refusal_json")" "$predicate" "$label reports the failed predicate"
   assert_equals '1' "$(grep -Ec '^install --locked$' "$LEDGER" || true)" "$label is detected after the attempted locked install"
   assert_equals "$lock_refusal_current" "$(readlink "$state/current")" "$label preserves current selection"
 done <<EOF
-$LOCK_WITHOUT_BEADS_ORACLE|beads_lock_entry_missing|post-install Beads lock loss
-$NEGATIVE_LOCKS/malformed.lock|beads_lock_toml_invalid: line 21: unterminated string|post-install Beads lock corruption
+$NEGATIVE_LOCKS/malformed.lock|mise_lock_toml_invalid: line 12: unterminated string|post-install lock corruption
+$NEGATIVE_LOCKS/future-format.lock|mise_lock_format_unsupported: lockfile_version 5|post-install unsupported lock format
 EOF
-cp "$TEST_ROOT/source.before-beads-lock-refusal" "$FIXTURE_REPO/config/mise/source.toml"
-cp "$TEST_ROOT/manifest.before-beads-lock-refusal" "$FIXTURE_REPO/config/toolchain/versions.tsv"
+cp "$TEST_ROOT/source.before-lock-refusal" "$FIXTURE_REPO/config/mise/source.toml"
+cp "$TEST_ROOT/manifest.before-lock-refusal" "$FIXTURE_REPO/config/toolchain/versions.tsv"
 export MISE_TEST_ORACLE_COLUMN=2
 
-# The verified 1.2.2 rollback baseline still verifies and recovers under the
-# same predicate, but it is not a safe seed for a 1.3.0 apply.
-stale_seed_dir="$TEST_ROOT/stale-seed-revision"
-mkdir "$stale_seed_dir"
-sed 's/"github:gastownhall\/beads" = "1.3.0"/"github:gastownhall\/beads" = "1.2.2"/' "$state/revisions/$revision/config.toml" >"$stale_seed_dir/config.toml"
-sed 's/bd|1.3.0|/bd|1.2.2|/' "$state/revisions/$revision/manifest.tsv" >"$stale_seed_dir/manifest.tsv"
-cp "$LOCK_STALE_BEADS_ORACLE" "$stale_seed_dir/mise.lock"
-stale_seed_id="$(seal_fixture_revision "$stale_seed_dir")"
-register_oracle_column "$stale_seed_id" 10
+# A verified Bun 1.4.3 rollback baseline verifies and recovers under the same
+# lock predicate, and applying forward from it verifies every managed tool on
+# the current revision before publishing the updated pin.
+rollback_dir="$TEST_ROOT/rollback-baseline-revision"
+mkdir "$rollback_dir"
+sed 's/bun = "1.4.4"/bun = "1.4.3"/' "$state/revisions/$revision/config.toml" >"$rollback_dir/config.toml"
+sed 's/bun|1.4.4|/bun|1.4.3|/' "$state/revisions/$revision/manifest.tsv" >"$rollback_dir/manifest.tsv"
+cp "$LOCK_ORACLE" "$rollback_dir/mise.lock"
+rollback_id="$(seal_fixture_revision "$rollback_dir")"
+register_oracle_column "$rollback_id" 10
 export MISE_TEST_ORACLE_COLUMN=10
-stale_seed_recovery="$(run_cli recover --revision "$stale_seed_id" --json)"
-assert_equals '0' "$(sed -n '1p' <<<"$stale_seed_recovery")" 'verified 1.2.2 rollback baseline recovers under the Beads lock predicate'
-assert_equals "revisions/$stale_seed_id" "$(readlink "$state/current")" '1.2.2 baseline recovery selects the sealed revision'
-# Staging stays on column 2 (Beads 1.3.0); only the registered sealed 1.2.2
+rollback_recovery="$(run_cli recover --revision "$rollback_id" --json)"
+assert_equals '0' "$(sed -n '1p' <<<"$rollback_recovery")" 'verified Bun 1.4.3 rollback baseline recovers under the lock predicate'
+assert_equals "revisions/$rollback_id" "$(readlink "$state/current")" 'Bun 1.4.3 baseline recovery selects the sealed revision'
+# Staging stays on column 2 (Bun 1.4.4); only the registered sealed 1.4.3
 # config path answers from column 10, so the current revision still verifies.
 export MISE_TEST_ORACLE_COLUMN=2
 : >"$LEDGER"
 : >"$MISE_CONTEXT_LEDGER"
-stale_seed_apply="$(run_cli update --apply --json)"
-assert_equals 'node bun python bd greptile qmd' "$(awk -F '|' -v config="$state/revisions/$stale_seed_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified 1.2.2 current revision verifies every managed tool before the lock-seeding refusal'
-assert_equals '70' "$(sed -n '1p' <<<"$stale_seed_apply")" 'verified 1.2.2 current lock cannot seed a 1.3.0 apply'
-stale_seed_json="$(sed -n '2,$p' <<<"$stale_seed_apply")"
-assert_contains "$(jq -r '.error.message' <<<"$stale_seed_json")" 'beads_lock_entry_missing' 'mismatched current seed falls through to fail-closed empty-lock validation'
-assert_equals '0' "$(grep -Ec '^install --locked$' "$LEDGER" || true)" 'mismatched current seed fails before install'
-assert_equals "revisions/$stale_seed_id" "$(readlink "$state/current")" 'mismatched current seed preserves the verified 1.2.2 selection'
-run_cli recover --revision "$revision" --json >/dev/null
+rollback_apply="$(run_cli update --apply --json)"
+assert_equals 'node bun python greptile qmd' "$(awk -F '|' -v config="$state/revisions/$rollback_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified Bun 1.4.3 current revision verifies every managed tool before applying forward'
+assert_equals '0' "$(sed -n '1p' <<<"$rollback_apply")" 'apply forward from the verified Bun 1.4.3 baseline succeeds'
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'apply forward returns to the published 1.4.4 revision'
 
 # Fresh apply with no prior revision to seed from must accept lockfile_version 3
 # and a full Mise 2026.11.13 lockfile_version 4 lock (including all platforms,
@@ -823,8 +734,8 @@ run_fresh_lock_apply() {
 }
 run_fresh_lock_apply 'v3-lock' "$LOCK_V3_ORACLE"
 run_fresh_lock_apply 'v4-fresh-lock' "$LOCK_V4_FRESH_ORACLE"
-assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery returns to the published 1.3.0 revision'
-remove_fixture_revision "$stale_seed_id"
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery remains on the published revision'
+remove_fixture_revision "$rollback_id"
 register_oracle_column "$revision" 2
 
 # A revision published before the Greptile and QMD pins has neither row. It must
@@ -839,7 +750,7 @@ pre_pin_id="$(seal_fixture_revision "$pre_pin_dir")"
 pre_pin_recovery="$(run_cli recover --revision "$pre_pin_id" --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_recovery")" 'a revision published before the Greptile pin still verifies and recovers'
 assert_equals "revisions/$pre_pin_id" "$(readlink "$state/current")" 'pre-pin recovery selects the sealed revision'
-assert_equals 'node bun python bd' "$(awk -F '|' -v config="$state/revisions/$pre_pin_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-pin verification probes no Greptile or QMD executable'
+assert_equals 'node bun python' "$(awk -F '|' -v config="$state/revisions/$pre_pin_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-pin verification probes no Greptile or QMD executable'
 : >"$LEDGER"
 pre_pin_apply="$(run_cli update --apply --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$pre_pin_apply")" 'apply from a pre-pin current revision publishes the Greptile and QMD pins'
@@ -871,7 +782,7 @@ pre_qmd_id="$(seal_fixture_revision "$pre_qmd_dir")"
 pre_qmd_recovery="$(run_cli recover --revision "$pre_qmd_id" --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$pre_qmd_recovery")" 'a revision published before the QMD pin still verifies and recovers'
 assert_equals "revisions/$pre_qmd_id" "$(readlink "$state/current")" 'pre-QMD recovery selects the sealed revision'
-assert_equals 'node bun python bd greptile' "$(awk -F '|' -v config="$state/revisions/$pre_qmd_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-QMD verification probes no QMD executable'
+assert_equals 'node bun python greptile' "$(awk -F '|' -v config="$state/revisions/$pre_qmd_id/config.toml" '$3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'pre-QMD verification probes no QMD executable'
 : >"$LEDGER"
 pre_qmd_apply="$(run_cli update --apply --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$pre_qmd_apply")" 'apply from a pre-QMD current revision publishes the QMD pin'
@@ -1088,7 +999,7 @@ chmod 0444 "$state/revisions/$revision/receipt.json"
 chmod 0555 "$state/revisions/$revision"
 tampered="$(run_cli recover --revision "$revision" --json)"
 assert_equals '65' "$(sed -n '1p' <<<"$tampered")" 'recovery rejects a lock and receipt rewrite that breaks the directory identity'
-assert_contains "$(jq -r '.error.message' <<<"$(sed -n '2,$p' <<<"$tampered")")" 'content_identity_mismatch' 'lock and receipt rewrite is refused by the content identity, not the Beads predicate'
+assert_contains "$(jq -r '.error.message' <<<"$(sed -n '2,$p' <<<"$tampered")")" 'content_identity_mismatch' 'lock and receipt rewrite is refused by the content identity, not the lock predicate'
 chmod u+w "$state/revisions/$revision"
 chmod u+w "$state/revisions/$revision/mise.lock"
 cp "$TEST_ROOT/published.lock" "$state/revisions/$revision/mise.lock"
@@ -1115,11 +1026,11 @@ cp "$TEST_ROOT/published.receipt" "$state/revisions/$revision/receipt.json"
 chmod 0444 "$state/revisions/$revision/receipt.json"
 chmod 0555 "$state/revisions/$revision"
 
-# Recovery enforces the Beads lock predicate on a sealed revision whose content
+# Recovery enforces the Mise lock predicate on a sealed revision whose content
 # identity and receipt are self-consistent, so only that predicate can refuse
 # it. The control below proves the test's sealing is accepted when the lock is
-# valid; removing validate_beads_lock from revision verification would let the
-# stale, missing, malformed, and wrong-checksum revisions recover.
+# valid; removing validate_mise_lock from revision verification would let the
+# malformed and unsupported-format revisions recover.
 sed 's/node = "26.9.0"/node = "26.9.7"/' "$TEST_ROOT/source.original" >"$TEST_ROOT/source.sealed"
 sed 's/node|26.9.0|/node|26.9.7|/' "$TEST_ROOT/manifest.original" >"$TEST_ROOT/manifest.sealed"
 sealed_control_dir="$TEST_ROOT/sealed-control-revision"
@@ -1131,7 +1042,7 @@ sealed_control_id="$(seal_fixture_revision "$sealed_control_dir")"
 register_oracle_column "$sealed_control_id" 9
 export MISE_TEST_ORACLE_COLUMN=9
 sealed_control="$(run_cli recover --revision "$sealed_control_id" --json)"
-assert_equals '0' "$(sed -n '1p' <<<"$sealed_control")" 'a sealed revision built by the test around a valid Beads lock recovers'
+assert_equals '0' "$(sed -n '1p' <<<"$sealed_control")" 'a sealed revision built by the test around a valid Mise lock recovers'
 assert_equals "revisions/$sealed_control_id" "$(readlink "$state/current")" 'sealed control recovery selects the rebuilt identity'
 export MISE_TEST_ORACLE_COLUMN=2
 run_cli recover --revision "$revision" --json >/dev/null
@@ -1141,7 +1052,7 @@ remove_fixture_revision "$sealed_control_id"
 sealed_prior="$(readlink "$state/current")"
 export MISE_TEST_ORACLE_COLUMN=9
 while IFS='|' read -r fixture predicate label; do
-  sealed_dir="$TEST_ROOT/sealed-beads-revision"
+  sealed_dir="$TEST_ROOT/sealed-lock-revision"
   mkdir "$sealed_dir"
   cp "$TEST_ROOT/source.sealed" "$sealed_dir/config.toml"
   cp "$TEST_ROOT/manifest.sealed" "$sealed_dir/manifest.tsv"
@@ -1155,17 +1066,15 @@ while IFS='|' read -r fixture predicate label; do
   sealed_json="$(sed -n '2,$p' <<<"$sealed_refusal")"
   assert_equals '65' "$(sed -n '1p' <<<"$sealed_refusal")" "$label is refused by recovery"
   assert_equals 'revision_unverified' "$(jq -r '.error.code' <<<"$sealed_json")" "$label is refused as an unverified revision"
-  assert_contains "$(jq -r '.error.message' <<<"$sealed_json")" "$predicate" "$label is refused through the Beads lock predicate"
+  assert_contains "$(jq -r '.error.message' <<<"$sealed_json")" "$predicate" "$label is refused through the Mise lock predicate"
   assert_equals "$sealed_prior" "$(readlink "$state/current")" "$label leaves the prior selection current"
   assert_equals '0' "$(grep -Ec '^(lock|install)' "$LEDGER" || true)" "$label never installs or locks"
   remove_fixture_revision "$sealed_id"
 done <<EOF
-$LOCK_STALE_BEADS_ORACLE|beads_lock_version_mismatch|sealed revision with a stale 1.2.2 Beads lock
-$LOCK_WITHOUT_BEADS_ORACLE|beads_lock_entry_missing|sealed revision without Beads lock evidence
-$NEGATIVE_LOCKS/malformed.lock|beads_lock_toml_invalid: line 21: unterminated string|sealed revision with malformed lock TOML
-$NEGATIVE_LOCKS/bare-value.lock|beads_lock_toml_invalid: line 22: invalid value|sealed revision with a non-TOML bare value in a tolerated lock field
-$NEGATIVE_LOCKS/malformed-date.lock|beads_lock_toml_invalid: line 22: invalid value|sealed revision with a malformed bare date in a tolerated lock field
-$NEGATIVE_LOCKS/wrong-checksum.lock|beads_lock_checksum_mismatch|sealed revision with a wrong Beads checksum
+$NEGATIVE_LOCKS/malformed.lock|mise_lock_toml_invalid: line 12: unterminated string|sealed revision with malformed lock TOML
+$NEGATIVE_LOCKS/bare-value.lock|mise_lock_toml_invalid: line 14: invalid value|sealed revision with a non-TOML bare value in a tolerated lock field
+$NEGATIVE_LOCKS/malformed-date.lock|mise_lock_toml_invalid: line 14: invalid value|sealed revision with a malformed bare date in a tolerated lock field
+$NEGATIVE_LOCKS/future-format.lock|mise_lock_format_unsupported: lockfile_version 5|sealed revision with an unsupported lock format
 EOF
 export MISE_TEST_ORACLE_COLUMN=2
 register_oracle_column "$revision" 2

@@ -3,7 +3,6 @@
 node = "26.9.0"
 bun = "1.4.4"
 python = "3.11.9"
-"github:gastownhall/beads" = "1.3.0"
 "npm:greptile" = "3.8.0"
 "npm:@tobilu/qmd" = "2.9.0"
 "aqua:anthropics/claude-code" = "2.1.332"

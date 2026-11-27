@@ -1,8 +1,7 @@
 # Mise toolchain declaration
 
 `source.toml` is the canonical tracked declaration for Node, Bun, Python,
-the Beads `bd` CLI, the Greptile CLI, and the QMD `qmd` CLI. Beads uses Mise's
-GitHub backend with the exact `github:gastownhall/beads` 1.3.0 source. Greptile
+the Greptile CLI, and the QMD `qmd` CLI. Greptile
 uses Mise's npm backend with the exact `npm:greptile` 3.8.0 package, and QMD
 uses Mise's npm backend with the exact `npm:@tobilu/qmd` 2.9.0 package. QMD
 runs under Mise's Node with its bundled `better-sqlite3` and so does not need
@@ -26,7 +25,7 @@ alternate-config selectors. Cleanup owns capsule removal across completion,
 failure, handled signals, and stale-lock takeover.
 
 Mise resolves a project-local `mise.toml` above this personal configuration, so
-an explicit project runtime continues to win. Beads, Greptile, and QMD remain
+an explicit project runtime continues to win. Greptile and QMD remain
 personal global CLIs unless a project explicitly overrides its Mise source. The configuration also enables
 the existing Node and Python idiomatic version files when no project
 `mise.toml` is present. Git is intentionally absent: no supported exact Git

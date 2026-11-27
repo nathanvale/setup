@@ -86,9 +86,9 @@ export PATH
 # bin/with-one-password-token reads dotfiles/.env for the exact `op` child only.
 
 # Shared toolchain bootstrap. A verified applied Mise revision owns Node, Bun,
-# Python, and Beads for VS Code, tmux, Ghostty, and non-interactive zsh scripts;
-# Mise reads project .nvmrc/.node-version files itself. The bootstrap stays
-# inactive when current is missing or invalid.
+# Python, Greptile, and QMD for VS Code, tmux, Ghostty, and non-interactive zsh
+# scripts; Mise reads project .nvmrc/.node-version files itself. The bootstrap
+# stays inactive when current is missing or invalid.
 [ -f "$HOME/.config/mise/bootstrap.sh" ] && source "$HOME/.config/mise/bootstrap.sh"
 
 # ----------------------------------------------------------------------------

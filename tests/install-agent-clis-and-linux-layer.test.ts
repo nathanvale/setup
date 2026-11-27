@@ -71,7 +71,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
         expect(agentCliInstallCall).toBeDefined();
         expect(calls).toContain("mise lock --global");
         expect(
-          existsSync(join(home, ".local", "share", "mise", "mise.lock")),
+          existsSync(join(home, ".local", "state", "setup", "mise.lock")),
         ).toBe(true);
 
         const second = runSetupCli(

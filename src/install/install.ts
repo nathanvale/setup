@@ -311,6 +311,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (result) =>
               Promise.resolve(
                 result.confirmed &&
+                  result.failedRepo === null &&
                   allInstructionReposSettled(
                     appliedInstructionRepos,
                     options.home,

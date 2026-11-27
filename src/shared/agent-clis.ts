@@ -11,18 +11,45 @@ import {
   runDomainProgram,
 } from "./programs.ts";
 
-const pinnedAgentCliTools = [
-  { tool: "aqua:anthropics/claude-code", version: "2.1.332" },
-  { tool: "aqua:openai/codex", version: "0.172.0" },
-  { tool: "aqua:google-antigravity/antigravity-cli", version: "1.5.17" },
+const agentCliToolNames = [
+  "aqua:anthropics/claude-code",
+  "aqua:openai/codex",
+  "aqua:google-antigravity/antigravity-cli",
 ] as const;
 
-function pinnedAgentCliSpecs(): readonly string[] {
-  return pinnedAgentCliTools.map((entry) => `${entry.tool}@${entry.version}`);
+type PinnedToolEntry = {
+  readonly tool: (typeof agentCliToolNames)[number];
+  readonly version: string;
+};
+
+function readPinnedAgentCliTools(repoRoot: string): readonly PinnedToolEntry[] {
+  const sourcePath = join(repoRoot, "config", "mise", "source.toml");
+  const raw = readFileSync(sourcePath, "utf8");
+  const entries: PinnedToolEntry[] = [];
+  for (const tool of agentCliToolNames) {
+    const escaped = tool.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = new RegExp(`^"${escaped}"\\s*=\\s*"([^"]+)"\\s*$`, "m").exec(
+      raw,
+    );
+    const version = match?.[1];
+    if (version === undefined || version.length === 0) {
+      throw new Error(
+        `Missing pinned version for "${tool}" in config/mise/source.toml.`,
+      );
+    }
+    entries.push({ tool, version });
+  }
+  return entries;
+}
+
+function pinnedAgentCliSpecs(
+  entries: readonly PinnedToolEntry[],
+): readonly string[] {
+  return entries.map((entry) => `${entry.tool}@${entry.version}`);
 }
 
 function agentClisConfigPath(home: string): string {
-  return join(home, ".local", "share", "mise", "agent-clis.toml");
+  return join(home, ".local", "state", "setup", "agent-clis.toml");
 }
 
 function agentClisMiseEnv(home: string): Readonly<Record<string, string>> {
@@ -35,8 +62,8 @@ function agentClisMiseEnv(home: string): Readonly<Record<string, string>> {
   };
 }
 
-function renderAgentClisConfig(): string {
-  const toolLines = pinnedAgentCliTools.map(
+function renderAgentClisConfig(entries: readonly PinnedToolEntry[]): string {
+  const toolLines = entries.map(
     (entry) => `"${entry.tool}" = "${entry.version}"`,
   );
   return [
@@ -73,7 +100,10 @@ async function ensurePrivateDir(dirPath: string): Promise<void> {
   await chmod(dirPath, 0o700);
 }
 
-async function ensureAgentClisConfig(home: string): Promise<string> {
+async function ensureAgentClisConfig(
+  home: string,
+  entries: readonly PinnedToolEntry[],
+): Promise<string> {
   const configPath = agentClisConfigPath(home);
   const linkedPath = findLinkedPathInHome(configPath, home);
   if (linkedPath !== null) {
@@ -82,9 +112,9 @@ async function ensureAgentClisConfig(home: string): Promise<string> {
     );
   }
   await ensurePrivateDir(join(home, ".local"));
-  await ensurePrivateDir(join(home, ".local", "share"));
-  await ensurePrivateDir(join(home, ".local", "share", "mise"));
-  const expected = renderAgentClisConfig();
+  await ensurePrivateDir(join(home, ".local", "state"));
+  await ensurePrivateDir(join(home, ".local", "state", "setup"));
+  const expected = renderAgentClisConfig(entries);
   const existing = readExistingRegularFile(configPath);
   if (existing !== expected) {
     await writeAtomicFile(configPath, expected);
@@ -147,7 +177,8 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
     return repoInstall;
   }
 
-  await ensureAgentClisConfig(params.home);
+  const pinnedEntries = readPinnedAgentCliTools(params.repoRoot);
+  await ensureAgentClisConfig(params.home, pinnedEntries);
   const miseEnv = agentClisMiseEnv(params.home);
   const lockOutcome = await runSingleMiseCommand({
     programs: params.programs,
@@ -167,7 +198,7 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
     programs: params.programs,
     recorded: params.recorded,
     misePath: params.misePath,
-    args: ["install", ...pinnedAgentCliSpecs()],
+    args: ["install", ...pinnedAgentCliSpecs(pinnedEntries)],
     env: miseEnv,
     validatePath: params.validatePath,
     signal: params.signal,

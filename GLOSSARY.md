@@ -64,6 +64,10 @@ The machine-configuration portion of `nathanvale/setup`: shell startup files, Gi
 
 The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
 
+## Needs-zsh-host-layout gate
+
+A test gate in `tests/support/zsh-host-layout-probe.ts` that checks the host zsh preconditions required by `zsh-startup-silence-test.sh` (the login-shell system `PATH` built from `/etc/paths` and `/etc/paths.d` does not expose `/opt/homebrew`, and `nice(5)` is permitted) and `zsh-effective-behavior-test.sh` (`nice(5)` is permitted). When a precondition is missing, it skips the test and prints one `needs-zsh-host-layout:` line naming the test and cause, and throws instead of skipping under `CI=true`.
+
 ## Old checkout
 
 The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps. `setup migration scan` checks symlinks, ledgers, startup files, harness configs, `PATH`, crontab, and route files for any remaining references into either path.

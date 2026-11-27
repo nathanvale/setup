@@ -5,6 +5,16 @@
       "profiles": ["desktop"],
       "destination": "$XDG_DATA_HOME/superwhisper",
       "source": "config/superwhisper"
+    },
+    {
+      "profiles": ["shell", "desktop", "server"],
+      "destination": "~/.config/qmd/index.yml",
+      "source": "config/qmd/index.yml"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.local/state/gogcli/config/config.json",
+      "source": "config/gogcli/config.json"
     }
   ]
 }

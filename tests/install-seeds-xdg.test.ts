@@ -20,6 +20,7 @@ import {
   readStubCalls,
   runSetupCli,
   seedPointerTargets,
+  seedResultsOf,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -110,16 +111,12 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(planned.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.plan",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "missing",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(planned.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "missing",
       });
 
       const installed = runSetupCli(
@@ -133,17 +130,13 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(installed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "created",
-                changed: true,
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(installed.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "created",
+        changed: true,
       });
       expect(existsSync(join(destDir, "settings", "settings.json"))).toBe(true);
       expect(lstatSync(dataHome).mode & 0o777).toBe(0o700);
@@ -158,16 +151,12 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(checked.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.check",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "present",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(checked.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "present",
       });
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -191,16 +180,12 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(planned.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.plan",
-          data: {
-            seeds: [
-              {
-                destination: destDir,
-                source: "config/superwhisper",
-                status: "missing",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(planned.parsed)).toContainEqual({
+        destination: destDir,
+        source: "config/superwhisper",
+        status: "missing",
       });
 
       const installed = runSetupCli(
@@ -271,16 +256,12 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(planned.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.plan",
-          data: {
-            seeds: [
-              {
-                destination: xdgDest,
-                source: "config/superwhisper",
-                status: "missing",
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(planned.parsed)).toContainEqual({
+        destination: xdgDest,
+        source: "config/superwhisper",
+        status: "missing",
       });
 
       const installed = runSetupCli(
@@ -291,17 +272,13 @@ describe("XDG data folder seeding and parent directory modes (MAG-227)", () => {
       expect(installed.parsed).toMatchObject({
         result: {
           commandIdentity: "setup.install",
-          data: {
-            seeds: [
-              {
-                destination: xdgDest,
-                source: "config/superwhisper",
-                status: "created",
-                changed: true,
-              },
-            ],
-          },
         },
+      });
+      expect(seedResultsOf(installed.parsed)).toContainEqual({
+        destination: xdgDest,
+        source: "config/superwhisper",
+        status: "created",
+        changed: true,
       });
       expect(readdirSync(legacyDir)).toEqual(["legacy.txt"]);
       expect(readFileSync(legacyFile, "utf8")).toBe("keep legacy\n");

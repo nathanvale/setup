@@ -300,6 +300,10 @@ describe("owned settings keys and hooks (AC-05)", () => {
                 destination: "~/.codex/hooks.json",
                 status: "in-place",
               },
+              {
+                destination: "~/.gemini/config/hooks.json",
+                status: "in-place",
+              },
             ],
           },
         },

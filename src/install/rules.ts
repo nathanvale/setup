@@ -73,6 +73,7 @@ export type OwnedKeyManifestEntry = {
 
 export type OwnedHookSpec = {
   readonly event: string;
+  readonly matcher?: string;
   readonly command: string;
   readonly replaces: readonly string[];
 };
@@ -110,6 +111,10 @@ const ownedKeyManifests: readonly OwnedKeyManifestEntry[] = [
   {
     harness: "codex",
     source: "owned-key/codex-hooks.json",
+  },
+  {
+    harness: "gemini",
+    source: "owned-key/gemini-hooks.json",
   },
 ];
 

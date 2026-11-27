@@ -69,6 +69,18 @@ function createFixtureRepoWithOwnedKey(
       2,
     ),
   );
+  writeFileSync(
+    join(fixtureRepo, "owned-key", "gemini-hooks.json"),
+    JSON.stringify(
+      {
+        file: "~/.gemini/config/hooks.json",
+        keys: {},
+        hooks: [],
+      },
+      null,
+      2,
+    ),
+  );
   return fixtureRepo;
 }
 
@@ -196,6 +208,10 @@ describe("owned settings keys refusals and link safety (AC-05)", () => {
                 destination: "~/.codex/hooks.json",
                 status: "linked",
               },
+              {
+                destination: "~/.gemini/config/hooks.json",
+                status: "missing",
+              },
             ],
           },
         },
@@ -259,10 +275,18 @@ describe("owned settings keys refusals and link safety (AC-05)", () => {
             ? [
                 { destination, status: "linked" },
                 { destination: "~/.codex/hooks.json", status: "missing" },
+                {
+                  destination: "~/.gemini/config/hooks.json",
+                  status: "missing",
+                },
               ]
             : [
                 { destination: "~/.claude/settings.json", status: "missing" },
                 { destination, status: "linked" },
+                {
+                  destination: "~/.gemini/config/hooks.json",
+                  status: "missing",
+                },
               ];
         expect(checked.parsed).toMatchObject({
           result: {

@@ -130,7 +130,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["**/*.{mts,cts,tsx,jsx}"],
+    files: ["**/*.{mts,cts,tsx,jsx}", "bin/git-safety/**/*.ts"],
     languageOptions: { parser: tseslint.parser },
   },
   {

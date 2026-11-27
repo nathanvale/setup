@@ -67,10 +67,21 @@ function parseSingleOwnedHook(
     return null;
   }
   const event: unknown = Reflect.get(item, "event");
+  const matcher: unknown = Reflect.get(item, "matcher");
   const command: unknown = Reflect.get(item, "command");
   const replaces = parseReplacesArray(Reflect.get(item, "replaces"));
   if (typeof event !== "string" || event.length === 0) {
     errors.push({ source, reason: "Hook entry requires a non-empty event." });
+    return null;
+  }
+  if (
+    matcher !== undefined &&
+    (typeof matcher !== "string" || matcher.length === 0)
+  ) {
+    errors.push({
+      source,
+      reason: "Hook matcher must be a non-empty string when provided.",
+    });
     return null;
   }
   if (typeof command !== "string" || command.length === 0) {
@@ -84,7 +95,9 @@ function parseSingleOwnedHook(
     });
     return null;
   }
-  return { event, command, replaces };
+  return matcher !== undefined
+    ? { event, matcher, command, replaces }
+    : { event, command, replaces };
 }
 
 function parseOwnedHooks(

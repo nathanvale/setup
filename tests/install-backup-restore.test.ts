@@ -79,6 +79,13 @@ describe("setup install --backup and setup restore (issue 15)", () => {
       );
       expect(discovery.exitCode).toBe(0);
       expect(discovery.stdout).toContain("setup install --backup");
+
+      const humanRefused = runSetupCli(["install", "--profile", "shell"], env);
+      expect(humanRefused.exitCode).toBe(3);
+      const expectedRepair = `"$HOME/.local/bin/mise" exec -- bun run "${join(repoRoot, "src", "cli.ts")}" install --profile shell --backup`;
+      expect(`${humanRefused.stdout}\n${humanRefused.stderr}`).toContain(
+        expectedRepair,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

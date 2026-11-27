@@ -66,7 +66,7 @@ The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code
 
 ## Owned hook
 
-A harness hook entry declared in an `owned-key/*.json` file by its event name and command string, plus an optional `replaces` list of superseded commands. `setup install` keeps the owned hook present exactly once while leaving every other tool's hooks untouched; only `harness-cutover` acts on `replaces`.
+A harness hook entry declared in an `owned-key/*.json` file by its event name, optional tool `matcher`, and command string, plus an optional `replaces` list of superseded commands. `setup install` keeps the owned hook present exactly once (scoped to `matcher` when declared) while leaving every other tool's hooks untouched; only `harness-cutover` acts on `replaces`.
 
 ## Owned key
 

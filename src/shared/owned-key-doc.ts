@@ -128,10 +128,23 @@ function setAtPointer(
   return true;
 }
 
-function countGroupHookMatches(group: unknown, command: string): number {
+function groupMatchesMatcher(
+  group: object,
+  matcher: string | undefined,
+): boolean {
+  if (matcher === undefined) return true;
+  return Reflect.get(group, "matcher") === matcher;
+}
+
+function countGroupHookMatches(
+  group: unknown,
+  command: string,
+  matcher: string | undefined,
+): number {
   if (typeof group !== "object" || group === null || Array.isArray(group)) {
     return 0;
   }
+  if (!groupMatchesMatcher(group, matcher)) return 0;
   const entries: unknown = Reflect.get(group, "hooks");
   if (Array.isArray(entries)) {
     return entries.filter(
@@ -162,7 +175,7 @@ export function countHookMatches(doc: object, hook: OwnedHookSpec): number {
   if (!Array.isArray(groups)) return 0;
   let total = 0;
   for (const group of groups) {
-    total += countGroupHookMatches(group, hook.command);
+    total += countGroupHookMatches(group, hook.command, hook.matcher);
   }
   return total;
 }
@@ -209,11 +222,20 @@ function filterGroupHooks(
   return filtered.length > 0 ? { ...group, hooks: filtered } : null;
 }
 
-function deduplicateHookEntries(groups: unknown[], command: string): unknown[] {
+function deduplicateHookEntries(
+  groups: unknown[],
+  command: string,
+  matcher: string | undefined,
+): unknown[] {
   const state = { kept: false };
   const result: unknown[] = [];
   for (const group of groups) {
-    if (typeof group !== "object" || group === null || Array.isArray(group)) {
+    if (
+      typeof group !== "object" ||
+      group === null ||
+      Array.isArray(group) ||
+      !groupMatchesMatcher(group, matcher)
+    ) {
       result.push(group);
       continue;
     }
@@ -257,14 +279,19 @@ function applyOwnedHook(doc: object, hook: OwnedHookSpec): boolean {
     : undefined;
   const groups: unknown[] = Array.isArray(existing) ? existing : [];
   if (count === 0) {
-    groups.push({ hooks: [{ type: "command", command: hook.command }] });
+    const entry = { type: "command", command: hook.command };
+    groups.push(
+      hook.matcher !== undefined
+        ? { matcher: hook.matcher, hooks: [entry] }
+        : { hooks: [entry] },
+    );
     Reflect.set(hooksObj, hook.event, groups);
     return true;
   }
   Reflect.set(
     hooksObj,
     hook.event,
-    deduplicateHookEntries(groups, hook.command),
+    deduplicateHookEntries(groups, hook.command, hook.matcher),
   );
   return true;
 }

@@ -247,6 +247,7 @@ export function inspectProfileItems(params: {
   readonly home: string;
   readonly repoRoot: string;
   readonly xdgDataHome?: string;
+  readonly checkPointerTargets?: boolean;
 }): {
   readonly items: readonly CheckItemResult[];
   readonly seeds: readonly SeedCheckResult[];
@@ -267,6 +268,7 @@ export function inspectProfileItems(params: {
     pointersForProfile(params.profile),
     params.home,
     params.repoRoot,
+    params.checkPointerTargets === true ? { checkTargets: true } : undefined,
   );
   const loadedOwnedKeys = loadOwnedKeySpecs(
     params.repoRoot,

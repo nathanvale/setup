@@ -173,7 +173,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           const ran = await runInspectProgram(
             context.programs,
             options.validatePath(brewPath),
-            ["bundle", "check", `--file=${brewfilePath}`],
+            ["bundle", "check", "--no-upgrade", `--file=${brewfilePath}`],
             { HOMEBREW_DOTFILES_PROFILE: profile },
             options.validatePath,
           );
@@ -217,6 +217,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         activeSeeds,
         home: options.home,
         repoRoot: options.repoRoot,
+        checkPointerTargets: true,
         ...(options.xdgDataHome === undefined
           ? {}
           : { xdgDataHome: options.xdgDataHome }),
@@ -271,13 +272,20 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const driftedOwned = ownedKeys.filter(
         (item) => item.status !== "in-place",
       );
+      const missingPointerTargets = Array.from(
+        new Set(driftedPointers.flatMap((item) => item.missingTargets ?? [])),
+      );
+      const missingTargetsSuffix =
+        missingPointerTargets.length === 0
+          ? ""
+          : ` Missing pointer target(s): ${missingPointerTargets.join(", ")}.`;
       return context.result(
         {
           commandIdentity: "setup.check",
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).`,
+          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}`,
           data: {
             profile,
             ok: false,

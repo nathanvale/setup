@@ -34,9 +34,10 @@
     {
       "event": "PreToolUse",
       "matcher": "Bash",
-      "command": "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/code/setup/bin/git-safety/git-safety.ts\"",
+      "command": "CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE=\"$HOME/code/setup/mise.toml\" \"$HOME/.local/share/mise/shims/bun\" run \"$HOME/code/setup/bin/git-safety/git-safety.ts\"",
       "replaces": [
-        "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/.claude/hooks/git/git-safety.ts\""
+        "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/.claude/hooks/git/git-safety.ts\"",
+        "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/code/setup/bin/git-safety/git-safety.ts\""
       ]
     }
   ]

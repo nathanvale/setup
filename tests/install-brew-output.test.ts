@@ -14,7 +14,11 @@ import {
 import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
 import { setupCli } from "../src/commands.ts";
-import { makeInstallStubBin, runSetupCli } from "./support/install-fixture.ts";
+import {
+  makeInstallStubBin,
+  runSetupCli,
+  seedPointerTargets,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -56,6 +60,7 @@ describe("setup install brew bundle output logging (#16)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir } = makeInstallStubBin(root);
       const stubStdout = [
         "Using git",
@@ -119,6 +124,7 @@ describe("setup install brew bundle output logging (#16)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir } = makeInstallStubBin(root);
       const stubStdout = [
         "Installing pkg-01 has failed!",
@@ -232,6 +238,7 @@ describe("setup install brew bundle output logging (#16)", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const { binDir } = makeInstallStubBin(root);
       const env = {
         HOME: home,

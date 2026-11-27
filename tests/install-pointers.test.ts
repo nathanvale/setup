@@ -18,6 +18,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -93,6 +94,7 @@ describe("harness instruction pointers (AC-04)", () => {
     const root = testFolder("pointers-install-");
     try {
       const { home, stateHome, env } = makeFixtureEnv(root);
+      seedPointerTargets(home);
 
       const planned = runWithoutMutation(
         ["plan", "--profile", "desktop", "--json"],

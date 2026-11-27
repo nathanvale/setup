@@ -35,6 +35,36 @@ import type {
 } from "./rules.ts";
 import { ownedKeyManifestsForProfile, pointersForProfile } from "./rules.ts";
 
+function escapeDoubleQuotedShellArg(value: string): string {
+  return value.replaceAll(/[\\"$`]/g, "\\$&");
+}
+
+function formatBackupRepairCommand(repoRoot: string, profile: Profile): string {
+  const escapedRepoRoot = escapeDoubleQuotedShellArg(repoRoot);
+  return `cd "${escapedRepoRoot}" && PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts install --profile ${profile} --backup`;
+}
+
+function formatConflictRefusalMessage(params: {
+  readonly conflictCount: number;
+  readonly backup: boolean;
+  readonly backupableCount: number;
+  readonly repoRoot: string;
+  readonly profile: Profile;
+}): string {
+  const prefix = `Refused: ${String(params.conflictCount)} destination(s) hold real files or directories.`;
+  if (params.backup || params.backupableCount === 0) {
+    return `${prefix} Move conflicting directories aside, then run install again.`;
+  }
+  const repairCommand = formatBackupRepairCommand(
+    params.repoRoot,
+    params.profile,
+  );
+  if (params.conflictCount > params.backupableCount) {
+    return `${prefix} Move conflicting directories aside, or run ${repairCommand} to back up conflicting regular files before linking.`;
+  }
+  return `${prefix} Run ${repairCommand} to back up conflicting regular files before linking.`;
+}
+
 function findMissingTools(
   profile: Profile,
   brewPath: string | null,
@@ -199,7 +229,13 @@ export function runInstallPreflight(params: {
     return {
       ok: false,
       causeCode: "DOMAIN_SETUP_INSTALL_CONFLICT",
-      message: `Refused: ${String(conflicts.length)} destination(s) hold real files or directories.`,
+      message: formatConflictRefusalMessage({
+        conflictCount: conflicts.length,
+        backup,
+        backupableCount: regularFiles.length,
+        repoRoot,
+        profile,
+      }),
       data: { profile, conflicts },
     };
   }

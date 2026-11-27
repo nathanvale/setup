@@ -222,7 +222,6 @@ if profile == "desktop"
 
   # Work-specific
   brew "jira-cli"              # Interactive Jira CLI
-  brew "yarn"                  # Package manager (legacy projects)
 
 end
 

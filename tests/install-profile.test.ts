@@ -12,6 +12,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { seedPointerTargets } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -76,6 +77,7 @@ describe("server profile persistence and check", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const binDir = makeStubBin(root);
       const env = {
         HOME: home,
@@ -176,6 +178,7 @@ describe("server profile persistence and check", () => {
       const stateHome = join(root, "state");
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
+      seedPointerTargets(home);
       const binDir = makeStubBin(root);
       const env = {
         HOME: home,

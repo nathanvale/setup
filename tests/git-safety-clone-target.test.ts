@@ -131,9 +131,18 @@ describe("git-safety clone target warnings across Claude, Codex, and Antigravity
 
     for (const result of [claude, codex]) {
       expect(result.exitCode).toBe(0);
-      const message = String(parseJsonRecord(result.stdout).systemMessage);
+      const output = parseJsonRecord(result.stdout);
+      const message = String(output.systemMessage);
       expect(message).toContain("mktemp -d");
       expect(message).toContain("delete it when the job ends");
+      const hookOutput = parseJsonRecord(
+        JSON.stringify(output.hookSpecificOutput),
+      );
+      expect(hookOutput.hookEventName).toBe("PreToolUse");
+      expect(String(hookOutput.additionalContext)).toContain("mktemp -d");
+      expect(String(hookOutput.additionalContext)).toContain(
+        "delete it when the job ends",
+      );
     }
 
     expect(agy.exitCode).toBe(0);
@@ -141,5 +150,78 @@ describe("git-safety clone target warnings across Claude, Codex, and Antigravity
     expect(agyJson.decision).toBe("allow");
     expect(String(agyJson.reason)).toContain("mktemp -d");
     expect(String(agyJson.reason)).toContain("delete it when the job ends");
+  });
+
+  test("stays silent for git clone and git worktree add inside each harness default worktree folder and warns on sibling folders", () => {
+    const harnessCases = [
+      {
+        name: "repo .worktrees",
+        payload: claudePayload,
+        inside: join(cwd, ".worktrees"),
+        sibling: join(cwd, ".worktrees-other"),
+      },
+      {
+        name: "Claude Code .claude/worktrees",
+        payload: claudePayload,
+        inside: join(cwd, ".claude", "worktrees"),
+        sibling: join(cwd, ".claude", "worktrees-other"),
+      },
+      {
+        name: "Codex ~/.codex/worktrees",
+        payload: codexPayload,
+        inside: "~/.codex/worktrees",
+        sibling: "~/.codex/worktrees-other",
+      },
+      {
+        name: "Antigravity ~/.gemini/antigravity-cli/worktrees",
+        payload: antigravityPayload,
+        inside: "~/.gemini/antigravity-cli/worktrees",
+        sibling: "~/.gemini/antigravity-cli/worktrees-other",
+      },
+    ];
+
+    for (const entry of harnessCases) {
+      const quietCommands = [
+        `git clone https://x/y.git ${entry.inside}/y`,
+        `git worktree add ${entry.inside}/wt`,
+      ];
+      for (const command of quietCommands) {
+        const result = runNarrowHook(entry.payload(command, cwd), envOverrides);
+        expect({
+          harness: entry.name,
+          command,
+          exitCode: result.exitCode,
+          stdout: result.stdout,
+          stderr: result.stderr,
+        }).toEqual({
+          harness: entry.name,
+          command,
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+        });
+      }
+
+      const siblingCommands = [
+        `git clone https://x/y.git ${entry.sibling}/y`,
+        `git worktree add ${entry.sibling}/wt`,
+      ];
+      for (const command of siblingCommands) {
+        const result = runNarrowHook(entry.payload(command, cwd), envOverrides);
+        expect(result.exitCode).toBe(0);
+        const output = parseJsonRecord(result.stdout);
+        if (entry.payload === antigravityPayload) {
+          expect(output.decision).toBe("allow");
+          expect(String(output.reason)).toContain("mktemp -d");
+        } else {
+          expect(String(output.systemMessage)).toContain("mktemp -d");
+          const hookOutput = parseJsonRecord(
+            JSON.stringify(output.hookSpecificOutput),
+          );
+          expect(hookOutput.hookEventName).toBe("PreToolUse");
+          expect(String(hookOutput.additionalContext)).toContain("mktemp -d");
+        }
+      }
+    }
   });
 });

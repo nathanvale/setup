@@ -84,10 +84,41 @@ export function parseHookInput(value: unknown): ParsedHookInput | null {
 	return parseClaudeOrCodexInput(value)
 }
 
-interface PreToolUseHookSpecificOutput {
+const ANTIGRAVITY_PAYLOAD_KEYS = [
+	'toolCall',
+	'hookEventName',
+	'conversationId',
+	'workspacePaths',
+] as const
+
+function detectHarnessFromValue(value: unknown): HookHarness {
+	if (!isPlainRecord(value)) return 'claude-or-codex'
+	if (ANTIGRAVITY_PAYLOAD_KEYS.some((key) => Object.hasOwn(value, key))) {
+		return 'antigravity'
+	}
+	return 'claude-or-codex'
+}
+
+function detectHarnessFromRawText(rawText: string): HookHarness {
+	if (
+		/"(?:toolCall|hookEventName|conversationId|workspacePaths)"\s*:/.test(
+			rawText,
+		)
+	) {
+		return 'antigravity'
+	}
+	return 'claude-or-codex'
+}
+
+interface PreToolUseDenyHookSpecificOutput {
 	hookEventName: 'PreToolUse'
 	permissionDecision: 'deny'
 	permissionDecisionReason?: string
+}
+
+interface PreToolUseWarningHookSpecificOutput {
+	hookEventName: 'PreToolUse'
+	additionalContext: string
 }
 
 export type GitSafetyMode = 'strict' | 'commit-guard' | 'advisory' | 'narrow'
@@ -1597,6 +1628,10 @@ function isTargetInAllowedHome(
 	if (hasAllowedWorktreeSegment(resolvedTarget)) return true
 	const codexWorktrees = resolveFilePath(resolve(home, '.codex', 'worktrees'))
 	if (isInsideDirectory(resolvedTarget, codexWorktrees)) return true
+	const antigravityWorktrees = resolveFilePath(
+		resolve(home, '.gemini', 'antigravity-cli', 'worktrees'),
+	)
+	if (isInsideDirectory(resolvedTarget, antigravityWorktrees)) return true
 	return false
 }
 
@@ -1663,7 +1698,7 @@ function checkSegmentCloneOrWorktreeTarget(
 				return null
 			}
 			const name = basename(rawTarget.replace(/\/+$/, '')) || 'worktree'
-			return `Worktree target "${rawTarget}" is outside the system temp folder and worktree homes (.worktrees/, .claude/worktrees/, ~/.codex/worktrees/). Use <repo>/.worktrees/${name} or a throwaway temp folder and delete it when the job ends: T=$(mktemp -d) && git worktree add "$T/${name}"`
+			return `Worktree target "${rawTarget}" is outside the system temp folder and worktree homes (.worktrees/, .claude/worktrees/, ~/.codex/worktrees/, ~/.gemini/antigravity-cli/worktrees/). Use <repo>/.worktrees/${name} or a throwaway temp folder and delete it when the job ends: T=$(mktemp -d) && git worktree add "$T/${name}"`
 		}
 	}
 
@@ -1772,11 +1807,25 @@ export function checkCloneOrWorktreeTargetWarnings(
 	)
 }
 
+interface HookIo {
+	readonly writeStdout: (text: string) => void
+	readonly writeStderr: (text: string) => void
+}
+
+export interface HookRuntimeDeps {
+	readonly readStdin?: () => Promise<string>
+	readonly writeStdout?: (text: string) => void
+	readonly writeStderr?: (text: string) => void
+	readonly timeoutMs?: number
+	readonly env?: Record<string, string | undefined>
+	readonly getBranch?: (cwd: string) => Promise<string | null>
+}
+
 function formatDenyJson(reason: string, harness: HookHarness): string {
 	if (harness === 'antigravity') {
 		return JSON.stringify({ decision: 'deny', reason })
 	}
-	const hookSpecificOutput: PreToolUseHookSpecificOutput = {
+	const hookSpecificOutput: PreToolUseDenyHookSpecificOutput = {
 		hookEventName: 'PreToolUse',
 		permissionDecision: 'deny',
 		permissionDecisionReason: reason,
@@ -1784,38 +1833,39 @@ function formatDenyJson(reason: string, harness: HookHarness): string {
 	return JSON.stringify({ hookSpecificOutput })
 }
 
-function denyAndExit(reason: string, harness: HookHarness): never {
-	const nonEmptyReason = reason.trim().length > 0 ? reason : 'Blocked by git-safety.'
-	process.stderr.write(`${nonEmptyReason}\n`)
-	console.log(formatDenyJson(nonEmptyReason, harness))
-	process.exit(2)
-}
-
 function emitWarnings(
 	warnings: readonly string[],
 	harness: HookHarness,
+	io: HookIo,
 ): void {
 	if (warnings.length === 0) return
 	const lines = warnings.map((warning) => `git-safety warning: ${warning}`)
 	for (const line of lines) {
-		process.stderr.write(`${line}\n`)
+		io.writeStderr(`${line}\n`)
 	}
 	const combined = lines.join('\n')
 	if (harness === 'antigravity') {
-		console.log(JSON.stringify({ decision: 'allow', reason: combined }))
+		io.writeStdout(`${JSON.stringify({ decision: 'allow', reason: combined })}\n`)
 		return
 	}
-	console.log(JSON.stringify({ systemMessage: combined }))
+	const hookSpecificOutput: PreToolUseWarningHookSpecificOutput = {
+		hookEventName: 'PreToolUse',
+		additionalContext: combined,
+	}
+	io.writeStdout(
+		`${JSON.stringify({ systemMessage: combined, hookSpecificOutput })}\n`,
+	)
 }
 
 async function narrowCommitPolicyWarnings(
 	command: string,
 	fallbackCwd: string,
+	getBranch: (cwd: string) => Promise<string | null>,
 ): Promise<string[]> {
 	const { segments } = splitShellSegments(command)
 	const warnings: string[] = []
 	if (hasProtectedBranchCommitAction(command, segments)) {
-		const branch = await getCurrentBranch(
+		const branch = await getBranch(
 			resolveEffectiveGitCwd(command, fallbackCwd),
 		)
 		if (branch && PROTECTED_BRANCHES.includes(branch)) {
@@ -1829,184 +1879,236 @@ async function narrowCommitPolicyWarnings(
 	return warnings
 }
 
-async function runNarrowBashGate(
-	command: string,
-	input: ParsedHookInput,
-): Promise<never> {
-	const verdict = checkNarrowCommand(command)
-	if (verdict.decision === 'refuse') {
-		const message = `${verdict.reason}\nSafer: ${verdict.saferWay}`
-		return denyAndExit(message, input.harness)
+export async function runHookMain(deps: HookRuntimeDeps = {}): Promise<number> {
+	const readStdin = deps.readStdin ?? (() => Bun.stdin.text())
+	const io: HookIo = {
+		writeStdout: deps.writeStdout ?? ((text) => process.stdout.write(text)),
+		writeStderr: deps.writeStderr ?? ((text) => process.stderr.write(text)),
 	}
-	const cwd = input.cwd ?? process.cwd()
-	const warnings = [
-		...verdict.warnings,
-		...(await narrowCommitPolicyWarnings(command, cwd)),
-		...checkCloneOrWorktreeTargetWarnings(command, cwd),
-	]
-	emitWarnings(warnings, input.harness)
-	process.exit(0)
-}
+	const timeoutMs = deps.timeoutMs ?? 4_000
+	const env = deps.env ?? process.env
+	const getBranch = deps.getBranch ?? getCurrentBranch
 
-if (import.meta.main) {
 	let activeHarness: HookHarness = 'claude-or-codex'
+	let settled = false
 
-	const selfDestruct = setTimeout(() => {
-		denyAndExit(
-			'Safety hook timed out. Please retry the command.',
-			activeHarness,
-		)
-	}, 4_000)
-	selfDestruct.unref()
+	const finishDeny = (reason: string, harness: HookHarness): number => {
+		const exitCode = harness === 'antigravity' ? 0 : 2
+		if (settled) return exitCode
+		settled = true
+		const nonEmptyReason =
+			reason.trim().length > 0 ? reason : 'Blocked by git-safety.'
+		io.writeStderr(`${nonEmptyReason}\n`)
+		io.writeStdout(`${formatDenyJson(nonEmptyReason, harness)}\n`)
+		return exitCode
+	}
 
-	try {
-		let raw: unknown
+	const finishWarnings = (
+		warnings: readonly string[],
+		harness: HookHarness,
+	): number => {
+		if (settled) return 0
+		settled = true
+		emitWarnings(warnings, harness, io)
+		return 0
+	}
+
+	let timer: ReturnType<typeof setTimeout> | undefined
+	const timeoutPromise = new Promise<number>((resolveTimeout) => {
+		timer = setTimeout(() => {
+			resolveTimeout(
+				finishDeny(
+					'Safety hook timed out. Please retry the command.',
+					activeHarness,
+				),
+			)
+		}, timeoutMs)
+		timer.unref()
+	})
+
+	const workPromise = (async (): Promise<number> => {
 		try {
-			raw = await Bun.stdin.json()
-		} catch {
-			denyAndExit(
-				'Malformed hook input. Safety hook is failing closed.',
-				activeHarness,
-			)
-		}
+			let rawText: string
+			try {
+				rawText = await readStdin()
+			} catch {
+				return finishDeny(
+					'Malformed hook input. Safety hook is failing closed.',
+					activeHarness,
+				)
+			}
 
-		const input = parseHookInput(raw)
-		if (!input) {
-			denyAndExit(
-				'Malformed hook input. Safety hook is failing closed.',
-				activeHarness,
-			)
-		}
-		activeHarness = input.harness
+			activeHarness = detectHarnessFromRawText(rawText)
 
-		const safetyMode = getGitSafetyMode()
+			let raw: unknown
+			try {
+				raw = JSON.parse(rawText)
+			} catch {
+				return finishDeny(
+					'Malformed hook input. Safety hook is failing closed.',
+					activeHarness,
+				)
+			}
 
-		if (input.kind === 'file') {
-			const filePath = input.filePath
-			if (typeof filePath !== 'string') {
-				process.exit(0)
+			activeHarness = detectHarnessFromValue(raw)
+
+			const input = parseHookInput(raw)
+			if (!input) {
+				return finishDeny(
+					'Malformed hook input. Safety hook is failing closed.',
+					activeHarness,
+				)
+			}
+			activeHarness = input.harness
+
+			const safetyMode = getGitSafetyMode(env)
+
+			if (input.kind === 'file') {
+				const filePath = input.filePath
+				if (typeof filePath !== 'string') {
+					return 0
+				}
+
+				const warnings: string[] = []
+				const fileResult = checkFileEdit(filePath)
+				if (fileResult.blocked) {
+					const reason = fileResult.reason ?? 'Protected file.'
+					if (safetyMode === 'strict') {
+						return finishDeny(reason, input.harness)
+					}
+					warnings.push(reason)
+				}
+
+				const isolation = await checkWorktreeIsolation(filePath)
+				if (isolation.blocked) {
+					const reason = isolation.reason ?? 'Edit targets the main checkout.'
+					if (safetyMode === 'strict') {
+						return finishDeny(reason, input.harness)
+					}
+					warnings.push(reason)
+				}
+
+				return finishWarnings(warnings, input.harness)
+			}
+
+			if (input.kind !== 'shell' || typeof input.command !== 'string') {
+				return 0
+			}
+
+			const command = input.command
+
+			if (safetyMode === 'narrow') {
+				const verdict = checkNarrowCommand(command)
+				if (verdict.decision === 'refuse') {
+					const message = `${verdict.reason}\nSafer: ${verdict.saferWay}`
+					return finishDeny(message, input.harness)
+				}
+				const cwd = input.cwd ?? process.cwd()
+				const warnings = [
+					...verdict.warnings,
+					...(await narrowCommitPolicyWarnings(command, cwd, getBranch)),
+					...checkCloneOrWorktreeTargetWarnings(command, cwd, env),
+				]
+				return finishWarnings(warnings, input.harness)
 			}
 
 			const warnings: string[] = []
-			const fileResult = checkFileEdit(filePath)
-			if (fileResult.blocked) {
-				const reason = fileResult.reason ?? 'Protected file.'
+			const commandResult = checkCommand(command)
+			if (commandResult.blocked) {
+				const reason = commandResult.reason ?? 'Blocked command.'
 				if (safetyMode === 'strict') {
-					denyAndExit(reason, input.harness)
+					return finishDeny(reason, input.harness)
 				}
 				warnings.push(reason)
 			}
 
-			const isolation = await checkWorktreeIsolation(filePath)
-			if (isolation.blocked) {
-				const reason = isolation.reason ?? 'Edit targets the main checkout.'
-				if (safetyMode === 'strict') {
-					denyAndExit(reason, input.harness)
-				}
-				warnings.push(reason)
-			}
-
-			emitWarnings(warnings, input.harness)
-			process.exit(0)
-		}
-
-		if (input.kind !== 'shell' || typeof input.command !== 'string') {
-			process.exit(0)
-		}
-
-		const command = input.command
-
-		if (safetyMode === 'narrow') {
-			await runNarrowBashGate(command, input)
-		}
-
-		const warnings: string[] = []
-		const commandResult = checkCommand(command)
-		if (commandResult.blocked) {
-			const reason = commandResult.reason ?? 'Blocked command.'
-			if (safetyMode === 'strict') {
-				denyAndExit(reason, input.harness)
-			}
-			warnings.push(reason)
-		}
-
-		const commitCheck = isCommitCommand(command, commandResult.segments)
-		const hasCommitAction = hasProtectedBranchCommitAction(
-			command,
-			commandResult.segments,
-		)
-		const hasImplicitForceLeasePush = hasImplicitProtectedBranchForceLeasePush(
-			command,
-			commandResult.segments,
-		)
-
-		if (
-			safetyMode !== 'advisory' &&
-			(hasCommitAction || hasImplicitForceLeasePush)
-		) {
-			const effectiveCwd = resolveEffectiveGitCwd(
+			const commitCheck = isCommitCommand(command, commandResult.segments)
+			const hasCommitAction = hasProtectedBranchCommitAction(
 				command,
-				input.cwd ?? process.cwd(),
+				commandResult.segments,
 			)
-			const branch = await getCurrentBranch(effectiveCwd)
-			if (branch && PROTECTED_BRANCHES.includes(branch)) {
-				if (hasCommitAction) {
-					denyAndExit(
-						[
-							`BLOCKED: Cannot commit directly to ${branch}.`,
-							'',
-							'Create a feature branch first:',
-							'  git checkout -b <type>/<description>',
-							'',
-							'Then commit on the new branch.',
-						].join('\n'),
-						input.harness,
-					)
-				}
-				if (hasImplicitForceLeasePush) {
-					denyAndExit(
-						[
-							`BLOCKED: Cannot lease-force-push implicitly to ${branch}.`,
-							'',
-							'Specify an explicit non-protected refspec or push from a feature branch.',
-						].join('\n'),
-						input.harness,
-					)
-				}
-			}
-		}
-
-		if (safetyMode !== 'advisory' && commitCheck.isCommit) {
-			const isLegitimateWip =
-				commitCheck.hasNoVerify && commitCheck.hasWipMessage
-			if (commitCheck.hasNoVerify && !isLegitimateWip) {
-				denyAndExit(
-					[
-						'BLOCKED: --no-verify is only allowed for WIP checkpoint commits.',
-						'',
-						'For regular commits, remove --no-verify so pre-commit hooks run.',
-						'For WIP checkpoints, use a WIP message pattern:',
-						'  git commit --no-verify -m "chore(wip): <description>"',
-					].join('\n'),
-					input.harness,
-				)
-			}
-		}
-
-		warnings.push(
-			...checkCloneOrWorktreeTargetWarnings(
+			const hasImplicitForceLeasePush = hasImplicitProtectedBranchForceLeasePush(
 				command,
-				input.cwd ?? process.cwd(),
-			),
-		)
-		emitWarnings(warnings, input.harness)
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error)
-		denyAndExit(
-			`Safety hook internal error (${message}). Failing closed; please retry.`,
-			activeHarness,
-		)
-	}
+				commandResult.segments,
+			)
 
-	process.exit(0)
+			if (
+				safetyMode !== 'advisory' &&
+				(hasCommitAction || hasImplicitForceLeasePush)
+			) {
+				const effectiveCwd = resolveEffectiveGitCwd(
+					command,
+					input.cwd ?? process.cwd(),
+				)
+				const branch = await getBranch(effectiveCwd)
+				if (branch && PROTECTED_BRANCHES.includes(branch)) {
+					if (hasCommitAction) {
+						return finishDeny(
+							[
+								`BLOCKED: Cannot commit directly to ${branch}.`,
+								'',
+								'Create a feature branch first:',
+								'  git checkout -b <type>/<description>',
+								'',
+								'Then commit on the new branch.',
+							].join('\n'),
+							input.harness,
+						)
+					}
+					if (hasImplicitForceLeasePush) {
+						return finishDeny(
+							[
+								`BLOCKED: Cannot lease-force-push implicitly to ${branch}.`,
+								'',
+								'Specify an explicit non-protected refspec or push from a feature branch.',
+							].join('\n'),
+							input.harness,
+						)
+					}
+				}
+			}
+
+			if (safetyMode !== 'advisory' && commitCheck.isCommit) {
+				const isLegitimateWip =
+					commitCheck.hasNoVerify && commitCheck.hasWipMessage
+				if (commitCheck.hasNoVerify && !isLegitimateWip) {
+					return finishDeny(
+						[
+							'BLOCKED: --no-verify is only allowed for WIP checkpoint commits.',
+							'',
+							'For regular commits, remove --no-verify so pre-commit hooks run.',
+							'For WIP checkpoints, use a WIP message pattern:',
+							'  git commit --no-verify -m "chore(wip): <description>"',
+						].join('\n'),
+						input.harness,
+					)
+				}
+			}
+
+			warnings.push(
+				...checkCloneOrWorktreeTargetWarnings(
+					command,
+					input.cwd ?? process.cwd(),
+					env,
+				),
+			)
+			return finishWarnings(warnings, input.harness)
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error)
+			return finishDeny(
+				`Safety hook internal error (${message}). Failing closed; please retry.`,
+				activeHarness,
+			)
+		}
+	})()
+
+	try {
+		return await Promise.race([workPromise, timeoutPromise])
+	} finally {
+		if (timer !== undefined) clearTimeout(timer)
+	}
+}
+
+if (import.meta.main) {
+	process.exit(await runHookMain())
 }

@@ -133,6 +133,14 @@ function parseJsonRecord(text: string): Record<string, unknown> {
   return Object.fromEntries(Object.entries(parsed));
 }
 
+function assertWarningOutput(stdout: string, fragment: string): void {
+  const output = parseJsonRecord(stdout);
+  expect(String(output.systemMessage)).toContain(fragment);
+  const hookOutput = parseJsonRecord(JSON.stringify(output.hookSpecificOutput));
+  expect(hookOutput.hookEventName).toBe("PreToolUse");
+  expect(String(hookOutput.additionalContext)).toContain(fragment);
+}
+
 const NARROW_ADD_ALL_MESSAGE = [
   "Stages every file, including ones you did not mean to commit.",
   "Safer: Stage named paths: git add <path> <path>",
@@ -279,8 +287,7 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
       });
     }
 
-    expect(agy.exitCode).toBe(2);
-    expect(agy.stderr).toBe(`${NARROW_ADD_ALL_MESSAGE}\n`);
+    expect(agy.exitCode).toBe(0);
     expect(JSON.parse(agy.stdout)).toEqual({
       decision: "deny",
       reason: NARROW_ADD_ALL_MESSAGE,
@@ -353,8 +360,7 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
     for (const result of [claude, codex]) {
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toContain("force-deletes a branch");
-      const output = parseJsonRecord(result.stdout);
-      expect(String(output.systemMessage)).toContain("force-deletes a branch");
+      assertWarningOutput(result.stdout, "force-deletes a branch");
     }
 
     expect(agy.exitCode).toBe(0);
@@ -372,9 +378,7 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
     });
     expect(unbalanced.exitCode).toBe(0);
     expect(unbalanced.stderr).toContain("Unbalanced shell input");
-    expect(String(parseJsonRecord(unbalanced.stdout).systemMessage)).toContain(
-      "Unbalanced shell input",
-    );
+    assertWarningOutput(unbalanced.stdout, "Unbalanced shell input");
 
     const protectedCommit = runSafetyHook({
       command: 'git commit -m "feat: test"',
@@ -384,9 +388,7 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
     });
     expect(protectedCommit.exitCode).toBe(0);
     expect(protectedCommit.stderr).toContain(branch);
-    expect(
-      String(parseJsonRecord(protectedCommit.stdout).systemMessage),
-    ).toContain(branch);
+    assertWarningOutput(protectedCommit.stdout, branch);
   });
 
   test("warns on clone and worktree add targets outside temp and worktree homes, and stays silent inside them", () => {
@@ -400,6 +402,7 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
       `git worktree add ${join(cwd, ".worktrees", "b")}`,
       `git worktree add ${join(cwd, ".claude", "worktrees", "b")}`,
       `git worktree add ${join(fakeHome, ".codex", "worktrees", "b")}`,
+      `git worktree add ${join(fakeHome, ".gemini", "antigravity-cli", "worktrees", "b")}`,
       'T=$(mktemp -d) && git clone https://x/y.git "$T/y"',
     ];
     for (const command of safeCommands) {
@@ -444,11 +447,8 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
         envOverrides,
       });
       expect(claude.exitCode).toBe(0);
-      const claudeMessage = String(
-        parseJsonRecord(claude.stdout).systemMessage,
-      );
-      expect(claudeMessage).toContain("mktemp -d");
-      expect(claudeMessage).toContain("delete it when the job ends");
+      assertWarningOutput(claude.stdout, "mktemp -d");
+      assertWarningOutput(claude.stdout, "delete it when the job ends");
 
       const agy = runSafetyHook({
         cwd,

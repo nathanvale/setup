@@ -100,13 +100,14 @@ function assertOutcome(
   }
 
   if (expected === "refuse") {
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr.trim().length).toBeGreaterThan(0);
     const json = parseJsonRecord(result.stdout);
     if (harness === "antigravity") {
+      expect(result.exitCode).toBe(0);
       expect(json.decision).toBe("deny");
       expect(String(json.reason).length).toBeGreaterThan(0);
     } else {
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr.trim().length).toBeGreaterThan(0);
       const hookOutput = parseJsonRecord(JSON.stringify(json.hookSpecificOutput));
       expect(hookOutput.permissionDecision).toBe("deny");
       expect(String(hookOutput.permissionDecisionReason).length).toBeGreaterThan(
@@ -127,6 +128,12 @@ function assertOutcome(
     const message = String(json.systemMessage);
     expect(message).toContain("mktemp -d");
     expect(message).toContain("delete it when the job ends");
+    const hookOutput = parseJsonRecord(JSON.stringify(json.hookSpecificOutput));
+    expect(hookOutput.hookEventName).toBe("PreToolUse");
+    expect(String(hookOutput.additionalContext)).toContain("mktemp -d");
+    expect(String(hookOutput.additionalContext)).toContain(
+      "delete it when the job ends",
+    );
   }
 }
 

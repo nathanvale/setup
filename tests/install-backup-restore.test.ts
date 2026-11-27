@@ -96,9 +96,12 @@ describe("setup install --backup and setup restore (issue 15)", () => {
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
       const localBinDir = join(home, ".local", "bin");
       mkdirSync(localBinDir, { recursive: true });
       const fakeMisePath = join(localBinDir, "mise");
+      const fakeMiseInstalls = join(root, "fake-repair-mise-installs");
       writeFileSync(
         fakeMisePath,
         `#!/bin/sh
@@ -110,6 +113,34 @@ if [ "$1" = "exec" ] && [ "$2" = "--" ] && [ "$3" = "bun" ]; then
   shift 3
   exec "${process.execPath}" "$@"
 fi
+tool_slug() { printf '%s' "$1" | tr ':/' '--'; }
+tool_bin() {
+  case "$1" in
+    aqua:anthropics/claude-code) printf 'claude' ;;
+    aqua:openai/codex) printf 'codex' ;;
+    aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
+  esac
+}
+case "$*" in
+  "install "*)
+    shift
+    for spec in "$@"; do
+      case "$spec" in
+        aqua:*@*)
+          tool="\${spec%@*}"; ver="\${spec#*@}"
+          target_dir="${fakeMiseInstalls}/$(tool_slug "$tool")/$ver"
+          mkdir -p "$target_dir"
+          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
+          chmod +x "$target_dir/$(tool_bin "$tool")"
+          ;;
+      esac
+    done
+    ;;
+  "where "*)
+    spec="\${2:-}"; tool="\${spec%@*}"; ver="\${spec#*@}"
+    printf '%s\\n' "${fakeMiseInstalls}/$(tool_slug "$tool")/$ver"
+    ;;
+esac
 exit 0
 `,
       );
@@ -210,6 +241,8 @@ exit 0
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
       const { zprofilePath, gitconfigPath } = seedConflictingDotfiles(home);
+      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
+      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
 
       const installed = runSetupCli(
         ["install", "--profile", "shell", "--backup", "--json"],

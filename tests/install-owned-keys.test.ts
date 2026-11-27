@@ -231,6 +231,7 @@ describe("owned settings keys and hooks (AC-05)", () => {
       const claudeDoc = readJsonObject(claudePath);
       expect(Object.keys(claudeDoc).sort()).toEqual([
         "enabledPlugins",
+        "env",
         "extraKnownMarketplaces",
         "hooks",
       ]);

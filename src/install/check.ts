@@ -1,13 +1,22 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import type { commonCauses } from "agent-cli-kernel";
+import type { commonCauses, ProgramsCapability } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
+import {
+  type AgentCliCheckResult,
+  inspectAgentClis,
+} from "../shared/agent-cli-check.ts";
+import { withMiseScratchEnv } from "../shared/agent-clis.ts";
 import { causes } from "../shared/causes.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
+import type {
+  CheckItemResult,
+  OwnedKeyCheckResult,
+  PointerCheckResult,
+  Profile,
+  SeedCheckResult,
+} from "./rules.ts";
 import { profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -87,6 +96,95 @@ function evaluateMiseListOutput(
     : { status: "in-place", exitCode };
 }
 
+async function checkBrewForProfile(params: {
+  readonly profile: Profile;
+  readonly brewfilePath: string;
+  readonly programs: ProgramsCapability;
+  readonly validatePath: PathValidator;
+}): Promise<CheckToolResult> {
+  if (params.profile === "shell") {
+    return { status: "skipped", exitCode: null };
+  }
+  const brewPath = resolveExecutable("brew");
+  if (brewPath === null) {
+    return { status: "missing", exitCode: null };
+  }
+  const ran = await runInspectProgram(
+    params.programs,
+    params.validatePath(brewPath),
+    ["bundle", "check", "--no-upgrade", `--file=${params.brewfilePath}`],
+    { HOMEBREW_DOTFILES_PROFILE: params.profile },
+    params.validatePath,
+  );
+  return {
+    status: ran.exitCode === 0 ? "in-place" : "different",
+    exitCode: ran.exitCode,
+  };
+}
+
+async function checkRepoMise(params: {
+  readonly misePath: string | null;
+  readonly repoRoot: string;
+  readonly programs: ProgramsCapability;
+  readonly validatePath: PathValidator;
+}): Promise<CheckToolResult> {
+  if (params.misePath === null) {
+    return { status: "missing", exitCode: null };
+  }
+  const misePath = params.misePath;
+  return withMiseScratchEnv("setup-mise-check-", async (scratchEnv) => {
+    const ran = await runInspectProgram(
+      params.programs,
+      params.validatePath(misePath),
+      ["-C", params.repoRoot, "ls", "--json"],
+      scratchEnv,
+      params.validatePath,
+    );
+    return evaluateMiseListOutput(ran.exitCode, ran.stdout);
+  });
+}
+
+function formatCheckDriftMessage(params: {
+  readonly profile: Profile;
+  readonly items: readonly CheckItemResult[];
+  readonly seeds: readonly SeedCheckResult[];
+  readonly pointers: readonly PointerCheckResult[];
+  readonly ownedKeys: readonly OwnedKeyCheckResult[];
+  readonly agentClis: readonly AgentCliCheckResult[];
+}): string {
+  const driftedLinks = params.items.filter(
+    (item) => item.status !== "in-place",
+  );
+  const driftedSeeds = params.seeds.filter((item) => item.status !== "present");
+  const driftedPointers = params.pointers.filter(
+    (item) => item.status !== "in-place",
+  );
+  const driftedOwned = params.ownedKeys.filter(
+    (item) => item.status !== "in-place",
+  );
+  const driftedAgentClis = params.agentClis.filter(
+    (item) => item.status !== "in-place",
+  );
+  const missingPointerTargets = Array.from(
+    new Set(driftedPointers.flatMap((item) => item.missingTargets ?? [])),
+  );
+  const missingTargetsSuffix =
+    missingPointerTargets.length === 0
+      ? ""
+      : ` Missing pointer target(s): ${missingPointerTargets.join(", ")}.`;
+  const driftedAgentClisSuffix =
+    driftedAgentClis.length === 0
+      ? ""
+      : ` Drifted agent CLI(s): ${driftedAgentClis
+          .map((item) =>
+            item.expectedVersion === null
+              ? `${item.binary} (${item.tool}: ${item.status})`
+              : `${item.binary} (${item.tool}@${item.expectedVersion}: ${item.status})`,
+          )
+          .join(", ")}.`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}`;
+}
+
 export function createCheckCommand(options: CheckCommandOptions) {
   return command({
     identity: "setup.check",
@@ -164,52 +262,26 @@ export function createCheckCommand(options: CheckCommandOptions) {
         );
       }
 
-      let brewCheck: CheckToolResult = { status: "skipped", exitCode: null };
-      if (profile !== "shell") {
-        const brewPath = resolveExecutable("brew");
-        if (brewPath === null) {
-          brewCheck = { status: "missing", exitCode: null };
-        } else {
-          const ran = await runInspectProgram(
-            context.programs,
-            options.validatePath(brewPath),
-            ["bundle", "check", "--no-upgrade", `--file=${brewfilePath}`],
-            { HOMEBREW_DOTFILES_PROFILE: profile },
-            options.validatePath,
-          );
-          brewCheck = {
-            status: ran.exitCode === 0 ? "in-place" : "different",
-            exitCode: ran.exitCode,
-          };
-        }
-      }
-
-      let miseCheck: CheckToolResult;
+      const brewCheck = await checkBrewForProfile({
+        profile,
+        brewfilePath,
+        programs: context.programs,
+        validatePath: options.validatePath,
+      });
       const misePath = resolveExecutable("mise");
-      if (misePath === null) {
-        miseCheck = { status: "missing", exitCode: null };
-      } else {
-        const miseScratch = mkdtempSync(join(tmpdir(), "setup-mise-check-"));
-        const miseStateDir = join(miseScratch, "state");
-        const miseCacheDir = join(miseScratch, "cache");
-        mkdirSync(miseStateDir, { recursive: true });
-        mkdirSync(miseCacheDir, { recursive: true });
-        try {
-          const ran = await runInspectProgram(
-            context.programs,
-            options.validatePath(misePath),
-            ["-C", options.repoRoot, "ls", "--json"],
-            {
-              MISE_STATE_DIR: miseStateDir,
-              MISE_CACHE_DIR: miseCacheDir,
-            },
-            options.validatePath,
-          );
-          miseCheck = evaluateMiseListOutput(ran.exitCode, ran.stdout);
-        } finally {
-          rmSync(miseScratch, { recursive: true, force: true });
-        }
-      }
+      const miseCheck = await checkRepoMise({
+        misePath,
+        repoRoot: options.repoRoot,
+        programs: context.programs,
+        validatePath: options.validatePath,
+      });
+      const agentClis = await inspectAgentClis({
+        programs: context.programs,
+        home: options.home,
+        repoRoot: options.repoRoot,
+        misePath,
+        validatePath: options.validatePath,
+      });
 
       const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,
@@ -223,24 +295,30 @@ export function createCheckCommand(options: CheckCommandOptions) {
           : { xdgDataHome: options.xdgDataHome }),
       });
       const profileState = inspectProfileState(options.home, profile);
-      const brewOk =
-        brewCheck.status === "in-place" || brewCheck.status === "skipped";
-      const miseOk = miseCheck.status === "in-place";
-      const linksOk = items.every((item) => item.status === "in-place");
-      const seedsOk = seeds.every((item) => item.status === "present");
-      const pointersOk = pointers.every((item) => item.status === "in-place");
-      const ownedKeysOk = ownedKeys.every((item) => item.status === "in-place");
-      const profileOk = profileState.status === "in-place";
+      const ok =
+        (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
+        miseCheck.status === "in-place" &&
+        agentClis.every((item) => item.status === "in-place") &&
+        items.every((item) => item.status === "in-place") &&
+        seeds.every((item) => item.status === "present") &&
+        pointers.every((item) => item.status === "in-place") &&
+        ownedKeys.every((item) => item.status === "in-place") &&
+        profileState.status === "in-place";
 
-      if (
-        brewOk &&
-        miseOk &&
-        linksOk &&
-        seedsOk &&
-        pointersOk &&
-        ownedKeysOk &&
-        profileOk
-      ) {
+      const data = {
+        profile,
+        ok,
+        profileState,
+        brew: brewCheck,
+        mise: miseCheck,
+        agentClis,
+        items,
+        seeds,
+        pointers,
+        ownedKeys,
+      };
+
+      if (ok) {
         return context.result(
           {
             commandIdentity: "setup.check",
@@ -248,55 +326,27 @@ export function createCheckCommand(options: CheckCommandOptions) {
           },
           {
             message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
-            data: {
-              profile,
-              ok: true,
-              profileState,
-              brew: brewCheck,
-              mise: miseCheck,
-              items,
-              seeds,
-              pointers,
-              ownedKeys,
-            },
+            data,
             effects: nothingChanged,
           },
         );
       }
 
-      const driftedLinks = items.filter((item) => item.status !== "in-place");
-      const driftedSeeds = seeds.filter((item) => item.status !== "present");
-      const driftedPointers = pointers.filter(
-        (item) => item.status !== "in-place",
-      );
-      const driftedOwned = ownedKeys.filter(
-        (item) => item.status !== "in-place",
-      );
-      const missingPointerTargets = Array.from(
-        new Set(driftedPointers.flatMap((item) => item.missingTargets ?? [])),
-      );
-      const missingTargetsSuffix =
-        missingPointerTargets.length === 0
-          ? ""
-          : ` Missing pointer target(s): ${missingPointerTargets.join(", ")}.`;
       return context.result(
         {
           commandIdentity: "setup.check",
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
         },
         {
-          message: `Setup check found drift for ${profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}`,
-          data: {
+          message: formatCheckDriftMessage({
             profile,
-            ok: false,
-            profileState,
-            brew: brewCheck,
-            mise: miseCheck,
             items,
             seeds,
             pointers,
             ownedKeys,
-          },
+            agentClis,
+          }),
+          data,
           effects: nothingChanged,
         },
       );

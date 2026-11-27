@@ -40,6 +40,10 @@ Any file path that `setup` manages for an agent harness as a real file rather th
 
 A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer instructs its harness to read `$HOME/code/agent-home/startup.md` and then `$HOME/code/wiki-personal/startup.md`, stopping with the exact path if either is missing or unreadable.
 
+## Instruction repository
+
+One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched.
+
 ## Ledger
 
 A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.
@@ -90,4 +94,4 @@ A starter file or folder declared in `config/seeds.json` for an application that
 
 ## Shell layer
 
-The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, and mise configuration). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.
+The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, mise configuration with pinned agent CLIs, instruction pointers, owned keys, and instruction repositories). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.

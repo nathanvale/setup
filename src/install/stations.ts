@@ -48,6 +48,38 @@ export function installStations(repoRoot: string) {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.install",
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID",
+      trigger:
+        "One or more required agent CLI pins are missing or empty in config/mise/source.toml.",
+      repairAction:
+        "Restore the missing aqua agent CLI pin(s) in config/mise/source.toml, then run setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Restore the missing aqua agent CLI pin(s) in config/mise/source.toml, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:agent-cli-pin-invalid",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED",
+      trigger:
+        "The agent CLI state file (~/.local/state/setup/agent-clis.toml), ~/.local/bin, or one of their ancestors between HOME and them is a symlink or invalid type.",
+      repairAction:
+        "Remove or replace the symlinked agent CLI state or bin path, then run setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Remove or replace the symlinked agent CLI state or bin path, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:agent-cli-state-linked",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
       causeCode: "DOMAIN_SETUP_OWNED_KEY_INVALID",
       trigger: "An owned-keys file is invalid or names model at any depth.",
       repairAction:

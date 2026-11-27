@@ -64,5 +64,32 @@ jobs:
             printf 'zsh -i -c exit produced unexpected output:\n%s\n' "$out" >&2
             exit 1
           fi
+          check_rc=0
           HOME="$T/home" XDG_STATE_HOME="$T/state" PATH="$T/stub-bin:$T/home/.local/bin:$PATH" \
-            mise exec -- bun run src/cli.ts check --profile shell --json
+            mise exec -- bun run src/cli.ts check --profile shell --json >"$T/check.out" 2>"$T/check.err" || check_rc=$?
+          cat "$T/check.out"
+          cat "$T/check.err" >&2
+          if [ "$check_rc" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$check_rc" -eq 3 ] && jq -e '
+            .result.commandIdentity == "setup.check"
+            and .result.causeCode == "DOMAIN_SETUP_CHECK_DRIFT"
+            and .result.data.profile == "shell"
+            and .result.data.profileState.status == "in-place"
+            and (.result.data.brew.status == "in-place" or .result.data.brew.status == "skipped")
+            and .result.data.mise.status == "in-place"
+            and (.result.data.agentClis | type == "array" and all(.status == "in-place"))
+            and (.result.data.items | type == "array" and all(.status == "in-place"))
+            and (.result.data.seeds | type == "array" and all(.status == "present"))
+            and (.result.data.ownedKeys | type == "array" and all(.status == "in-place"))
+            and (.result.data.pointers | type == "array"
+              and any(.status == "missing-target")
+              and all(
+                .status == "in-place"
+                or (.status == "missing-target" and .missingTargets == ["~/code/wiki-personal/startup.md"])
+              ))
+          ' "$T/check.out" >/dev/null 2>&1; then
+            exit 0
+          fi
+          exit "$check_rc"

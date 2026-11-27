@@ -206,7 +206,14 @@ export function resolveProfile(
 
 export function plannedStepsForProfile(profile: Profile): readonly string[] {
   return profile === "shell"
-    ? ["mise install", "link-map", "seeds"]
+    ? [
+        "mise install",
+        "link-map",
+        "seeds",
+        "pointers",
+        "owned-keys",
+        "instruction-repos",
+      ]
     : [
         "brew bundle",
         "mise install",
@@ -214,17 +221,18 @@ export function plannedStepsForProfile(profile: Profile): readonly string[] {
         "seeds",
         "pointers",
         "owned-keys",
+        "instruction-repos",
       ];
 }
 
-export function pointersForProfile(profile: Profile): readonly PointerEntry[] {
-  return profile === "shell" ? [] : instructionPointers;
+export function pointersForProfile(_profile: Profile): readonly PointerEntry[] {
+  return instructionPointers;
 }
 
 export function ownedKeyManifestsForProfile(
-  profile: Profile,
+  _profile: Profile,
 ): readonly OwnedKeyManifestEntry[] {
-  return profile === "shell" ? [] : ownedKeyManifests;
+  return ownedKeyManifests;
 }
 
 function parseEntryProfiles(

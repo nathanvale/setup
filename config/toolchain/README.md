@@ -1,15 +1,14 @@
 # Toolchain baseline
 
 `versions.tsv` records the desktop and server profiles' expected Node, Bun,
-Python, Beads, Greptile, QMD, Git, and npm
+Python, Greptile, QMD, Git, and npm
 versions, selected owner, qualification state, and any parent runtime. It is
 consumed by
 `bin/dotfiles/toolchain`.
 
 The manifest is deliberately not a lockfile. Mise is the selected source owner
-for Node, Bun, Python, Beads, Greptile, and QMD, declared in `../mise/source.toml`.
-Beads uses Mise's GitHub backend at `github:gastownhall/beads` and exposes the
-`bd` executable. Greptile uses Mise's npm backend at `npm:greptile` and exposes
+for Node, Bun, Python, Greptile, and QMD, declared in `../mise/source.toml`.
+Greptile uses Mise's npm backend at `npm:greptile` and exposes
 the `greptile` executable. QMD uses Mise's npm backend at `npm:@tobilu/qmd`
 (2.9.0) and exposes the `qmd` executable; QMD runs under Mise's Node and so
 does not need Homebrew's SQLite. npm names `node`
@@ -34,9 +33,9 @@ context, or reconstructed exactly. The command reports the selected owner and
 an independently observed owner separately; selected-owner matching is not an
 inference from a version alone.
 
-The manifest is complete only with exactly one Node, Bun, Python, Beads, Greptile, QMD, Git,
+The manifest is complete only with exactly one Node, Bun, Python, Greptile, QMD, Git,
 and npm row. Every version must use exact three-part numeric syntax. npm must be
-Mise-owned beneath Node; Node, Bun, Python, Beads, Greptile, and QMD must be
+Mise-owned beneath Node; Node, Bun, Python, Greptile, and QMD must be
 Mise-owned with no parent; Git stays system-owned with no parent. This source-only command
 accepts `source_declared` or `unqualified` rows only. A `qualified` row needs an
 external qualification receipt and returns a structured repairable error here.

@@ -50,12 +50,10 @@ VERIFY_RETRY_LIMIT=2
 VERIFY_RETRY_DELAY_SECONDS='0.1'
 PYTHON_ATTESTATION_POLICY='default'
 VERIFIED_CURRENT_REVISION=''
-BEADS_TOOL='github:gastownhall/beads'
 GREPTILE_TOOL='npm:greptile'
 QMD_TOOL='npm:@tobilu/qmd'
-BEADS_LOCK_FAILURE=''
-BEADS_LOCK_DETAIL=''
-BEADS_REQUEST_VERSION=''
+MISE_LOCK_FAILURE=''
+MISE_LOCK_DETAIL=''
 
 usage() {
 	cat <<'EOF'
@@ -65,7 +63,7 @@ Usage:
   toolchain update --apply [--retry] [--json]
   toolchain recover --revision <content-id> [--json]
 
-Report or preview the declared Node, Bun, Python, Beads, Greptile, QMD, Git,
+Report or preview the declared Node, Bun, Python, Greptile, QMD, Git,
 and npm baseline. Preview is read-only. Apply only publishes a verified
 Mise-managed revision; Git remains blocked and exact reconstruction remains
 unqualified.
@@ -117,7 +115,6 @@ tool_version() {
 		node) raw="$(node --version 2>/dev/null)" || return 1; printf '%s\n' "${raw#v}" ;;
 		bun) bun --version 2>/dev/null ;;
 		python) raw="$(python --version 2>/dev/null)" || return 1; printf '%s\n' "${raw#Python }" ;;
-		bd) raw="$(bd --version 2>/dev/null)" || return 1; raw="${raw#bd version }"; printf '%s\n' "${raw%% *}" ;;
 		greptile) GREPTILE_TELEMETRY_DISABLED=1 GREPTILE_NO_UPDATE_CHECK=1 greptile --version 2>/dev/null ;;
 		qmd) raw="$(qmd --version 2>/dev/null)" || return 1; raw="${raw#qmd }"; printf '%s\n' "${raw%% *}" ;;
 		git) raw="$(git --version 2>/dev/null)" || return 1; raw="${raw#git version }"; printf '%s\n' "${raw%% *}" ;;
@@ -132,11 +129,6 @@ mise_declaration_matches() {
 		node|bun|python)
 			[[ -r "$config" ]] || return 1
 			declared="$(awk -F '"' -v tool="$tool" '$1 ~ "^[[:space:]]*" tool "[[:space:]]*=" { print $2; exit }' "$config")"
-			[[ "$declared" == "$expected" ]]
-			;;
-		bd)
-			[[ -r "$config" ]] || return 1
-			declared="$(awk -F '"' '$2 == "github:gastownhall/beads" && $3 ~ /^[[:space:]]*=/ { print $4; exit }' "$config")"
 			[[ "$declared" == "$expected" ]]
 			;;
 		greptile)
@@ -161,7 +153,7 @@ mise_declaration_matches() {
 observed_owner() {
 	local tool="$1" path="$2" mise_path routed_npm_path brew_prefix pyenv_path pyenv_root
 	[[ -n "$path" ]] || { printf 'unknown\n'; return; }
-	if [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile || "$tool" == qmd || "$tool" == npm ]]; then
+	if [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == greptile || "$tool" == qmd || "$tool" == npm ]]; then
 		if [[ "$tool" == npm ]]; then
 			if command -v mise >/dev/null 2>&1 && mise_path="$(MISE_DATA_DIR="$MISE_DATA_ROOT" MISE_INSTALLS_DIR="$MISE_INSTALLS_ROOT" MISE_SHIMS_DIR="$MISE_SHIMS_ROOT" mise which node 2>/dev/null)"; then
 				mise_path="${mise_path%/*}/npm"
@@ -270,7 +262,7 @@ emit_json() {
 		for row in "${ROWS[@]}"; do
 			IFS='|' read -r tool expected selected observed selected_matches effective version_ok declaration_ok row_qualification path parent <<<"$row"
 			action="$(preview_action "$tool" "$version_ok" "$declaration_ok" "$selected_matches" "$observed")"
-			source_path="$MANIFEST"; [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == bd || "$tool" == greptile || "$tool" == qmd ]] && source_path="$MISE_CONFIG"
+			source_path="$MANIFEST"; [[ "$tool" == node || "$tool" == bun || "$tool" == python || "$tool" == greptile || "$tool" == qmd ]] && source_path="$MISE_CONFIG"
 			printf '%s{"tool":"%s","selected_owner":"%s","observed_owner":"%s","version":"%s","action":"%s","source_path":"%s"}' \
 				"$separator" "$(json_escape "$tool")" "$(json_escape "$selected")" "$(json_escape "$observed")" "$(json_escape "$expected")" "$(json_escape "$action")" "$(json_escape "$source_path")"
 			separator=','
@@ -1075,7 +1067,7 @@ config_tool_declared() {
 snapshot_is_valid() {
 	local manifest="$1" config="$2" records tool expected selected qualification parent count declared
 	records="$(toml_records "$config")" || return 1
-	for tool in node bun python bd greptile qmd git npm; do
+	for tool in node bun python greptile qmd git npm; do
 		count="$(awk -F '|' -v tool="$tool" '$1 == tool { count++ } END { print count + 0 }' "$manifest")" || return 1
 		[[ "$count" == 1 || ( ( "$tool" == greptile || "$tool" == qmd ) && "$count" == 0 ) ]] || return 1
 		[[ "$tool" != greptile || "$count" == 1 ]] || ! config_tool_declared "$records" "$GREPTILE_TOOL" || return 1
@@ -1085,7 +1077,7 @@ snapshot_is_valid() {
 		[[ -z "$tool" || "$tool" == \#* ]] && continue
 		[[ -n "$expected" && -n "$selected" && -n "$qualification" && -n "$parent" && "$expected" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
 		case "$tool" in
-			node|bun|python|bd|greptile|qmd) [[ "$selected" == mise && "$parent" == - ]] || return 1 ;;
+			node|bun|python|greptile|qmd) [[ "$selected" == mise && "$parent" == - ]] || return 1 ;;
 			npm) [[ "$selected" == mise && "$parent" == node ]] || return 1 ;;
 			git) [[ "$selected" == system && "$parent" == - ]] || return 1 ;;
 			*) return 1 ;;
@@ -1094,10 +1086,6 @@ snapshot_is_valid() {
 		case "$tool" in
 			node|bun|python)
 				declared="$(config_tool_request "$records" "$tool")" || return 1
-				[[ "$declared" == "$expected" ]] || return 1
-				;;
-			bd)
-				declared="$(config_tool_request "$records" "$BEADS_TOOL")" || return 1
 				[[ "$declared" == "$expected" ]] || return 1
 				;;
 			greptile)
@@ -1179,120 +1167,54 @@ staged_sources_match_revision() {
 	done
 }
 
-beads_failure() {
-	BEADS_LOCK_FAILURE="$1"
-	BEADS_LOCK_DETAIL="${2:-}"
+mise_lock_failure() {
+	MISE_LOCK_FAILURE="$1"
+	MISE_LOCK_DETAIL="${2:-}"
 	return 1
 }
 
-beads_failure_message() {
-	if [[ -n "$BEADS_LOCK_DETAIL" ]]; then printf '%s: %s' "$BEADS_LOCK_FAILURE" "$BEADS_LOCK_DETAIL"; else printf '%s' "$BEADS_LOCK_FAILURE"; fi
+mise_lock_failure_message() {
+	if [[ -n "$MISE_LOCK_DETAIL" ]]; then printf '%s: %s' "$MISE_LOCK_FAILURE" "$MISE_LOCK_DETAIL"; else printf '%s' "$MISE_LOCK_FAILURE"; fi
 }
 
-# Official darwin arm64 release evidence for the Beads releases this decision
-# supports: 1.3.0 is the selected pin and 1.2.2 is the verified rollback
-# baseline. Any other request fails closed until its evidence is reviewed.
-beads_release_checksum() {
-	case "$1" in
-		1.2.2) printf '2aa1245c666419900d2d6993a05049e92c40e0e601d19579cca5b07a7bb8021d\n' ;;
-		1.3.0) printf '7cc77367d0b84c50243a1108bc1f73648699211257d414b917540bf868e6bb85\n' ;;
-		*) return 1 ;;
-	esac
-}
-
-beads_release_url() {
-	printf 'https://github.com/gastownhall/beads/releases/download/v%s/beads_%s_darwin_arm64.tar.gz\n' "$1" "$1"
-}
-
-# Load the exact Beads request Mise consumes from a parsed Mise source into
-# BEADS_REQUEST_VERSION: exactly one plain-string `tools."github:gastownhall/beads"`
-# naming a supported release.
-load_beads_request() {
-	local config="$1" records status=0
-	BEADS_REQUEST_VERSION=''
-	regular_readable "$config" || { beads_failure mise_source_unreadable; return 1; }
-	records="$(toml_records "$config")" || { beads_failure mise_source_toml_invalid "$(toml_error_detail "$records")"; return 1; }
-	if BEADS_REQUEST_VERSION="$(config_tool_request "$records" "$BEADS_TOOL")"; then :; else status=$?; fi
-	case "$status" in
-		0) ;;
-		2) beads_failure beads_request_missing; return 1 ;;
-		*) beads_failure beads_request_invalid; return 1 ;;
-	esac
-	beads_release_checksum "$BEADS_REQUEST_VERSION" >/dev/null || { beads_failure beads_request_unsupported "$BEADS_REQUEST_VERSION"; return 1; }
-}
-
-# Prove the lock carries exactly the record Mise consumes under locked
-# installation for the configured request: a supported lockfile format, one
-# `[[tools."github:gastownhall/beads"]]` record with the exact backend,
-# specifier binding, and locked version, and one `platforms.macos-arm64` table
-# with the official asset URL and SHA-256. Mise-owned extras such as `url_api`
-# and `provenance` are tolerated; other tools are not inspected here.
-validate_beads_lock() {
-	local lock="$1" config="$2" checksum records result
-	BEADS_LOCK_FAILURE=''
-	BEADS_LOCK_DETAIL=''
-	load_beads_request "$config" || return 1
-	checksum="$(beads_release_checksum "$BEADS_REQUEST_VERSION")" || { beads_failure beads_request_unsupported "$BEADS_REQUEST_VERSION"; return 1; }
-	regular_readable "$lock" || { beads_failure beads_lock_unreadable; return 1; }
-	records="$(toml_records "$lock")" || { beads_failure beads_lock_toml_invalid "$(toml_error_detail "$records")"; return 1; }
-	result="$(printf '%s\n' "$records" | awk -v tool="$BEADS_TOOL" -v version="$BEADS_REQUEST_VERSION" -v url="$(beads_release_url "$BEADS_REQUEST_VERSION")" -v checksum="sha256:$checksum" '
-		BEGIN { FS = "\t"; US = sprintf("%c", 31); tool_path = "tools" US tool; entry = tool_path US "#1"; platform = entry US "platforms.macos-arm64" }
+validate_mise_lock() {
+	local lock="$1" records result
+	MISE_LOCK_FAILURE=''
+	MISE_LOCK_DETAIL=''
+	regular_readable "$lock" || { mise_lock_failure mise_lock_unreadable; return 1; }
+	records="$(toml_records "$lock")" || { mise_lock_failure mise_lock_toml_invalid "$(toml_error_detail "$records")"; return 1; }
+	result="$(printf '%s\n' "$records" | awk '
+		BEGIN { FS = "\t" }
 		function observed(value) { return value == "" ? "absent" : substr(value, index(value, ":") + 1) }
-		function kind(value) { return substr(value, 1, index(value, ":") - 1) }
-		function typed(value) { return kind(value) == "string" ? observed(value) : kind(value) " " observed(value) }
 		$1 == "key" && $2 == "" && $3 == "lockfile_version" { format = $4 ":" $5 }
-		$1 == "table" && $2 == tool_path { plain_entry = 1 }
-		$1 == "array" && $2 == tool_path { entries = $3 }
-		$1 == "key" && $2 == entry { field[$3] = $4 ":" $5 }
-		$1 == "item" && $2 == entry && $3 == "specifiers" { item[$4] = $5 ":" $6 }
-		$1 == "table" && $2 == platform { platforms++ }
-		$1 == "key" && $2 == platform { asset[$3] = $4 ":" $5 }
 		END {
-			if (format != "bare:2" && format != "bare:3" && format != "bare:4") { printf "beads_lock_format_unsupported\tlockfile_version %s\n", observed(format); exit }
-			if (plain_entry) { print "beads_lock_entry_invalid"; exit }
-			if (entries + 0 == 0) { print "beads_lock_entry_missing"; exit }
-			if (entries + 0 > 1) { printf "beads_lock_entry_duplicate\t%d records\n", entries; exit }
-			if (field["backend"] != "string:" tool) { printf "beads_lock_backend_mismatch\tobserved %s\n", observed(field["backend"]); exit }
-			if (field["version"] != "string:" version) { printf "beads_lock_version_mismatch\tobserved %s\n", observed(field["version"]); exit }
-			if (field["specifiers"] == "") { print "beads_lock_specifier_mismatch\tobserved absent"; exit }
-			if (field["specifiers"] !~ /^array:/) { printf "beads_lock_specifier_mismatch\tobserved %s %s\n", kind(field["specifiers"]), observed(field["specifiers"]); exit }
-			if (field["specifiers"] != "array:1") { printf "beads_lock_specifier_mismatch\tobserved %d specifiers\n", observed(field["specifiers"]); exit }
-			if (item[1] != "string:" version) { printf "beads_lock_specifier_mismatch\tobserved %s\n", typed(item[1]); exit }
-			if (platforms == 0) { print "beads_lock_macos_arm64_entry_missing"; exit }
-			if (asset["url"] != "string:" url) { printf "beads_lock_url_mismatch\tobserved %s\n", observed(asset["url"]); exit }
-			if (asset["checksum"] != "string:" checksum) { printf "beads_lock_checksum_mismatch\tobserved %s\n", observed(asset["checksum"]); exit }
+			if (format != "bare:2" && format != "bare:3" && format != "bare:4") { printf "mise_lock_format_unsupported\tlockfile_version %s\n", observed(format); exit }
 			print "ok"
 		}
-	')" || { beads_failure beads_lock_toml_invalid 'lock records could not be evaluated'; return 1; }
+	')" || { mise_lock_failure mise_lock_toml_invalid 'lock records could not be evaluated'; return 1; }
 	[[ "$result" == ok ]] && return 0
 	if [[ "$result" == *$'\t'* ]]; then
-		beads_failure "${result%%$'\t'*}" "${result#*$'\t'}"
+		mise_lock_failure "${result%%$'\t'*}" "${result#*$'\t'}"
 	else
-		beads_failure "$result"
+		mise_lock_failure "$result"
 	fi
 }
 
-require_valid_staged_beads_declaration() {
-	load_beads_request "$STAGING/config.toml" || emit_error 'mise_source_invalid' 'repair_the_mise_source_beads_declaration_then_retry' true "staged Mise source failed Beads declaration validation ($(beads_failure_message))" 65 'error'
+require_valid_staged_mise_source() {
+	local records
+	regular_readable "$STAGING/config.toml" || emit_error 'mise_source_invalid' 'repair_the_mise_source_then_retry' true 'staged Mise source failed validation (mise_source_unreadable)' 65 'error'
+	records="$(toml_records "$STAGING/config.toml")" || emit_error 'mise_source_invalid' 'repair_the_mise_source_then_retry' true "staged Mise source failed validation (mise_source_toml_invalid: $(toml_error_detail "$records"))" 65 'error'
 }
 
-require_valid_staged_beads_lock() {
-	validate_beads_lock "$STAGING/mise.lock" "$STAGING/config.toml" && return 0
-	case "$BEADS_LOCK_FAILURE" in
-		mise_source_*|beads_request_*) emit_error 'mise_source_invalid' 'repair_the_mise_source_beads_declaration_then_retry' true "staged Mise source failed Beads declaration validation ($(beads_failure_message))" 65 'error' ;;
-		*) emit_error 'beads_lock_invalid' 'restore_a_lock_with_the_declared_beads_macos_arm64_release_and_retry' true "staging lock failed Beads verification ($(beads_failure_message))" 70 'error' ;;
-	esac
+require_valid_staged_mise_lock() {
+	validate_mise_lock "$STAGING/mise.lock" && return 0
+	emit_error 'mise_lock_invalid' 'repair_mise_lock_inputs_and_retry' true "staging lock failed verification ($(mise_lock_failure_message))" 70 'error'
 }
 
-seed_staging_lock_from_matching_current() {
-	local current_version
+seed_staging_lock_from_current() {
 	[[ -n "$VERIFIED_CURRENT_REVISION" ]] || return 1
-	load_beads_request "$VERIFIED_CURRENT_REVISION/config.toml" || return 1
-	current_version="$BEADS_REQUEST_VERSION"
-	load_beads_request "$STAGING/config.toml" || return 1
-	[[ "$current_version" == "$BEADS_REQUEST_VERSION" ]] || return 1
-	cp "$VERIFIED_CURRENT_REVISION/mise.lock" "$STAGING/mise.lock" || emit_error 'mise_lock_seed_failed' 'repair_toolchain_state_permissions_and_retry' true 'verified matching-current lock could not be copied into staging' 73 'error'
-	chmod 0600 "$STAGING/mise.lock" || emit_error 'mise_lock_seed_failed' 'repair_toolchain_state_permissions_and_retry' true 'staged matching-current lock could not be made writable' 73 'error'
+	cp "$VERIFIED_CURRENT_REVISION/mise.lock" "$STAGING/mise.lock" || emit_error 'mise_lock_seed_failed' 'repair_toolchain_state_permissions_and_retry' true 'verified current lock could not be copied into staging' 73 'error'
+	chmod 0600 "$STAGING/mise.lock" || emit_error 'mise_lock_seed_failed' 'repair_toolchain_state_permissions_and_retry' true 'staged current lock could not be made writable' 73 'error'
 }
 
 finish_no_change() {
@@ -1350,15 +1272,15 @@ revision_is_verified() {
 	stored_id="$(revision_content_id "$revision")"
 	[[ "$stored_id" == "$CONTENT_ID" ]] || { verification_failed 'content_identity_mismatch' false; return 1; }
 	snapshot_is_valid "$saved_manifest" "$config" || { verification_failed 'snapshot_invalid' false; return 1; }
-	validate_beads_lock "$lock" "$config" || { verification_failed "$(beads_failure_message)" false; return 1; }
+	validate_mise_lock "$lock" || { verification_failed "$(mise_lock_failure_message)" false; return 1; }
 	contract_hash="$(file_sha256 "$contract")"
 	manifest_hash="$(file_sha256 "$saved_manifest")"
 	config_hash="$(file_sha256 "$config")"
 	lock_hash="$(file_sha256 "$lock")"
 	[[ "$(wc -l <"$receipt" | tr -d ' ')" == 1 ]] || { verification_failed 'receipt_shape_invalid' false; return 1; }
 	grep -Fqx "{\"schema_version\":\"1\",\"content_id\":\"$CONTENT_ID\",\"contract_sha256\":\"$contract_hash\",\"manifest_sha256\":\"$manifest_hash\",\"config_sha256\":\"$config_hash\",\"lock_sha256\":\"$lock_hash\",\"contract\":\"$APPLY_CONTRACT_VERSION\"}" "$receipt" || { verification_failed 'receipt_mismatch' false; return 1; }
-	for tool in node bun python bd greptile qmd; do
-		if [[ "$tool" == bd || "$tool" == greptile || "$tool" == qmd ]]; then
+	for tool in node bun python greptile qmd; do
+		if [[ "$tool" == greptile || "$tool" == qmd ]]; then
 			expected="$(awk -F '|' -v tool="$tool" '$1 == tool { print $2; exit }' "$saved_manifest")"
 			[[ -n "$expected" || ( "$tool" != greptile && "$tool" != qmd ) ]] || continue
 		else
@@ -1377,11 +1299,6 @@ revision_is_verified() {
 			python)
 				raw="$(mise_with_config "$config" exec -- python --version 2>/dev/null)" || { verification_failed 'python_version_probe_failed' true; return 1; }
 				[[ "${raw#Python }" == "$expected" ]] || { verification_failed 'python_version_mismatch' true; return 1; }
-				;;
-			bd)
-				raw="$(mise_with_config "$config" exec -- bd --version 2>/dev/null)" || { verification_failed 'bd_version_probe_failed' true; return 1; }
-				raw="${raw#bd version }"
-				[[ "${raw%% *}" == "$expected" ]] || { verification_failed 'bd_version_mismatch' true; return 1; }
 				;;
 			greptile)
 				raw="$(GREPTILE_TELEMETRY_DISABLED=1 GREPTILE_NO_UPDATE_CHECK=1 mise_with_config "$config" exec -- greptile --version 2>/dev/null)" || { verification_failed 'greptile_version_probe_failed' true; return 1; }
@@ -1410,7 +1327,7 @@ apply_revision() {
 	acquire_lock apply
 	create_process_capsule
 	snapshot_sources
-	require_valid_staged_beads_declaration
+	require_valid_staged_mise_source
 	snapshot_is_valid "$STAGING/manifest.tsv" "$STAGING/config.toml" || emit_error 'snapshot_invalid' 'repair_the_manifest_and_mise_source_then_retry' true 'snapshotted toolchain declarations are inconsistent' 65 'error'
 	PYTHON_ATTESTATION_POLICY="$(python_attestation_policy_for_snapshot "$STAGING/manifest.tsv" "$STAGING/config.toml")" || emit_error 'snapshot_invalid' 'repair_the_manifest_and_mise_source_then_retry' true 'snapshotted Python declarations are inconsistent' 65 'error'
 	if load_verified_current_revision; then
@@ -1418,11 +1335,11 @@ apply_revision() {
 			finish_no_change
 			return 0
 		fi
-		seed_staging_lock_from_matching_current || true
+		seed_staging_lock_from_current || true
 	fi
 	mise_with_staged_python_attestation_policy lock --global >&2 || emit_error 'mise_lock_failed' 'repair_mise_lock_inputs_and_retry' true 'Mise could not generate the staging lock' 70 'error'
 	regular_readable "$STAGING/mise.lock" && [[ -s "$STAGING/mise.lock" ]] || emit_error 'mise_lock_missing' 'repair_mise_lock_generation_and_retry' true 'Mise did not create a safe nonempty staging lock' 70 'error'
-	require_valid_staged_beads_lock
+	require_valid_staged_mise_lock
 	CONTENT_ID="$(revision_content_id "$STAGING")" || emit_error 'content_identity_invalid' 'repair_source_bytes' true 'unable to create a content identity' 65 'error'
 	valid_content_id "$CONTENT_ID" || emit_error 'content_identity_invalid' 'repair_source_bytes' true 'unable to create a valid content identity' 65 'error'
 	if [[ -L "$STATE/current" && "$(readlink "$STATE/current")" == "revisions/$CONTENT_ID" ]] && verify_revision_with_retry "$REVISIONS/$CONTENT_ID"; then
@@ -1436,7 +1353,7 @@ apply_revision() {
 	# may enrich the lock, so refresh it in place and publish evidence from
 	# the post-install bytes without discarding retained tool entries.
 	regular_readable "$STAGING/mise.lock" && [[ -s "$STAGING/mise.lock" ]] || emit_error 'mise_lock_missing' 'repair_mise_lock_generation_and_retry' true 'Mise did not preserve a safe nonempty staging lock after install' 70 'error'
-	require_valid_staged_beads_lock
+	require_valid_staged_mise_lock
 	CONTENT_ID="$(revision_content_id "$STAGING")" || emit_error 'content_identity_invalid' 'repair_source_bytes' true 'unable to create a content identity' 65 'error'
 	valid_content_id "$CONTENT_ID" || emit_error 'content_identity_invalid' 'repair_source_bytes' true 'unable to create a valid content identity' 65 'error'
 	contract_hash="$(file_sha256 "$STAGING/contract.txt")" || emit_error 'receipt_failed' 'repair_toolchain_state_permissions' false 'application contract digest could not be recorded' 73 'error'
@@ -1544,7 +1461,6 @@ qualification='qualified'
 NEXT_ACTION='Run the full installation verifier for broader machine health.'
 node_seen=false
 bun_seen=false
-bd_seen=false
 greptile_seen=false
 qmd_seen=false
 git_seen=false
@@ -1577,7 +1493,6 @@ while IFS= read -r manifest_line || [[ -n "$manifest_line" ]]; do
 		node) [[ "$node_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for node' 65 'error'; node_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'node must be Mise-owned and have no parent tool' 65 'error' ;;
 		bun) [[ "$bun_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for bun' 65 'error'; bun_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'bun must be Mise-owned and have no parent tool' 65 'error' ;;
 		python) [[ "$python_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for python' 65 'error'; python_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'python must be Mise-owned and have no parent tool' 65 'error' ;;
-		bd) [[ "$bd_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for bd' 65 'error'; bd_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'bd must be Mise-owned and have no parent tool' 65 'error' ;;
 		greptile) [[ "$greptile_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for greptile' 65 'error'; greptile_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'greptile must be Mise-owned and have no parent tool' 65 'error' ;;
 		qmd) [[ "$qmd_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for qmd' 65 'error'; qmd_seen=true; [[ "$selected" == mise && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'qmd must be Mise-owned and have no parent tool' 65 'error' ;;
 		git) [[ "$git_seen" == false ]] || emit_error 'manifest_duplicate_tool' 'repair_manifest' true 'duplicate toolchain manifest row for git' 65 'error'; git_seen=true; [[ "$selected" == system && "$parent" == - ]] || emit_error 'manifest_invalid' 'repair_manifest' true 'git must use its unresolved system owner and have no parent tool' 65 'error' ;;
@@ -1593,7 +1508,6 @@ done <"$MANIFEST"
 [[ "$node_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing node' 65 'error'
 [[ "$bun_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing bun' 65 'error'
 [[ "$python_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing python' 65 'error'
-[[ "$bd_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing bd' 65 'error'
 [[ "$greptile_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing greptile' 65 'error'
 [[ "$qmd_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing qmd' 65 'error'
 [[ "$git_seen" == true ]] || emit_error 'manifest_incomplete' 'repair_manifest' true 'toolchain manifest is missing git' 65 'error'

@@ -97,7 +97,7 @@ create_valid_state() {
   local revision_dir="$HOME_FIXTURE/.dotfiles_state/toolchain/revisions/$REVISION_ID"
   mkdir -p "$revision_dir" "$HOME_FIXTURE/.local/share/mise/shims"
   printf '%s\n' '[tools]' 'node = "26.9.0"' 'bun = "1.4.4"' \
-    'python = "3.11.9"' '"github:gastownhall/beads" = "1.3.0"' >"$revision_dir/config.toml"
+    'python = "3.11.9"' >"$revision_dir/config.toml"
   ln -s "revisions/$REVISION_ID" "$HOME_FIXTURE/.dotfiles_state/toolchain/current"
 }
 
@@ -267,7 +267,7 @@ mkdir -p "$HOME_FIXTURE/.local/share/mise/shims" "$DECOY_BIN"
 # Login path_helper can put a real host Mise ahead of FAKE_BIN. Keep the
 # test-owned executable in the user bin that interactive startup prioritizes.
 cp "$FAKE_BIN/mise" "$DECOY_BIN/mise"
-APPLIED_RUNTIMES=(node bun python bd npm)
+APPLIED_RUNTIMES=(node bun python npm)
 expected_shim_resolution=''
 for runtime in "${APPLIED_RUNTIMES[@]}"; do
   printf '#!/bin/sh\nexit 0\n' >"$HOME_FIXTURE/.local/share/mise/shims/$runtime"
@@ -304,7 +304,7 @@ for mode in "${all_modes[@]}"; do
         print -r -- "directories=${MISE_DATA_DIR-unset}|${MISE_INSTALLS_DIR-unset}|${MISE_SHIMS_DIR-unset}"
         if alias python >/dev/null 2>&1; then print -r -- alias=yes; else print -r -- alias=no; fi
         resolved=""
-        for runtime in node bun python bd npm; do
+        for runtime in node bun python npm; do
           resolved+="$runtime=$(command -v "$runtime" 2>/dev/null || print -r -- missing)|"
         done
         print -r -- "resolved=$resolved"
@@ -362,7 +362,7 @@ agent_out="$({
     PATH="$FAKE_BIN:/usr/bin:/bin" RECORD_DIR="$RECORD_DIR" \
     "$REPO_ROOT/bin/agent-lane-zsh" -c '
       resolved=""
-      for runtime in node bun python bd npm; do
+      for runtime in node bun python npm; do
         resolved+="$runtime=$(command -v "$runtime" 2>/dev/null || print -r -- missing)|"
       done
       print -r -- "$resolved"
@@ -459,12 +459,12 @@ cat >"$VERIFY_DOTFILES/bin/dotfiles/toolchain" <<'STUB'
 #!/bin/sh
 if [ "$(cat "$(dirname "$0")/../../verifier-state")" = ready ]; then
   cat <<'JSON'
-{"status":"ready","tools":[{"name":"node","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"bun","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"python","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"bd","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"npm","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true,"owning_node_runtime":{"status":"observed","tool":"node","effective_version":"26.9.0","executable_path":"/fixture/node","npm_effective_version":"11.19.1","npm_executable_path":"/fixture/npm","mise_routed_npm_path":"/fixture/npm","matches_declared_parent":true}}]}
+{"status":"ready","tools":[{"name":"node","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"bun","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"python","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"npm","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true,"owning_node_runtime":{"status":"observed","tool":"node","effective_version":"26.9.0","executable_path":"/fixture/node","npm_effective_version":"11.19.1","npm_executable_path":"/fixture/npm","mise_routed_npm_path":"/fixture/npm","matches_declared_parent":true}}]}
 JSON
   exit 2
 fi
 cat <<'JSON'
-{"status":"not_ready","tools":[{"name":"node","selected_owner":"mise","observed_owner":"fnm","selected_owner_matches":false,"version_matches":true,"declaration_matches":true},{"name":"bun","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"python","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"bd","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"npm","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true}]}
+{"status":"not_ready","tools":[{"name":"node","selected_owner":"mise","observed_owner":"fnm","selected_owner_matches":false,"version_matches":true,"declaration_matches":true},{"name":"bun","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"python","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true},{"name":"npm","selected_owner":"mise","observed_owner":"mise","selected_owner_matches":true,"version_matches":true,"declaration_matches":true}]}
 JSON
 exit 1
 STUB

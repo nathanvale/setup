@@ -381,68 +381,75 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("links pinned claude, codex, and agy binaries into ~/.local/bin so a fresh login shell resolves them without exporting mise config env", () => {
-    const root = testFolder("install-agent-cli-links-");
-    try {
-      const home = join(root, "home");
-      const stateHome = join(root, "state");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(stateHome, { recursive: true });
-      seedPointerTargets(home);
-      const { binDir } = makeInstallStubBin(root);
-      const env = {
-        HOME: home,
-        XDG_STATE_HOME: stateHome,
-        PATH: `${binDir}:/usr/bin:/bin`,
-      };
-
-      const installed = runSetupCli(
-        ["install", "--profile", "shell", "--json"],
-        env,
-      );
-      expect(installed.exitCode).toBe(0);
-
-      for (const [binName, slug, ver] of [
-        ["claude", "aqua-anthropics-claude-code", "2.1.332"],
-        ["codex", "aqua-openai-codex", "0.172.0"],
-        ["agy", "aqua-google-antigravity-antigravity-cli", "1.5.17"],
-      ] as const) {
-        const linkPath = join(home, ".local", "bin", binName);
-        expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
-        expect(readlinkSync(linkPath)).toBe(
-          join(root, "fake-mise-installs", slug, ver, binName),
-        );
+  test.skipIf(Bun.which("zsh") === null)(
+    "links pinned claude, codex, and agy binaries into ~/.local/bin so a fresh login shell resolves them without exporting mise config env",
+    () => {
+      const zshBin = Bun.which("zsh");
+      if (zshBin === null) {
+        return;
       }
+      const root = testFolder("install-agent-cli-links-");
+      try {
+        const home = join(root, "home");
+        const stateHome = join(root, "state");
+        mkdirSync(home, { recursive: true });
+        mkdirSync(stateHome, { recursive: true });
+        seedPointerTargets(home);
+        const { binDir } = makeInstallStubBin(root);
+        const env = {
+          HOME: home,
+          XDG_STATE_HOME: stateHome,
+          PATH: `${binDir}:/usr/bin:/bin`,
+        };
 
-      const probe = Bun.spawnSync(
-        [
-          "zsh",
-          "-l",
-          "-c",
-          'printf "%s|%s|%s|%s|%s\\n" "$(command -v claude)" "$(command -v codex)" "$(command -v agy)" "${MISE_SYSTEM_CONFIG_FILE:-}" "${MISE_GLOBAL_CONFIG_FILE:-}"',
-        ],
-        {
-          cwd: home,
-          env: {
-            HOME: home,
-            ZDOTDIR: home,
-            PATH: `${binDir}:/usr/bin:/bin`,
+        const installed = runSetupCli(
+          ["install", "--profile", "shell", "--json"],
+          env,
+        );
+        expect(installed.exitCode).toBe(0);
+
+        for (const [binName, slug, ver] of [
+          ["claude", "aqua-anthropics-claude-code", "2.1.332"],
+          ["codex", "aqua-openai-codex", "0.172.0"],
+          ["agy", "aqua-google-antigravity-antigravity-cli", "1.5.17"],
+        ] as const) {
+          const linkPath = join(home, ".local", "bin", binName);
+          expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+          expect(readlinkSync(linkPath)).toBe(
+            join(root, "fake-mise-installs", slug, ver, binName),
+          );
+        }
+
+        const probe = Bun.spawnSync(
+          [
+            zshBin,
+            "-l",
+            "-c",
+            'printf "%s|%s|%s|%s|%s\\n" "$(command -v claude)" "$(command -v codex)" "$(command -v agy)" "${MISE_SYSTEM_CONFIG_FILE:-}" "${MISE_GLOBAL_CONFIG_FILE:-}"',
+          ],
+          {
+            cwd: home,
+            env: {
+              HOME: home,
+              ZDOTDIR: home,
+              PATH: `${binDir}:/usr/bin:/bin`,
+            },
+            stdout: "pipe",
+            stderr: "pipe",
+            timeout: 10_000,
           },
-          stdout: "pipe",
-          stderr: "pipe",
-          timeout: 10_000,
-        },
-      );
-      expect({
-        exitCode: probe.exitCode,
-        stderr: probe.stderr.toString(),
-      }).toEqual({ exitCode: 0, stderr: "" });
-      const localBin = join(home, ".local", "bin");
-      expect(probe.stdout.toString().trim()).toBe(
-        `${join(localBin, "claude")}|${join(localBin, "codex")}|${join(localBin, "agy")}||`,
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+        );
+        expect({
+          exitCode: probe.exitCode,
+          stderr: probe.stderr.toString(),
+        }).toEqual({ exitCode: 0, stderr: "" });
+        const localBin = join(home, ".local", "bin");
+        expect(probe.stdout.toString().trim()).toBe(
+          `${join(localBin, "claude")}|${join(localBin, "codex")}|${join(localBin, "agy")}||`,
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });

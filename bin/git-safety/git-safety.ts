@@ -1351,13 +1351,28 @@ function collectAllowedTempRoots(
 	return [...roots]
 }
 
-function expandShellPathVars(
+const MKTEMP_SYNTHETIC_DIRNAME = '__mktemp__'
+
+function expandKnownShellPathVars(
 	rawPath: string,
 	home: string,
 	tempRoot: string,
+	mktempVars: ReadonlySet<string>,
 ): string {
 	if (rawPath === '~') return home
 	if (rawPath.startsWith('~/')) return resolve(home, rawPath.slice(2))
+	const syntheticTempDir = resolve(tempRoot, MKTEMP_SYNTHETIC_DIRNAME)
+	for (const name of mktempVars) {
+		if (rawPath === `$${name}` || rawPath === `\${${name}}`) {
+			return syntheticTempDir
+		}
+		if (rawPath.startsWith(`$${name}/`)) {
+			return `${syntheticTempDir}${rawPath.slice(name.length + 1)}`
+		}
+		if (rawPath.startsWith(`\${${name}}/`)) {
+			return `${syntheticTempDir}${rawPath.slice(name.length + 3)}`
+		}
+	}
 	return rawPath
 		.replace(/^\$HOME(?=\/|$)/, home)
 		.replace(/^\$\{HOME\}(?=\/|$)/, home)
@@ -1365,41 +1380,244 @@ function expandShellPathVars(
 		.replace(/^\$\{TMPDIR\}(?=\/|$)/, tempRoot)
 }
 
-function referencesMktempVar(
-	rawTarget: string,
+function startsWithUnresolvedShellVar(pathValue: string): boolean {
+	return /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*[^}]*\})(?:\/|$)/.test(
+		pathValue,
+	)
+}
+
+function resolvePathForCloneCheck(
+	rawPath: string,
+	baseCwd: string | null,
+	home: string,
+	tempRoot: string,
 	mktempVars: ReadonlySet<string>,
+): string | null {
+	const expanded = expandKnownShellPathVars(rawPath, home, tempRoot, mktempVars)
+	if (startsWithUnresolvedShellVar(expanded)) return null
+	if (isAbsolute(expanded)) return resolveFilePath(expanded)
+	if (baseCwd === null) return null
+	return resolveFilePath(resolve(baseCwd, expanded))
+}
+
+function isPathInTempRoot(
+	rawPath: string,
+	baseCwd: string | null,
+	mktempVars: ReadonlySet<string>,
+	env: Record<string, string | undefined>,
 ): boolean {
-	for (const name of mktempVars) {
-		if (
-			rawTarget === `$${name}` ||
-			rawTarget.startsWith(`$${name}/`) ||
-			rawTarget === `\${${name}}` ||
-			rawTarget.startsWith(`\${${name}}/`)
-		) {
-			return true
-		}
+	const home = env.HOME || homedir()
+	const tempRoot = env.TMPDIR || tmpdir()
+	const resolvedTarget = resolvePathForCloneCheck(
+		rawPath,
+		baseCwd,
+		home,
+		tempRoot,
+		mktempVars,
+	)
+	if (resolvedTarget === null) return false
+	const tempRoots = collectAllowedTempRoots(env)
+	return tempRoots.some((root) => isInsideDirectory(resolvedTarget, root))
+}
+
+function extractCommandSubstitutionBody(rawValue: string): string | null {
+	const trimmed = rawValue.trim()
+	const unwrapped =
+		trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')
+			? trimmed.slice(1, -1).trim()
+			: trimmed
+	if (unwrapped.startsWith('$(') && unwrapped.endsWith(')')) {
+		return unwrapped.slice(2, -1).trim()
+	}
+	if (unwrapped.length >= 2 && unwrapped.startsWith('`') && unwrapped.endsWith('`')) {
+		return unwrapped.slice(1, -1).trim()
+	}
+	return null
+}
+
+function isMktempDirCommand(innerCommand: string): boolean {
+	const { words, cmdIndex, head } = getCommandWords(innerCommand)
+	if (cmdIndex < 0 || !head) return false
+	let idx = cmdIndex
+	let exe = normalizeExecutableName(head)
+	if (exe === 'command' && idx + 1 < words.length) {
+		idx++
+		exe = normalizeExecutableName(words[idx] || null)
+	}
+	if (exe !== 'mktemp') return false
+	const args = words.slice(idx + 1)
+	return hasShortFlag(args, 'd') || hasLongFlag(args, '--directory')
+}
+
+function extractCdTargetWord(segment: string): string | null {
+	const words = splitShellWords(segment)
+	if (words[0] !== 'cd' || words.length < 2) return null
+	const target = words[words.length - 1] || ''
+	if (!target || target.startsWith('-')) return null
+	return target
+}
+
+function isPwdCommand(segment: string): boolean {
+	const { head } = getCommandWords(segment)
+	return normalizeExecutableName(head) === 'pwd'
+}
+
+function isTempDirCanonicalization(
+	innerCommand: string,
+	currentCwd: string | null,
+	mktempVars: ReadonlySet<string>,
+	env: Record<string, string | undefined>,
+): boolean {
+	const parsed = splitShellSegments(innerCommand)
+	if (parsed.unbalanced || parsed.segments.length === 0) return false
+	if (parsed.segments.length === 2) {
+		const cdTarget = extractCdTargetWord(parsed.segments[0] || '')
+		if (!cdTarget || !isPwdCommand(parsed.segments[1] || '')) return false
+		return isPathInTempRoot(cdTarget, currentCwd, mktempVars, env)
+	}
+	if (parsed.segments.length === 1) {
+		const { words, cmdIndex, head } = getCommandWords(parsed.segments[0] || '')
+		if (cmdIndex < 0) return false
+		const exe = normalizeExecutableName(head)
+		if (exe !== 'realpath' && exe !== 'readlink') return false
+		const nonFlags = words
+			.slice(cmdIndex + 1)
+			.filter((arg) => !arg.startsWith('-'))
+		const target = nonFlags[nonFlags.length - 1]
+		if (!target) return false
+		return isPathInTempRoot(target, currentCwd, mktempVars, env)
 	}
 	return false
 }
 
-function extractMktempAssignment(segment: string): string | null {
+const ASSIGNMENT_DECLARATION_HEADS = new Set([
+	'export',
+	'local',
+	'readonly',
+	'declare',
+	'typeset',
+])
+
+function parseStandaloneAssignment(
+	segment: string,
+): { name: string; rawValue: string } | null {
+	const { cmdIndex, head } = getCommandWords(segment)
+	if (cmdIndex >= 0 && !ASSIGNMENT_DECLARATION_HEADS.has(head ?? '')) {
+		return null
+	}
 	const match = segment
 		.trim()
-		.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=["']?\$\(\s*mktemp\b/)
-	return match?.[1] ?? null
+		.match(
+			/^(?:(?:export|local|readonly|declare|typeset)(?:\s+-[A-Za-z]+)*\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s,
+		)
+	if (!match?.[1]) return null
+	return { name: match[1], rawValue: match[2] ?? '' }
+}
+
+function updateMktempVarsForSegment(
+	segment: string,
+	currentCwd: string | null,
+	mktempVars: Set<string>,
+	env: Record<string, string | undefined>,
+): void {
+	const words = splitShellWords(segment)
+	if (words[0] === 'unset') {
+		for (const arg of words.slice(1)) {
+			if (!arg.startsWith('-')) mktempVars.delete(arg)
+		}
+		return
+	}
+	const assignment = parseStandaloneAssignment(segment)
+	if (!assignment) return
+	const substBody = extractCommandSubstitutionBody(assignment.rawValue)
+	if (substBody !== null) {
+		if (
+			isMktempDirCommand(substBody) ||
+			isTempDirCanonicalization(substBody, currentCwd, mktempVars, env)
+		) {
+			mktempVars.add(assignment.name)
+		} else {
+			mktempVars.delete(assignment.name)
+		}
+		return
+	}
+	const rawTrimmed = assignment.rawValue.trim()
+	const unquoted =
+		rawTrimmed.length >= 2 &&
+		rawTrimmed.startsWith('"') &&
+		rawTrimmed.endsWith('"')
+			? rawTrimmed.slice(1, -1)
+			: rawTrimmed
+	if (isPathInTempRoot(unquoted, currentCwd, mktempVars, env)) {
+		mktempVars.add(assignment.name)
+	} else {
+		mktempVars.delete(assignment.name)
+	}
+}
+
+function extractGitDashCTargets(segment: string): string[] {
+	const words = splitShellWords(segment)
+	const gitIdx = words.findIndex(
+		(word) => normalizeExecutableName(word || null) === 'git',
+	)
+	if (gitIdx === -1) return []
+	const targets: string[] = []
+	let i = gitIdx + 1
+	while (i < words.length) {
+		const word = words[i] || ''
+		if (!word.startsWith('-') || word === '--') break
+		if (word === '-C' && i + 1 < words.length) {
+			targets.push(words[i + 1] || '')
+			i += 2
+			continue
+		}
+		if (word.startsWith('-C') && word.length > 2) {
+			targets.push(word.slice(2))
+			i++
+			continue
+		}
+		if (['-c', '--git-dir', '--work-tree', '--namespace'].includes(word)) {
+			i += 2
+			continue
+		}
+		i++
+	}
+	return targets
+}
+
+function resolveGitDashCCwdForCloneCheck(
+	segment: string,
+	currentCwd: string | null,
+	mktempVars: ReadonlySet<string>,
+	env: Record<string, string | undefined>,
+): string | null {
+	const targets = extractGitDashCTargets(segment)
+	if (targets.length === 0) return currentCwd
+	const home = env.HOME || homedir()
+	const tempRoot = env.TMPDIR || tmpdir()
+	let cwd = currentCwd
+	for (const target of targets) {
+		cwd = resolvePathForCloneCheck(target, cwd, home, tempRoot, mktempVars)
+	}
+	return cwd
 }
 
 function isTargetInAllowedHome(
 	rawTarget: string,
-	effectiveCwd: string,
+	effectiveCwd: string | null,
 	mktempVars: ReadonlySet<string>,
 	env: Record<string, string | undefined>,
 ): boolean {
-	if (referencesMktempVar(rawTarget, mktempVars)) return true
 	const home = env.HOME || homedir()
 	const tempRoot = env.TMPDIR || tmpdir()
-	const expanded = expandShellPathVars(rawTarget, home, tempRoot)
-	const resolvedTarget = resolveFilePath(resolve(effectiveCwd, expanded))
+	const resolvedTarget = resolvePathForCloneCheck(
+		rawTarget,
+		effectiveCwd,
+		home,
+		tempRoot,
+		mktempVars,
+	)
+	if (resolvedTarget === null) return false
 	const tempRoots = collectAllowedTempRoots(env)
 	if (tempRoots.some((root) => isInsideDirectory(resolvedTarget, root))) {
 		return true
@@ -1431,13 +1649,18 @@ function parseGhRepoCloneTarget(
 
 function checkSegmentCloneOrWorktreeTarget(
 	segment: string,
-	currentCwd: string,
+	currentCwd: string | null,
 	mktempVars: ReadonlySet<string>,
 	env: Record<string, string | undefined>,
 ): string | null {
 	const gitInvocation = parseGitInvocation(segment)
 	if (gitInvocation) {
-		const effectiveCwd = findGitDashCCwd(segment, currentCwd) ?? currentCwd
+		const effectiveCwd = resolveGitDashCCwdForCloneCheck(
+			segment,
+			currentCwd,
+			mktempVars,
+			env,
+		)
 		if (gitInvocation.subcommand === 'clone') {
 			const positional = collectPositionalArgs(
 				gitInvocation.args,
@@ -1485,7 +1708,7 @@ function checkSegmentCloneOrWorktreeTarget(
 
 function collectCloneTargetWarningsFromSegments(
 	segments: readonly string[],
-	fallbackCwd: string,
+	fallbackCwd: string | null,
 	env: Record<string, string | undefined>,
 	depth: number,
 	inheritedMktempVars: ReadonlySet<string>,
@@ -1493,21 +1716,27 @@ function collectCloneTargetWarningsFromSegments(
 	if (depth > 4) return []
 	const warnings: string[] = []
 	const mktempVars = new Set(inheritedMktempVars)
-	let currentCwd = fallbackCwd
+	let currentCwd: string | null = fallbackCwd
 	const home = env.HOME || homedir()
 	const tempRoot = env.TMPDIR || tmpdir()
 
 	for (const segment of segments) {
-		const mktempVar = extractMktempAssignment(segment)
-		if (mktempVar) mktempVars.add(mktempVar)
+		updateMktempVarsForSegment(segment, currentCwd, mktempVars, env)
 
 		const words = splitShellWords(segment)
-		if (words[0] === 'cd' && words.length >= 2) {
-			const cdTarget = words[words.length - 1] || ''
-			if (cdTarget && !cdTarget.startsWith('-')) {
-				currentCwd = resolve(
+		if (words[0] === 'cd') {
+			if (words.length === 1) {
+				currentCwd = home
+				continue
+			}
+			const cdTarget = extractCdTargetWord(segment)
+			if (cdTarget) {
+				currentCwd = resolvePathForCloneCheck(
+					cdTarget,
 					currentCwd,
-					expandShellPathVars(cdTarget, home, tempRoot),
+					home,
+					tempRoot,
+					mktempVars,
 				)
 			}
 			continue

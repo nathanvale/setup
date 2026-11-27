@@ -170,6 +170,31 @@ describe("checkCloneOrWorktreeTargetWarnings", () => {
     ["git worktree add ~/.codex/worktrees/b"],
     ["gh repo clone a/b /tmp-real-temp/b"],
     ['T=$(mktemp -d) && git clone https://x/y.git "$T/y"'],
+    ['T=$(mktemp -d) && git clone https://x/y.git "${T}/y"'],
+    ['T=$(mktemp -d) && git clone https://x/y.git "$T"'],
+    ['T=$(mktemp -d -t repo-check) && git clone https://x/y.git "$T/y"'],
+    [
+      'T=$(mktemp -d "${TMPDIR:-/tmp}/repo.XXXXXX") && git clone https://x/y.git "$T/y"',
+    ],
+    [
+      'T=$(mktemp -d) && T=$(cd "$T" && pwd -P) && git clone https://x/y.git "$T/y"',
+    ],
+    ['T=$(mktemp -d) && cd "$T" && git clone https://x/y.git'],
+    ['T=$(mktemp -d) && cd "${T}" && git clone https://x/y.git'],
+    [
+      'T=$(mktemp -d) && T=$(cd "$T" && pwd -P) && cd "$T" && git clone https://x/y.git',
+    ],
+    ['T=$(mktemp -d) && git -C "$T" clone https://x/y.git'],
+    ['T=$(mktemp -d) && git -C "${T}" clone https://x/y.git'],
+    [
+      'T=$(mktemp -d) && T=$(cd "$T" && pwd -P) && git -C "$T" clone https://x/y.git',
+    ],
+    ['git clone https://x/y.git "$TMPDIR/y"'],
+    ['git clone https://x/y.git "${TMPDIR}/y"'],
+    ['cd "$TMPDIR" && git clone https://x/y.git'],
+    ['git -C "$TMPDIR" clone https://x/y.git'],
+    ['T=$(mktemp -d) && cd "$T" && gh repo clone a/b'],
+    ['T=$(mktemp -d) && git -C "$T" worktree add ./wt'],
   ])("produces no warning for allowed target: %s", (command) => {
     expect(checkCloneOrWorktreeTargetWarnings(command, "/repo", env)).toEqual(
       [],
@@ -181,6 +206,23 @@ describe("checkCloneOrWorktreeTargetWarnings", () => {
     ["gh repo clone a/b ./b", "gh repo clone"],
     ["git worktree add ../b", "git worktree add"],
     ["git clone https://x/y.git", "git clone"],
+    ['git clone https://x/y.git "$X/y"', "git clone"],
+    ['cd "$X" && git clone https://x/y.git', "git clone"],
+    ['git -C "$X" clone https://x/y.git', "git clone"],
+    [
+      'T=$(mktemp -d) && T=/outside && git clone https://x/y.git "$T/y"',
+      "git clone",
+    ],
+    ['T=$(mktemp) && git clone https://x/y.git "$T/y"', "git clone"],
+    ['T=$(mktemp -d) && git clone https://x/y.git "$X/y"', "git clone"],
+    [
+      'T=$(mktemp -d) && cd "$T" && git clone https://x/y.git "$X/y"',
+      "git clone",
+    ],
+    [
+      'T=$(mktemp -d) && git clone https://x/y.git "$T/../../outside"',
+      "git clone",
+    ],
   ])(
     "warns with mktemp -d repair for outside target: %s",
     (command, fragment) => {

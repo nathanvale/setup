@@ -1,10 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -194,12 +194,13 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
 
       const calls = readStubCalls(logFile);
       const expectedDest = join(home, "code", "agent-home");
-      expect(calls).toContain(
-        `git clone https://github.com/nathanvale/agent-home.git ${expectedDest}`,
+      const gitCloneCall = calls.find((line) =>
+        line.startsWith(
+          `git clone https://github.com/nathanvale/agent-home.git ${join(home, "code")}/.agent-home.setup-clone-`,
+        ),
       );
-      expect(calls.some((line) => line.includes("@"))).toBe(true);
-      const gitCloneCall = calls.find((line) => line.startsWith("git clone "));
       expect(gitCloneCall).toBeDefined();
+      expect(calls.some((line) => line.includes("@"))).toBe(true);
       expect(gitCloneCall).not.toContain("@");
       expect(gitCloneCall).not.toContain("token");
       const gitEnv = readFileSync(gitEnvLog, "utf8");
@@ -309,9 +310,13 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       const expectedDest = join(home, "code", "wiki-personal");
       const calls = readStubCalls(logFile);
       expect(calls).toContain("gh auth status");
-      expect(calls).toContain(
-        `gh repo clone nathanvale/wiki-personal ${expectedDest}`,
-      );
+      expect(
+        calls.some((line) =>
+          line.startsWith(
+            `gh repo clone nathanvale/wiki-personal ${join(home, "code")}/.wiki-personal.setup-clone-`,
+          ),
+        ),
+      ).toBe(true);
       expect(existsSync(expectedDest)).toBe(true);
 
       const checked = runSetupCli(
@@ -376,8 +381,8 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("bootstrap.sh puts mise shims on PATH after setup install so claude, codex, and agy resolve", () => {
-    const root = testFolder("install-mise-shims-path-");
+  test("links pinned claude, codex, and agy binaries into ~/.local/bin so a fresh login shell resolves them without exporting mise config env", () => {
+    const root = testFolder("install-agent-cli-links-");
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
@@ -397,24 +402,30 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       );
       expect(installed.exitCode).toBe(0);
 
-      const shimsDir = join(home, ".local", "share", "mise", "shims");
-      mkdirSync(shimsDir, { recursive: true });
-      for (const binName of ["claude", "codex", "agy"] as const) {
-        const binPath = join(shimsDir, binName);
-        writeFileSync(binPath, "#!/bin/sh\nexit 0\n");
-        chmodSync(binPath, 0o755);
+      for (const [binName, slug, ver] of [
+        ["claude", "aqua-anthropics-claude-code", "2.1.332"],
+        ["codex", "aqua-openai-codex", "0.172.0"],
+        ["agy", "aqua-google-antigravity-antigravity-cli", "1.5.17"],
+      ] as const) {
+        const linkPath = join(home, ".local", "bin", binName);
+        expect(lstatSync(linkPath).isSymbolicLink()).toBe(true);
+        expect(readlinkSync(linkPath)).toBe(
+          join(root, "fake-mise-installs", slug, ver, binName),
+        );
       }
 
       const probe = Bun.spawnSync(
         [
-          "/bin/sh",
+          "zsh",
+          "-l",
           "-c",
-          '. "$HOME/.config/mise/bootstrap.sh" && printf "%s|%s|%s\\n" "$(command -v claude)" "$(command -v codex)" "$(command -v agy)"',
+          'printf "%s|%s|%s|%s|%s\\n" "$(command -v claude)" "$(command -v codex)" "$(command -v agy)" "${MISE_SYSTEM_CONFIG_FILE:-}" "${MISE_GLOBAL_CONFIG_FILE:-}"',
         ],
         {
           cwd: home,
           env: {
             HOME: home,
+            ZDOTDIR: home,
             PATH: `${binDir}:/usr/bin:/bin`,
           },
           stdout: "pipe",
@@ -426,8 +437,9 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
         exitCode: probe.exitCode,
         stderr: probe.stderr.toString(),
       }).toEqual({ exitCode: 0, stderr: "" });
+      const localBin = join(home, ".local", "bin");
       expect(probe.stdout.toString().trim()).toBe(
-        `${join(shimsDir, "claude")}|${join(shimsDir, "codex")}|${join(shimsDir, "agy")}`,
+        `${join(localBin, "claude")}|${join(localBin, "codex")}|${join(localBin, "agy")}||`,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

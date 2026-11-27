@@ -306,9 +306,13 @@ export function toolFailureMessage(
   if (instructionRepos !== undefined && instructionRepos.failedRepo !== null) {
     const exitDetail =
       instructionRepos.failedExitCode === null
-        ? "missing executable"
+        ? "missing git"
         : `exit ${String(instructionRepos.failedExitCode)}`;
-    return `Install step instruction-repos failed for ${profile} (${instructionRepos.failedRepo}: ${exitDetail}).`;
+    const repairSuffix =
+      instructionRepos.failedRepair === null
+        ? ""
+        : ` Repair: ${instructionRepos.failedRepair}.`;
+    return `Install step instruction-repos failed for ${profile} (${instructionRepos.failedRepo}: ${exitDetail}).${repairSuffix}`;
   }
   return `Install for ${profile} stopped after completing an earlier effect.`;
 }

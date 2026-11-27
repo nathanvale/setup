@@ -122,16 +122,46 @@ describe("mise check, config binding, and dangling links", () => {
       );
 
       const miseStub = `#!/bin/sh
+installs_root="\${MISE_INSTALLS_DIR:-\${HOME}/.local/share/mise/installs}"
+tool_slug() { printf '%s' "$1" | tr ':/' '--'; }
+tool_bin() {
+  case "$1" in
+    aqua:anthropics/claude-code) printf 'claude' ;;
+    aqua:openai/codex) printf 'codex' ;;
+    aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
+  esac
+}
 case "$*" in
-  *--json*)
+  *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","requested_version":"1.4.4","installed":false,"active":false}]}\\n'
+    exit 0
+    ;;
+  *--json*)
+    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.332","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
     exit 0
     ;;
   *" ls"*)
     printf 'bun 1.4.4 (missing)\\n'
     exit 0
     ;;
-  *" install"*)
+  "install "*)
+    shift
+    for spec in "$@"; do
+      case "$spec" in
+        aqua:*@*)
+          tool="\${spec%@*}"; ver="\${spec#*@}"
+          target_dir="$installs_root/$(tool_slug "$tool")/$ver"
+          mkdir -p "$target_dir"
+          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
+          chmod +x "$target_dir/$(tool_bin "$tool")"
+          ;;
+      esac
+    done
+    exit 0
+    ;;
+  "where "*)
+    spec="\${2:-}"; tool="\${spec%@*}"; ver="\${spec#*@}"
+    printf '%s\\n' "$installs_root/$(tool_slug "$tool")/$ver"
     exit 0
     ;;
 esac
@@ -201,9 +231,39 @@ exit 0
 
       const miseStub = `#!/bin/sh
 printf '%s|%s\\n' "$PWD" "$*" >> "${logFile}"
+installs_root="\${MISE_INSTALLS_DIR:-\${HOME}/.local/share/mise/installs}"
+tool_slug() { printf '%s' "$1" | tr ':/' '--'; }
+tool_bin() {
+  case "$1" in
+    aqua:anthropics/claude-code) printf 'claude' ;;
+    aqua:openai/codex) printf 'codex' ;;
+    aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
+  esac
+}
 case "$*" in
-  *--json*)
+  *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
+    ;;
+  *--json*)
+    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.332","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
+    ;;
+  "install "*)
+    shift
+    for spec in "$@"; do
+      case "$spec" in
+        aqua:*@*)
+          tool="\${spec%@*}"; ver="\${spec#*@}"
+          target_dir="$installs_root/$(tool_slug "$tool")/$ver"
+          mkdir -p "$target_dir"
+          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
+          chmod +x "$target_dir/$(tool_bin "$tool")"
+          ;;
+      esac
+    done
+    ;;
+  "where "*)
+    spec="\${2:-}"; tool="\${spec%@*}"; ver="\${spec#*@}"
+    printf '%s\\n' "$installs_root/$(tool_slug "$tool")/$ver"
     ;;
 esac
 exit 0
@@ -232,13 +292,13 @@ exit 0
       expect(checked.exitCode).toBe(0);
 
       const lines = readFileSync(logFile, "utf8").trim().split("\n");
-      expect(lines.length).toBe(4);
+      expect(lines.length).toBe(11);
       expect(lines[0]).toContain(`-C ${repoRoot} install`);
       expect(lines[1]).toContain("lock --global");
       expect(lines[2]).toContain(
         "install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
       );
-      expect(lines[3]).toContain(`-C ${repoRoot} ls --json`);
+      expect(lines[6]).toContain(`-C ${repoRoot} ls --json`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -51,12 +51,17 @@ describe("setup install, check, and plan (AC-02)", () => {
       });
 
       const calls = readStubCalls(logFile);
-      expect(calls.length).toBe(4);
+      expect(calls.length).toBe(7);
       expect(calls[0]).toStartWith("brew bundle --file=");
       expect(calls[1]).toBe(`mise -C ${repoRoot} install`);
       expect(calls[2]).toBe("mise lock --global");
       expect(calls[3]).toBe(
         "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+      );
+      expect(calls[4]).toBe("mise where aqua:anthropics/claude-code@2.1.332");
+      expect(calls[5]).toBe("mise where aqua:openai/codex@0.172.0");
+      expect(calls[6]).toBe(
+        "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
       );
 
       expect(lstatSync(join(home, ".zshrc")).isSymbolicLink()).toBe(true);
@@ -161,11 +166,19 @@ describe("setup install, check, and plan (AC-02)", () => {
           .equal,
       ).toBe(true);
       const cleanCalls = readStubCalls(logFile);
-      expect(cleanCalls.length).toBe(2);
+      expect(cleanCalls.length).toBe(6);
       expect(cleanCalls[0]).toStartWith(
         "brew bundle check --no-upgrade --file=",
       );
       expect(cleanCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
+      expect(cleanCalls[2]).toBe("mise ls --json");
+      expect(cleanCalls[3]).toBe(
+        "mise where aqua:anthropics/claude-code@2.1.332",
+      );
+      expect(cleanCalls[4]).toBe("mise where aqua:openai/codex@0.172.0");
+      expect(cleanCalls[5]).toBe(
+        "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
+      );
 
       rmSync(join(home, ".zshrc"));
       writeFileSync(join(home, ".zshrc"), "# hand edited\n");
@@ -186,11 +199,12 @@ describe("setup install, check, and plan (AC-02)", () => {
           .equal,
       ).toBe(true);
       const driftCalls = readStubCalls(logFile);
-      expect(driftCalls.length).toBe(2);
+      expect(driftCalls.length).toBe(6);
       expect(driftCalls[0]).toStartWith(
         "brew bundle check --no-upgrade --file=",
       );
       expect(driftCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
+      expect(driftCalls[2]).toBe("mise ls --json");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -331,6 +345,9 @@ describe("setup install, check, and plan (AC-02)", () => {
         `mise -C ${repoRoot} install`,
         "mise lock --global",
         "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+        "mise where aqua:anthropics/claude-code@2.1.332",
+        "mise where aqua:openai/codex@0.172.0",
+        "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
       ]);
 
       writeFileSync(logFile, "");
@@ -344,7 +361,13 @@ describe("setup install, check, and plan (AC-02)", () => {
         exitCode: 0,
         stderr: "",
       });
-      expect(readStubCalls(logFile)).toEqual([`mise -C ${repoRoot} ls --json`]);
+      expect(readStubCalls(logFile)).toEqual([
+        `mise -C ${repoRoot} ls --json`,
+        "mise ls --json",
+        "mise where aqua:anthropics/claude-code@2.1.332",
+        "mise where aqua:openai/codex@0.172.0",
+        "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
+      ]);
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
       ).toBe(true);

@@ -1,6 +1,6 @@
 import { lstatSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import { expandHomePath } from "../install/rules.ts";
 import { isMissingError } from "./filesystem.ts";
@@ -27,6 +27,7 @@ export type InstructionReposStepOutcome = {
   readonly confirmed: boolean;
   readonly failedRepo: string | null;
   readonly failedExitCode: number | null;
+  readonly failedRepair: string | null;
   readonly timedOutRepo: string | null;
 };
 
@@ -79,35 +80,47 @@ async function runCloneCommand<Effect extends string>(params: {
   readonly spec: InstructionRepoSpec;
   readonly destination: string;
   readonly executable: ReturnType<PathValidator>;
-  readonly args: readonly string[];
+  readonly buildArgs: (stagingTarget: string) => readonly string[];
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
   readonly signal: AbortSignal;
   readonly results: InstructionRepoInstallResult[];
 }): Promise<InstructionReposStepOutcome | null> {
-  await mkdir(dirname(params.destination), { recursive: true });
-  const cloned = await runDomainProgram(
-    params.programs,
-    params.recorded,
-    params.executable,
-    params.args,
+  const parentDir = dirname(params.destination);
+  await mkdir(parentDir, { recursive: true });
+  const stagingRoot = await mkdtemp(
+    join(parentDir, `.${params.spec.name}.setup-clone-`),
   );
-  const confirmed = isConfirmedProgramResult(cloned, params.signal.aborted);
-  if (!confirmed || cloned.exitCode !== 0) {
-    return {
-      confirmed,
-      failedRepo: params.spec.name,
-      failedExitCode: cloned.exitCode,
-      timedOutRepo: programTimedOut(cloned) ? params.spec.name : null,
-    };
+  const stagingTarget = join(stagingRoot, "repo");
+  try {
+    const cloned = await runDomainProgram(
+      params.programs,
+      params.recorded,
+      params.executable,
+      params.buildArgs(stagingTarget),
+    );
+    const confirmed = isConfirmedProgramResult(cloned, params.signal.aborted);
+    if (!confirmed || cloned.exitCode !== 0) {
+      return {
+        confirmed,
+        failedRepo: params.spec.name,
+        failedExitCode: cloned.exitCode,
+        failedRepair:
+          params.spec.kind === "gh-private" ? params.spec.skipRepair : null,
+        timedOutRepo: programTimedOut(cloned) ? params.spec.name : null,
+      };
+    }
+    await rename(stagingTarget, params.destination);
+    params.results.push({
+      name: params.spec.name,
+      destination: params.spec.destination,
+      status: "cloned",
+      changed: true,
+    });
+    return null;
+  } finally {
+    await rm(stagingRoot, { recursive: true, force: true });
   }
-  params.results.push({
-    name: params.spec.name,
-    destination: params.spec.destination,
-    status: "cloned",
-    changed: true,
-  });
-  return null;
 }
 
 async function clonePublicGitRepo<Effect extends string>(params: {
@@ -125,6 +138,7 @@ async function clonePublicGitRepo<Effect extends string>(params: {
       confirmed: true,
       failedRepo: params.spec.name,
       failedExitCode: null,
+      failedRepair: null,
       timedOutRepo: null,
     };
   }
@@ -132,7 +146,7 @@ async function clonePublicGitRepo<Effect extends string>(params: {
     spec: params.spec,
     destination: params.destination,
     executable: params.validatePath(gitPath),
-    args: ["clone", params.spec.url, params.destination],
+    buildArgs: (stagingTarget) => ["clone", params.spec.url, stagingTarget],
     programs: params.programs,
     recorded: params.recorded,
     signal: params.signal,
@@ -179,7 +193,12 @@ async function cloneGhPrivateRepo<Effect extends string>(params: {
     spec: params.spec,
     destination: params.destination,
     executable: validatedGh,
-    args: ["repo", "clone", params.spec.repo, params.destination],
+    buildArgs: (stagingTarget) => [
+      "repo",
+      "clone",
+      params.spec.repo,
+      stagingTarget,
+    ],
     programs: params.programs,
     recorded: params.recorded,
     signal: params.signal,
@@ -232,6 +251,7 @@ export async function applyInstructionReposStep<Effect extends string>(params: {
     confirmed: true,
     failedRepo: null,
     failedExitCode: null,
+    failedRepair: null,
     timedOutRepo: null,
   };
 }

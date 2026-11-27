@@ -1,6 +1,10 @@
 import { join } from "node:path";
 import type { commonCauses, JsonValue } from "agent-cli-kernel";
 import {
+  validateAgentCliStatePaths,
+  validatePinnedAgentCliTools,
+} from "../shared/agent-clis.ts";
+import {
   type BackupCandidate,
   findBackupableLinkConflicts,
 } from "../shared/backup.ts";
@@ -87,6 +91,8 @@ export type InstallPreflightRefusal =
       readonly ok: false;
       readonly causeCode:
         | "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT"
+        | "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID"
+        | "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED"
         | "DOMAIN_SETUP_OWNED_KEY_INVALID"
         | "DOMAIN_SETUP_HARNESS_LINKED"
         | "DOMAIN_SETUP_SEED_LINKED"
@@ -247,6 +253,30 @@ export function runInstallPreflight(params: {
       causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
       message: `Refused: ${String(invalidSettings.length)} harness settings file(s) contain invalid JSON.`,
       data: { profile, invalidSettings },
+    };
+  }
+
+  const agentCliPins = validatePinnedAgentCliTools(repoRoot);
+  if (!agentCliPins.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID",
+      message: `Refused: ${agentCliPins.reason}`,
+      data: { profile, missingTools: agentCliPins.missingTools },
+    };
+  }
+
+  const agentCliPaths = validateAgentCliStatePaths(home);
+  if (!agentCliPaths.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED",
+      message: `Refused: agent CLI path ${agentCliPaths.linkedPath} is unsafe (${agentCliPaths.reason}).`,
+      data: {
+        profile,
+        linkedPath: agentCliPaths.linkedPath,
+        reason: agentCliPaths.reason,
+      },
     };
   }
 

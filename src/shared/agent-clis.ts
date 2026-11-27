@@ -1,45 +1,96 @@
-import { lstatSync, readFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
-import { isMissingError } from "./filesystem.ts";
+import { applyAtomicSymlink, isMissingError } from "./filesystem.ts";
 import { findLinkedPathInHome, writeAtomicFile } from "./pointers.ts";
 import type { PathValidator } from "./programs.ts";
 import {
   isConfirmedProgramResult,
   programTimedOut,
   runDomainProgram,
+  runInspectProgram,
 } from "./programs.ts";
 
-const agentCliToolNames = [
-  "aqua:anthropics/claude-code",
-  "aqua:openai/codex",
-  "aqua:google-antigravity/antigravity-cli",
+export const agentCliTools = [
+  { tool: "aqua:anthropics/claude-code", binary: "claude" },
+  { tool: "aqua:openai/codex", binary: "codex" },
+  { tool: "aqua:google-antigravity/antigravity-cli", binary: "agy" },
 ] as const;
 
-type PinnedToolEntry = {
-  readonly tool: (typeof agentCliToolNames)[number];
+export type AgentCliToolSpec = (typeof agentCliTools)[number];
+
+export type PinnedToolEntry = {
+  readonly tool: AgentCliToolSpec["tool"];
+  readonly binary: AgentCliToolSpec["binary"];
   readonly version: string;
 };
 
-function readPinnedAgentCliTools(repoRoot: string): readonly PinnedToolEntry[] {
+export type AgentCliPinValidation =
+  | { readonly ok: true; readonly entries: readonly PinnedToolEntry[] }
+  | {
+      readonly ok: false;
+      readonly missingTools: readonly string[];
+      readonly reason: string;
+    };
+
+export type AgentCliStatePathValidation =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly linkedPath: string;
+      readonly reason: string;
+    };
+
+export function parsePinnedVersion(raw: string, tool: string): string | null {
+  const escaped = tool.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`^"${escaped}"\\s*=\\s*"([^"]+)"\\s*$`, "m").exec(
+    raw,
+  );
+  const version = match?.[1];
+  return version !== undefined && version.length > 0 ? version : null;
+}
+
+export function validatePinnedAgentCliTools(
+  repoRoot: string,
+): AgentCliPinValidation {
   const sourcePath = join(repoRoot, "config", "mise", "source.toml");
-  const raw = readFileSync(sourcePath, "utf8");
-  const entries: PinnedToolEntry[] = [];
-  for (const tool of agentCliToolNames) {
-    const escaped = tool.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const match = new RegExp(`^"${escaped}"\\s*=\\s*"([^"]+)"\\s*$`, "m").exec(
-      raw,
-    );
-    const version = match?.[1];
-    if (version === undefined || version.length === 0) {
-      throw new Error(
-        `Missing pinned version for "${tool}" in config/mise/source.toml.`,
-      );
-    }
-    entries.push({ tool, version });
+  let raw: string;
+  try {
+    raw = readFileSync(sourcePath, "utf8");
+  } catch {
+    return {
+      ok: false,
+      missingTools: agentCliTools.map((entry) => entry.tool),
+      reason: "Could not read config/mise/source.toml.",
+    };
   }
-  return entries;
+  const entries: PinnedToolEntry[] = [];
+  const missingTools: string[] = [];
+  for (const spec of agentCliTools) {
+    const version = parsePinnedVersion(raw, spec.tool);
+    if (version === null) {
+      missingTools.push(spec.tool);
+    } else {
+      entries.push({ tool: spec.tool, binary: spec.binary, version });
+    }
+  }
+  if (missingTools.length > 0) {
+    return {
+      ok: false,
+      missingTools,
+      reason: `Missing pinned version(s) in config/mise/source.toml: ${missingTools.join(", ")}.`,
+    };
+  }
+  return { ok: true, entries };
 }
 
 function pinnedAgentCliSpecs(
@@ -48,18 +99,81 @@ function pinnedAgentCliSpecs(
   return entries.map((entry) => `${entry.tool}@${entry.version}`);
 }
 
-function agentClisConfigPath(home: string): string {
+export function agentClisConfigPath(home: string): string {
   return join(home, ".local", "state", "setup", "agent-clis.toml");
 }
 
-function agentClisMiseEnv(home: string): Readonly<Record<string, string>> {
+export function agentCliLinkPath(home: string, binary: string): string {
+  return join(home, ".local", "bin", binary);
+}
+
+export function validateAgentCliStatePaths(
+  home: string,
+): AgentCliStatePathValidation {
+  const configPath = agentClisConfigPath(home);
+  const linkedConfigPath = findLinkedPathInHome(configPath, home);
+  if (linkedConfigPath !== null) {
+    return { ok: false, linkedPath: linkedConfigPath, reason: "symlink" };
+  }
+  const localBinPath = join(home, ".local", "bin");
+  const linkedBinPath = findLinkedPathInHome(localBinPath, home);
+  if (linkedBinPath !== null) {
+    return { ok: false, linkedPath: linkedBinPath, reason: "symlink" };
+  }
+  try {
+    const stat = lstatSync(configPath);
+    if (!stat.isFile()) {
+      return {
+        ok: false,
+        linkedPath: configPath,
+        reason: "not a regular file",
+      };
+    }
+  } catch (error) {
+    if (!isMissingError(error)) throw error;
+  }
+  try {
+    const stat = lstatSync(localBinPath);
+    if (!stat.isDirectory()) {
+      return { ok: false, linkedPath: localBinPath, reason: "not a directory" };
+    }
+  } catch (error) {
+    if (!isMissingError(error)) throw error;
+  }
+  return { ok: true };
+}
+
+export function agentClisMiseEnv(
+  home: string,
+  extra?: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
   const dataDir = join(home, ".local", "share", "mise");
   return {
     MISE_GLOBAL_CONFIG_FILE: agentClisConfigPath(home),
     MISE_DATA_DIR: dataDir,
     MISE_INSTALLS_DIR: join(dataDir, "installs"),
     MISE_SHIMS_DIR: join(dataDir, "shims"),
+    ...extra,
   };
+}
+
+export async function withMiseScratchEnv<T>(
+  prefix: string,
+  run: (scratchEnv: Readonly<Record<string, string>>) => Promise<T>,
+): Promise<T> {
+  const miseScratch = mkdtempSync(join(tmpdir(), prefix));
+  const miseStateDir = join(miseScratch, "state");
+  const miseCacheDir = join(miseScratch, "cache");
+  mkdirSync(miseStateDir, { recursive: true });
+  mkdirSync(miseCacheDir, { recursive: true });
+  try {
+    return await run({
+      MISE_STATE_DIR: miseStateDir,
+      MISE_CACHE_DIR: miseCacheDir,
+    });
+  } finally {
+    rmSync(miseScratch, { recursive: true, force: true });
+  }
 }
 
 function renderAgentClisConfig(entries: readonly PinnedToolEntry[]): string {
@@ -78,7 +192,7 @@ function renderAgentClisConfig(entries: readonly PinnedToolEntry[]): string {
   ].join("\n");
 }
 
-function readExistingRegularFile(filePath: string): string | null {
+export function readExistingRegularFile(filePath: string): string | null {
   try {
     const stat = lstatSync(filePath);
     if (!stat.isFile()) return null;
@@ -122,6 +236,24 @@ async function ensureAgentClisConfig(
   return configPath;
 }
 
+export function resolveBinaryInInstallDir(
+  installDir: string,
+  binary: string,
+): string | null {
+  for (const candidate of [
+    join(installDir, "bin", binary),
+    join(installDir, binary),
+  ]) {
+    try {
+      const stat = statSync(candidate);
+      if (stat.isFile()) return candidate;
+    } catch (error) {
+      if (!isMissingError(error)) throw error;
+    }
+  }
+  return null;
+}
+
 type MiseToolsOutcome = {
   readonly confirmed: boolean;
   readonly exitCode: number | null;
@@ -154,6 +286,51 @@ async function runSingleMiseCommand<Effect extends string>(params: {
   };
 }
 
+async function linkPinnedAgentCliBinaries(params: {
+  readonly programs: ProgramsCapability;
+  readonly home: string;
+  readonly misePath: string;
+  readonly miseEnv: Readonly<Record<string, string>>;
+  readonly entries: readonly PinnedToolEntry[];
+  readonly validatePath: PathValidator;
+  readonly signal: AbortSignal;
+}): Promise<MiseToolsOutcome> {
+  const validatedMise = params.validatePath(params.misePath);
+  for (const entry of params.entries) {
+    const whereResult = await runInspectProgram(
+      params.programs,
+      validatedMise,
+      ["where", `${entry.tool}@${entry.version}`],
+      params.miseEnv,
+      params.validatePath,
+    );
+    const confirmed = isConfirmedProgramResult(
+      whereResult,
+      params.signal.aborted,
+    );
+    if (!confirmed || whereResult.exitCode !== 0) {
+      return {
+        confirmed,
+        exitCode: whereResult.exitCode,
+        timedOut: programTimedOut(whereResult),
+      };
+    }
+    const installDir = whereResult.stdout.trim();
+    if (installDir.length === 0) {
+      return { confirmed: true, exitCode: 1, timedOut: false };
+    }
+    const binaryPath = resolveBinaryInInstallDir(installDir, entry.binary);
+    if (binaryPath === null) {
+      return { confirmed: true, exitCode: 1, timedOut: false };
+    }
+    await applyAtomicSymlink(
+      agentCliLinkPath(params.home, entry.binary),
+      binaryPath,
+    );
+  }
+  return { confirmed: true, exitCode: 0, timedOut: false };
+}
+
 export async function runMiseToolsInstall<Effect extends string>(params: {
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
@@ -177,8 +354,11 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
     return repoInstall;
   }
 
-  const pinnedEntries = readPinnedAgentCliTools(params.repoRoot);
-  await ensureAgentClisConfig(params.home, pinnedEntries);
+  const pins = validatePinnedAgentCliTools(params.repoRoot);
+  if (!pins.ok) {
+    return { confirmed: true, exitCode: 1, timedOut: false };
+  }
+  await ensureAgentClisConfig(params.home, pins.entries);
   const miseEnv = agentClisMiseEnv(params.home);
   const lockOutcome = await runSingleMiseCommand({
     programs: params.programs,
@@ -194,14 +374,27 @@ export async function runMiseToolsInstall<Effect extends string>(params: {
     return lockOutcome;
   }
 
-  return runSingleMiseCommand({
+  const installOutcome = await runSingleMiseCommand({
     programs: params.programs,
     recorded: params.recorded,
     misePath: params.misePath,
-    args: ["install", ...pinnedAgentCliSpecs(pinnedEntries)],
+    args: ["install", ...pinnedAgentCliSpecs(pins.entries)],
     env: miseEnv,
     validatePath: params.validatePath,
     signal: params.signal,
     timeoutMilliseconds: params.timeoutMilliseconds,
+  });
+  if (!installOutcome.confirmed || installOutcome.exitCode !== 0) {
+    return installOutcome;
+  }
+
+  return linkPinnedAgentCliBinaries({
+    programs: params.programs,
+    home: params.home,
+    misePath: params.misePath,
+    miseEnv,
+    entries: pins.entries,
+    validatePath: params.validatePath,
+    signal: params.signal,
   });
 }

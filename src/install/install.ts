@@ -172,6 +172,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         confirmed: true,
         failedRepo: null,
         failedExitCode: null,
+        failedRepair: null,
         timedOutRepo: null,
       };
 
@@ -311,7 +312,6 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (result) =>
               Promise.resolve(
                 result.confirmed &&
-                  result.failedRepo === null &&
                   allInstructionReposSettled(
                     appliedInstructionRepos,
                     options.home,

@@ -101,10 +101,22 @@ function findMissingTools(
   return missing;
 }
 
-export function detectMissingTools(profile: Profile): readonly MissingTool[] {
+function inspectRequiredTools(profile: Profile): {
+  readonly brewPath: string | null;
+  readonly misePath: string | null;
+  readonly missingTools: readonly MissingTool[];
+} {
   const brewPath = profile === "shell" ? null : resolveExecutable("brew");
   const misePath = resolveExecutable("mise");
-  return findMissingTools(profile, brewPath, misePath);
+  return {
+    brewPath,
+    misePath,
+    missingTools: findMissingTools(profile, brewPath, misePath),
+  };
+}
+
+export function detectMissingTools(profile: Profile): readonly MissingTool[] {
+  return inspectRequiredTools(profile).missingTools;
 }
 
 export function formatMissingToolsRepair(
@@ -334,9 +346,7 @@ export function runInstallPreflight(params: {
     };
   }
 
-  const brewPath = profile === "shell" ? null : resolveExecutable("brew");
-  const misePath = resolveExecutable("mise");
-  const missingTools = findMissingTools(profile, brewPath, misePath);
+  const { brewPath, misePath, missingTools } = inspectRequiredTools(profile);
   if (missingTools.length > 0) {
     return {
       ok: false,

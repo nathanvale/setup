@@ -15,25 +15,41 @@ import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
 
-function makeStubBinWithout(
+function makeFixtureEnv(
   root: string,
   omittedTool: "brew" | "mise",
 ): {
-  readonly binDir: string;
+  readonly home: string;
+  readonly stateHome: string;
   readonly logFile: string;
+  readonly env: Readonly<Record<string, string>>;
 } {
+  const home = join(root, "home");
+  const stateHome = join(root, "state");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(stateHome, { recursive: true });
+  seedPointerTargets(home);
   const { binDir, logFile } = makeInstallStubBin(root);
   rmSync(join(binDir, omittedTool), { force: true });
-  return { binDir, logFile };
+  return {
+    home,
+    stateHome,
+    logFile,
+    env: {
+      HOME: home,
+      XDG_STATE_HOME: stateHome,
+      PATH: `${binDir}:/usr/bin:/bin`,
+    },
+  };
 }
 
-function readEnvelopeStringField(parsed: unknown, field: "message"): string {
+function readEnvelopeMessage(parsed: unknown): string {
   if (typeof parsed !== "object" || parsed === null) {
     throw new Error("Expected JSON object envelope.");
   }
-  const value: unknown = Reflect.get(parsed, field);
+  const value: unknown = Reflect.get(parsed, "message");
   if (typeof value !== "string") {
-    throw new Error(`Expected string ${field} in envelope.`);
+    throw new Error("Expected string message in envelope.");
   }
   return value;
 }
@@ -57,17 +73,7 @@ describe("new Mac missing brew handling (#22)", () => {
   test("setup install --profile desktop with no brew on PATH declines before any change and names Homebrew and https://brew.sh", () => {
     const root = testFolder("install-desktop-no-brew-");
     try {
-      const home = join(root, "home");
-      const stateHome = join(root, "state");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(stateHome, { recursive: true });
-      seedPointerTargets(home);
-      const { binDir, logFile } = makeStubBinWithout(root, "brew");
-      const env = {
-        HOME: home,
-        XDG_STATE_HOME: stateHome,
-        PATH: `${binDir}:/usr/bin:/bin`,
-      };
+      const { home, stateHome, logFile, env } = makeFixtureEnv(root, "brew");
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
@@ -91,7 +97,7 @@ describe("new Mac missing brew handling (#22)", () => {
           },
         },
       });
-      const message = readEnvelopeStringField(refused.parsed, "message");
+      const message = readEnvelopeMessage(refused.parsed);
       expect(message).toContain("Homebrew");
       expect(message).toContain("https://brew.sh");
 
@@ -114,17 +120,7 @@ describe("new Mac missing brew handling (#22)", () => {
   test("setup plan --profile desktop with no brew on PATH reports the missing Homebrew step and writes nothing", () => {
     const root = testFolder("plan-desktop-no-brew-");
     try {
-      const home = join(root, "home");
-      const stateHome = join(root, "state");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(stateHome, { recursive: true });
-      seedPointerTargets(home);
-      const { binDir, logFile } = makeStubBinWithout(root, "brew");
-      const env = {
-        HOME: home,
-        XDG_STATE_HOME: stateHome,
-        PATH: `${binDir}:/usr/bin:/bin`,
-      };
+      const { home, stateHome, logFile, env } = makeFixtureEnv(root, "brew");
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
@@ -147,7 +143,7 @@ describe("new Mac missing brew handling (#22)", () => {
           },
         },
       });
-      const message = readEnvelopeStringField(planned.parsed, "message");
+      const message = readEnvelopeMessage(planned.parsed);
       expect(message).toContain("Homebrew");
       expect(message).toContain("https://brew.sh");
 
@@ -166,17 +162,7 @@ describe("new Mac missing brew handling (#22)", () => {
   test("setup install --profile shell with no brew on PATH is unaffected", () => {
     const root = testFolder("install-shell-no-brew-");
     try {
-      const home = join(root, "home");
-      const stateHome = join(root, "state");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(stateHome, { recursive: true });
-      seedPointerTargets(home);
-      const { binDir, logFile } = makeStubBinWithout(root, "brew");
-      const env = {
-        HOME: home,
-        XDG_STATE_HOME: stateHome,
-        PATH: `${binDir}:/usr/bin:/bin`,
-      };
+      const { logFile, env } = makeFixtureEnv(root, "brew");
 
       const installed = runSetupCli(
         ["install", "--profile", "shell", "--json"],
@@ -208,17 +194,7 @@ describe("new Mac missing brew handling (#22)", () => {
   test("setup install --profile shell with no mise on PATH declines with mise wording and does not ask for Homebrew", () => {
     const root = testFolder("install-shell-no-mise-");
     try {
-      const home = join(root, "home");
-      const stateHome = join(root, "state");
-      mkdirSync(home, { recursive: true });
-      mkdirSync(stateHome, { recursive: true });
-      seedPointerTargets(home);
-      const { binDir } = makeStubBinWithout(root, "mise");
-      const env = {
-        HOME: home,
-        XDG_STATE_HOME: stateHome,
-        PATH: `${binDir}:/usr/bin:/bin`,
-      };
+      const { env } = makeFixtureEnv(root, "mise");
 
       const refused = runSetupCli(
         ["install", "--profile", "shell", "--json"],
@@ -240,7 +216,7 @@ describe("new Mac missing brew handling (#22)", () => {
           },
         },
       });
-      const message = readEnvelopeStringField(refused.parsed, "message");
+      const message = readEnvelopeMessage(refused.parsed);
       expect(message).toContain("mise");
       expect(message).not.toContain("Homebrew");
       expect(message).not.toContain("https://brew.sh");

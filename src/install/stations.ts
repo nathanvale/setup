@@ -9,6 +9,9 @@ const unresolvedRepair =
 const migrationRepair =
   "Move the live Mac over with the gated migration steps (config-split, harness-cutover, layer-cutover) before running setup install.";
 
+const toolMissingRepair =
+  "Install Homebrew from https://brew.sh (for desktop and server profiles on macOS) or mise (for all profiles), then run setup install again.";
+
 export function installStations(repoRoot: string) {
   return [
     station(causes, {
@@ -228,12 +231,11 @@ export function installStations(repoRoot: string) {
       commandIdentity: "setup.install",
       causeCode: "DOMAIN_SETUP_INSTALL_TOOL_MISSING",
       trigger: "A required tool (brew or mise) is missing from PATH.",
-      repairAction:
-        "Install the missing tool (brew on macOS, mise on all profiles), then run setup install again.",
+      repairAction: toolMissingRepair,
       guidance: {
         next: {
           kind: "instruction",
-          text: "Install the missing tool, then run setup install again.",
+          text: toolMissingRepair,
         },
       },
       independentObservable: "setup.install:tool-missing",

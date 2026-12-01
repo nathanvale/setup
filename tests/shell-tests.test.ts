@@ -135,14 +135,19 @@ const shellTests = readdirSync(shellTestDir)
   .filter((name) => name.endsWith("-test.sh"))
   .sort();
 
-function runShellTestScript(
+const pythonTests = readdirSync(shellTestDir)
+  .filter((name) => name.startsWith("test_") && name.endsWith(".py"))
+  .sort();
+
+function runTestCommand(
+  command: readonly string[],
   name: string,
-  scriptPath: string,
   timeoutMs: number,
+  env: NodeJS.ProcessEnv = process.env,
 ): void {
-  const child = Bun.spawnSync(["bash", scriptPath], {
+  const child = Bun.spawnSync([...command], {
     cwd: repoRoot,
-    env: process.env,
+    env,
     stdout: "pipe",
     stderr: "pipe",
     timeout: timeoutMs,
@@ -164,6 +169,30 @@ function runShellTestScript(
     });
   }
   expect(child.exitCode).toBe(0);
+}
+
+function runShellTestScript(
+  name: string,
+  scriptPath: string,
+  timeoutMs: number,
+): void {
+  runTestCommand(["bash", scriptPath], name, timeoutMs);
+}
+
+function runPythonTestScript(
+  name: string,
+  scriptPath: string,
+  timeoutMs: number,
+): void {
+  const home = testFolder("python-test-home-");
+  try {
+    runTestCommand(["python3", scriptPath], name, timeoutMs, {
+      ...process.env,
+      HOME: home,
+    });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 function runGatedShellTest(
@@ -432,6 +461,17 @@ describe("kept dotfiles shell tests", () => {
       () => {
         const scriptPath = join(shellTestDir, name);
         runShellTestScript(name, scriptPath, shellTestTimeoutMs);
+      },
+      bunTestTimeoutMs,
+    );
+  }
+
+  for (const name of pythonTests) {
+    test(
+      name,
+      () => {
+        const scriptPath = join(shellTestDir, name);
+        runPythonTestScript(name, scriptPath, shellTestTimeoutMs);
       },
       bunTestTimeoutMs,
     );

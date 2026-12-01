@@ -43,7 +43,7 @@ Status labels in the tables are deliberately narrow:
 
 ## Top-level commands
 
-These 36 executable files are exposed as `TOP` through the managed `HOME/bin`
+These 37 executable files are exposed as `TOP` through the managed `HOME/bin`
 directory. The command column shows the basename after activation; the direct
 path remains valid when a caller has not activated the managed tree.
 
@@ -66,6 +66,7 @@ path remains valid when a caller has not activated the managed tree.
 | public | `bin/ghh` | `ghh exec --account LOGIN -- <gh arguments...>` | Source: self. Covering command: `bin/test/ghh-test.sh`. |
 | public | `bin/hyperflow` | `hyperflow <mode>` | Source: `apps/hyperflow/hyperflow.sh` through the wrapper. Route: `config/karabiner/karabiner.json:167-389`; package docs: `apps/hyperflow/README.md`. |
 | public | `bin/mail-to-obsidian` | `bin/mail-to-obsidian` | Source: self. Route: `config/karabiner/karabiner.json:287`; no dedicated test is recorded. |
+| public | `bin/model-selection-preflight` | `model-selection-preflight --agent <claude\|codex> --model MODEL --effort EFFORT [--json]` | Source: self. Covering command: `python3 bin/test/test_model_selection_preflight.py`. |
 | public | `bin/obsidian-daily-capture` | `obsidian-daily-capture [TEXT]` | Source: self. Routes: `config/macrowhisper/macrowhisper.json:60` and `config/superwhisper/modes/daily-note.json:27`; no dedicated test is recorded. |
 | unqualified | `bin/obsidian-restart.sh` | `bin/obsidian-restart.sh` | Source: self. Current tracked caller and dedicated covering test are unverified. |
 | direct | `bin/open-chrome-clipboard` | `open-chrome-clipboard PROFILE_DIRECTORY` | Source: self. No tracked machine-specific shortcut is installed. |
@@ -178,7 +179,7 @@ invocation map and describes the process and qualification boundaries.
 
 ## Non-executable support files
 
-These 29 tracked support files have mode 100644. They are listed so a mode change,
+These 30 tracked support files have mode 100644. They are listed so a mode change,
 new caller, or retirement does not disappear from the ownership map. A
 non-executable shell file must be sourced, interpreted explicitly, or copied;
 it is not a public basename command.
@@ -199,6 +200,7 @@ it is not a public basename command.
 | documentation | `bin/test/README.md` | read before running tests | Owner: test directory. Covering route: its Commands block and per-test notes. |
 | test-support | `bin/test/agent-skills-inventory.test.ts` | `bun test bin/test/agent-skills-inventory.test.ts` | Covers `bin/agent-skills-inventory`; mode is non-executable. |
 | test-support | `bin/test/teams-scraper.test.ts` | `bun test bin/test/teams-scraper.test.ts` | Covers `bin/teams/teams-scraper.ts`; mode is non-executable. |
+| test-support | `bin/test/test_model_selection_preflight.py` | `python3 bin/test/test_model_selection_preflight.py` | Covers `bin/model-selection-preflight`; mode is non-executable. |
 | test-support | `bin/test/fixtures/teams/help.txt` | expected help output for `bin/test/teams-scraper.test.ts` | Source owner: the Teams scraper test; no direct command. |
 | test-support | `bin/test/fixtures/teams/chrome-only.{expected.json,stdout.txt,txt}` | fixtures for `bin/test/teams-scraper.test.ts` | Source owner: the Teams scraper test; no direct command. |
 | test-support | `bin/test/fixtures/teams/malformed.{expected.json,stdout.txt,txt}` | fixtures for `bin/test/teams-scraper.test.ts` | Source owner: the Teams scraper test; no direct command. |

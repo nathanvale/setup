@@ -5,6 +5,7 @@ import { resolveSafeBackupsRoot } from "../shared/backup-root.ts";
 import { causes, nothingChanged, stationWords } from "../shared/causes.ts";
 import { loadProfilePlan } from "../shared/filesystem.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
+import { detectMissingTools, formatMissingToolsRepair } from "./preflight.ts";
 import { plannedStepsForProfile, profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -114,6 +115,7 @@ export function createPlanCommand(options: PlanCommandOptions) {
         );
       }
       const steps = plannedStepsForProfile(profile);
+      const missingTools = detectMissingTools(profile);
       const { items, seeds, pointers, ownedKeys } = inspectProfileItems({
         profile,
         activeLinks,
@@ -137,16 +139,22 @@ export function createPlanCommand(options: PlanCommandOptions) {
         backups.length === 0
           ? ""
           : `; ${String(backups.length)} file(s) would be backed up with --backup`;
+      const baseMessage = `Planned ${profile} install (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files${backupSuffix}).`;
+      const message =
+        missingTools.length === 0
+          ? baseMessage
+          : `${baseMessage} Missing required tool(s) from PATH: ${missingTools.join(", ")}. ${formatMissingToolsRepair(missingTools)}`;
       return context.result(
         {
           commandIdentity: "setup.plan",
           causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
         },
         {
-          message: `Planned ${profile} install (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files${backupSuffix}).`,
+          message,
           data: {
             profile,
             steps,
+            missingTools,
             items,
             backups,
             seeds,

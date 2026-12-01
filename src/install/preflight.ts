@@ -88,15 +88,40 @@ function selectBackupCandidates(
   };
 }
 
+export type MissingTool = "brew" | "mise";
+
 function findMissingTools(
   profile: Profile,
   brewPath: string | null,
   misePath: string | null,
-): readonly string[] {
-  const missing: string[] = [];
+): readonly MissingTool[] {
+  const missing: MissingTool[] = [];
   if (profile !== "shell" && brewPath === null) missing.push("brew");
   if (misePath === null) missing.push("mise");
   return missing;
+}
+
+export function detectMissingTools(profile: Profile): readonly MissingTool[] {
+  const brewPath = profile === "shell" ? null : resolveExecutable("brew");
+  const misePath = resolveExecutable("mise");
+  return findMissingTools(profile, brewPath, misePath);
+}
+
+export function formatMissingToolsRepair(
+  missingTools: readonly MissingTool[],
+): string {
+  const hasBrew = missingTools.includes("brew");
+  const hasMise = missingTools.includes("mise");
+  if (hasBrew && hasMise) {
+    return "Install Homebrew from https://brew.sh and mise, then run setup install again.";
+  }
+  if (hasBrew) {
+    return "Install Homebrew from https://brew.sh, then run setup install again.";
+  }
+  if (hasMise) {
+    return "Install mise, then run setup install again.";
+  }
+  return "";
 }
 
 export type InstallPreflightRefusal =
@@ -316,7 +341,7 @@ export function runInstallPreflight(params: {
     return {
       ok: false,
       causeCode: "DOMAIN_SETUP_INSTALL_TOOL_MISSING",
-      message: `Refused: required tool(s) missing from PATH: ${missingTools.join(", ")}.`,
+      message: `Refused: required tool(s) missing from PATH: ${missingTools.join(", ")}. ${formatMissingToolsRepair(missingTools)}`,
       data: { profile, missingTools },
     };
   }

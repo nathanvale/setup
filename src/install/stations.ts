@@ -229,11 +229,11 @@ export function installStations(repoRoot: string) {
       causeCode: "DOMAIN_SETUP_INSTALL_TOOL_MISSING",
       trigger: "A required tool (brew or mise) is missing from PATH.",
       repairAction:
-        "Install the missing tool (brew on macOS, mise on all profiles), then run setup install again.",
+        "Install Homebrew from https://brew.sh (for desktop and server profiles on macOS) or mise (for all profiles), then run setup install again.",
       guidance: {
         next: {
           kind: "instruction",
-          text: "Install the missing tool, then run setup install again.",
+          text: "Install Homebrew from https://brew.sh (for desktop and server profiles on macOS) or mise (for all profiles), then run setup install again.",
         },
       },
       independentObservable: "setup.install:tool-missing",

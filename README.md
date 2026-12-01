@@ -43,7 +43,7 @@ xcode-select --install
 eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
-3. Install the GitHub CLI with Homebrew. Sign in to GitHub, clone `setup` into `~/code/setup`, and move into that folder.
+3. Install the GitHub CLI with Homebrew. Sign in to GitHub and answer **No** to "Authenticate Git with your GitHub credentials?" so `gh` does not write `~/.gitconfig`. Then clone `setup` into `~/code/setup` and move into that folder.
 
 ```sh
 brew install gh
@@ -59,9 +59,9 @@ cd ~/code/setup
 ./install.sh
 ```
 
-5. Because `setup` is not on `PATH` after `./install.sh`, run the `desktop` install through `mise`. Then run `check` to verify the machine.
+5. Because `setup` is not on `PATH` after `./install.sh`, run the `desktop` install through `mise` with `--backup`, then run `check` to verify the machine. `--backup` backs up the `~/.config/gh/config.yml` that `gh auth login` wrote so `setup`'s linked copy replaces it while leaving the sign-in token in `hosts.yml` untouched.
 
 ```sh
-PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts install --profile desktop
+PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts install --profile desktop --backup
 PATH="$HOME/.local/bin:$PATH" mise exec -- bun run src/cli.ts check --profile desktop
 ```

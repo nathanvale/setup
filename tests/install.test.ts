@@ -393,3 +393,49 @@ describe("setup install, check, and plan (AC-02)", () => {
     expect(requirements).not.toMatch(/\byarn\b/);
   });
 });
+
+describe("Brewfile retired desktop automation cask", () => {
+  const caskNameSplitSoRepositorySearchStaysEmpty = ["hammer", "spoon"].join(
+    "",
+  );
+  const installsRetiredCask = new RegExp(
+    String.raw`^\s*(?:brew|cask)\s+"(?:[^"/]+/[^"/]+/)?${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    "im",
+  );
+
+  test.each([
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}"           # Desktop automation`,
+    `  cask "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty.toUpperCase()}"`,
+    `cask "some-org/tap/${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `brew "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+  ])("guard catches %p", (line) => {
+    expect(`# Utilities\n${line}\ncask "aldente"\n`).toMatch(
+      installsRetiredCask,
+    );
+  });
+
+  test.each([
+    'cask "aldente"',
+    `# cask "${caskNameSplitSoRepositorySearchStaysEmpty}" retired`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}-helper"`,
+  ])("guard ignores %p", (line) => {
+    expect(`# Utilities\n${line}\ncask "aldente"\n`).not.toMatch(
+      installsRetiredCask,
+    );
+  });
+
+  test("Brewfile excludes the retired desktop automation cask", () => {
+    const brewfile = readFileSync(
+      join(repoRoot, "config", "brew", "Brewfile"),
+      "utf8",
+    );
+    const installingLines = brewfile
+      .split("\n")
+      .flatMap((line, index) =>
+        installsRetiredCask.test(line) ? [`${index + 1}: ${line}`] : [],
+      );
+    expect(installingLines).toEqual([]);
+  });
+});

@@ -15,6 +15,11 @@
       "profiles": ["desktop", "server"],
       "destination": "~/.local/state/gogcli/config/config.json",
       "source": "config/gogcli/config.json"
+    },
+    {
+      "profiles": ["desktop", "server"],
+      "destination": "~/.config/hyperflow/workspaces.json",
+      "source": "config/hyperflow/workspaces.json"
     }
   ]
 }

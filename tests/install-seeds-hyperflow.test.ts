@@ -8,11 +8,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import {
-  makeSeedFixtureEnv,
-  runSetupCli,
-  seedResultsOf,
-} from "./support/install-fixture.ts";
+import { runSetupCli, seedResultsOf } from "./support/install-fixture.ts";
+import { makeOwnedKeyFixtureEnv } from "./support/owned-key-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(60_000);
@@ -110,7 +107,7 @@ describe("HyperFlow slot map seed", () => {
     ({ state, profile, outcome }) => {
       const root = testFolder(`seeds-hyperflow-${state}-${profile}-`);
       try {
-        const { home, env } = makeSeedFixtureEnv(root);
+        const { home, env } = makeOwnedKeyFixtureEnv(root);
         const destination = slotMapDestination(home);
         arrangeSlotMap(destination, state);
 
@@ -161,7 +158,7 @@ describe("HyperFlow slot map seed", () => {
     (profile) => {
       const root = testFolder(`seeds-hyperflow-rerun-${profile}-`);
       try {
-        const { home, env } = makeSeedFixtureEnv(root);
+        const { home, env } = makeOwnedKeyFixtureEnv(root);
         const destination = slotMapDestination(home);
 
         const first = runSetupCli(

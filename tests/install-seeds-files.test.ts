@@ -13,10 +13,10 @@ import {
 } from "./support/fingerprint.ts";
 import {
   type CliRun,
-  makeSeedFixtureEnv,
   runSetupCli,
   seedResultsOf,
 } from "./support/install-fixture.ts";
+import { makeOwnedKeyFixtureEnv } from "./support/owned-key-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -45,7 +45,7 @@ describe("file seeds for qmd and gogcli", () => {
   test("install --profile desktop seeds qmd and gogcli configs byte-for-byte, preserves edits across reinstall, and check reports present with no drift before and after edits", () => {
     const root = testFolder("seeds-qmd-gogcli-desktop-");
     try {
-      const { home, stateHome, env } = makeSeedFixtureEnv(root);
+      const { home, stateHome, env } = makeOwnedKeyFixtureEnv(root);
       const qmdSource = join(repoRoot, "config", "qmd", "index.yml");
       const gogSource = join(repoRoot, "config", "gogcli", "config.json");
       const qmdDest = join(home, ".config", "qmd", "index.yml");
@@ -198,7 +198,7 @@ describe("file seeds for qmd and gogcli", () => {
   test("install --profile shell seeds qmd byte-for-byte and skips gogcli, while plan --profile server includes both", () => {
     const root = testFolder("seeds-qmd-gogcli-profiles-");
     try {
-      const { home, stateHome, env } = makeSeedFixtureEnv(root);
+      const { home, stateHome, env } = makeOwnedKeyFixtureEnv(root);
       const qmdSource = join(repoRoot, "config", "qmd", "index.yml");
       const qmdDest = join(home, ".config", "qmd", "index.yml");
       const gogDest = join(

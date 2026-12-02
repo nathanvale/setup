@@ -4,9 +4,8 @@ Raycast runs these scripts from keyboard shortcuts. They took over the
 app-launch, monitor-input and clipboard shortcuts that Karabiner used to own.
 Karabiner now keeps only what Raycast can't do: Caps Lock as Control,
 Control + H/J/K/L as arrows (not in Ghostty) and blocking ⌘M. It also carries
-three rules that ship disabled until you switch them on in Karabiner: the two
-SuperWhisper shortcuts (Right Shift + Option + Space and Right Shift + Option +
-A) and the Stream Deck pedal (F13 as Right Option).
+the two SuperWhisper shortcuts (Right Shift + Option + Space and Right Shift +
+Option + A) and the Stream Deck pedal (F13 as Right Option).
 
 ## Setup
 

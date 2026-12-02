@@ -74,7 +74,7 @@ describe("Karabiner rules", () => {
   });
 
   test.each(restoredDescriptions)(
-    "%s keeps its enabled flag and byte-identical manipulators from setup main 2ef5025",
+    "%s keeps byte-identical manipulators from setup main 2ef5025",
     (description) => {
       const atSetupMain = restoredRulesAtSetupMain().find(
         (rule) => rule.description === description,
@@ -87,7 +87,17 @@ describe("Karabiner rules", () => {
       expect(JSON.stringify(carried?.manipulators)).toBe(
         JSON.stringify(atSetupMain?.manipulators),
       );
-      expect(carried?.enabled).toBe(atSetupMain?.enabled);
+    },
+  );
+
+  test.each(restoredDescriptions)(
+    "%s is switched on with an explicit enabled true",
+    (description) => {
+      const carried = carriedRules().find(
+        (rule) => rule.description === description,
+      );
+      expect(carried).toBeDefined();
+      expect(carried?.enabled).toBe(true);
     },
   );
 });

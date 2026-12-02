@@ -1,0 +1,59 @@
+[
+  {
+    "description": "SuperWhisper Daily Note: Right Shift + Option + Space",
+    "enabled": false,
+    "manipulators": [
+      {
+        "from": {
+          "key_code": "spacebar",
+          "modifiers": {
+            "mandatory": ["right_shift", "option"]
+          }
+        },
+        "to": [
+          {
+            "shell_command": "~/code/setup/bin/superwhisper-daily-note"
+          }
+        ],
+        "type": "basic"
+      }
+    ]
+  },
+  {
+    "description": "SuperWhisper Agent Prompt: Right Shift + Option + A",
+    "enabled": false,
+    "manipulators": [
+      {
+        "from": {
+          "key_code": "a",
+          "modifiers": {
+            "mandatory": ["right_shift", "option"]
+          }
+        },
+        "to": [
+          {
+            "shell_command": "~/code/setup/bin/superwhisper-agent"
+          }
+        ],
+        "type": "basic"
+      }
+    ]
+  },
+  {
+    "description": "Stream Deck Pedal F13 -> Right Option for Superwhisper Push-to-Talk",
+    "enabled": false,
+    "manipulators": [
+      {
+        "from": {
+          "key_code": "f13"
+        },
+        "to": [
+          {
+            "key_code": "right_option"
+          }
+        ],
+        "type": "basic"
+      }
+    ]
+  }
+]

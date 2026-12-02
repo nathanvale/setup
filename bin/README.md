@@ -60,12 +60,12 @@ path remains valid when a caller has not activated the managed tree.
 | unqualified | `bin/claude-migrate-native` | `bin/claude-migrate-native` | Source: self. It is an effectful migration route; current tracked caller and dedicated covering test are unverified. |
 | public | `bin/cloudflare-access-headers` | `bin/cloudflare-access-headers` | Source: self. Owner doc: `.claude/skills/dotfiles/references/sensitive-material-access.md:96`; covering command: `bin/test/cloudflare-access-headers-test.sh`. |
 | helper | `bin/colour_log.sh` | `source bin/colour_log.sh` | Source owner: sourced logger. Consumers: `bin/dotfiles/symlinks/symlinks_manage.sh`, `bin/system/fonts/nerd_fonts_manage.sh`, `config/macos/defaults.common.sh`; covering commands: `bin/test/symlinks-manage-test.sh` and `bin/test/symlinks-real-directory-test.sh`. |
-| public | `bin/ddc-switch` | `ddc-switch <input-code>` | Source: self, restored from `nathanvale/dotfiles-private-archive`. Route: `config/karabiner/karabiner.json` Hyper+1 and Hyper+2; DDC reselected MacBook input 27, while Mini input and shortcut activation remain unproved. |
+| public | `bin/ddc-switch` | `ddc-switch <input-code>` | Source: self, restored from `nathanvale/dotfiles-private-archive`. Routes: `apps/raycast-script-commands/monitor-input-macbook.sh` and `monitor-input-mac-mini.sh`; DDC reselected MacBook input 27, while Mini input and shortcut activation remain unproved. |
 | unqualified | `bin/downloads` | `downloads <recent\|search\|clear\|apps\|week\|today\|month\|stats>` | Source: self help. Current tracked caller and dedicated covering test are unverified. |
 | unqualified | `bin/filevault-check` | `filevault-check` | Source: self help. Current tracked caller and dedicated covering test are unverified. |
 | public | `bin/ghh` | `ghh exec --account LOGIN -- <gh arguments...>` | Source: self. Covering command: `bin/test/ghh-test.sh`. |
-| public | `bin/hyperflow` | `hyperflow <mode>` | Source: `apps/hyperflow/hyperflow.sh` through the wrapper. Route: `config/karabiner/karabiner.json:167-389`; package docs: `apps/hyperflow/README.md`. |
-| public | `bin/mail-to-obsidian` | `bin/mail-to-obsidian` | Source: self. Route: `config/karabiner/karabiner.json:287`; no dedicated test is recorded. |
+| public | `bin/hyperflow` | `hyperflow <slot>` | Source: the `hyperflow` app repository (`~/code/hyperflow`); this wrapper runs `hyperflow slot focus <slot>`. Route: the Raycast script commands in `apps/raycast-script-commands/` call the repository's command directly; package docs: `apps/hyperflow/README.md`. Covering test: `tests/bin-hyperflow.test.ts`. |
+| public | `bin/mail-to-obsidian` | `bin/mail-to-obsidian` | Source: self. Route: `apps/raycast-script-commands/mail-to-obsidian.sh`; no dedicated test is recorded. |
 | public | `bin/model-selection-preflight` | `model-selection-preflight --agent <claude\|codex> --model MODEL --effort EFFORT [--json]` | Source: self. Covering command: `python3 bin/test/test_model_selection_preflight.py`. |
 | public | `bin/obsidian-daily-capture` | `obsidian-daily-capture [TEXT]` | Source: self. Routes: `config/macrowhisper/macrowhisper.json:60` and `config/superwhisper/modes/daily-note.json:27`; no dedicated test is recorded. |
 | unqualified | `bin/obsidian-restart.sh` | `bin/obsidian-restart.sh` | Source: self. Current tracked caller and dedicated covering test are unverified. |
@@ -75,8 +75,8 @@ path remains valid when a caller has not activated the managed tree.
 | unqualified | `bin/raycast_install_extensions.sh` | `bin/raycast_install_extensions.sh` | Source: self. It opens extension store pages; current tracked caller and dedicated covering test are unverified. |
 | public | `bin/review-my-diff` | `review-my-diff` | Source: self. Route: `config/tmux/tmux.conf:146`; The command has a help path; no dedicated behavior test is recorded. |
 | unqualified | `bin/speak` | `speak <speak\|voices\|save>` | Source: self help. The shell contract mentions its identity, but a current caller and dedicated command test are unverified. |
-| public | `bin/superwhisper-agent` | `bin/superwhisper-agent` | Source: self. Route: `config/karabiner/karabiner.json:334`; no dedicated test is recorded. |
-| public | `bin/superwhisper-daily-note` | `bin/superwhisper-daily-note` | Source: self. Route: `config/karabiner/karabiner.json:321`; no dedicated test is recorded. |
+| public | `bin/superwhisper-agent` | `bin/superwhisper-agent` | Source: self. Route: `config/karabiner/karabiner.json:190` (rule disabled); no dedicated test is recorded. |
+| public | `bin/superwhisper-daily-note` | `bin/superwhisper-daily-note` | Source: self. Route: `config/karabiner/karabiner.json:167` (rule disabled); no dedicated test is recorded. |
 | unqualified | `bin/superwhisper-debug` | `bin/superwhisper-debug` | Source: self. Current tracked caller and dedicated covering test are unverified. |
 | unqualified | `bin/superwhisper-default` | `bin/superwhisper-default` | Source: self. The script documents a Karabiner trigger, but the current tracked route is unverified. |
 | unqualified | `bin/superwhisper-email` | `bin/superwhisper-email` | Source: self. The script documents a Karabiner trigger; the current tracked route is unverified. |

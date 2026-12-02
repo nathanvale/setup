@@ -14,6 +14,7 @@ import {
 import {
   makeBunStubBin,
   makeInstallStubBin,
+  makeSystemCommandBin,
   readStubCalls,
   runSetupCli,
   seedAppRepoCommands,
@@ -129,10 +130,11 @@ function makeHyperflowHome(root: string, state: HyperflowState) {
   const bunStub = makeBunStubBin(root, logFile);
   const stubDirs =
     state === "bun missing" ? binDir : `${bunStub.binDir}:${binDir}`;
+  const systemCommands = makeSystemCommandBin(root);
   const env: Record<string, string> = {
     HOME: home,
     XDG_STATE_HOME: stateHome,
-    PATH: `${stubDirs}:/usr/bin:/bin`,
+    PATH: `${stubDirs}:${systemCommands.binDir}`,
     STUB_GH_CLONE_FILE: "bin/hyperflow",
   };
   if (state !== "signed out") env.STUB_GH_AUTH_OK = "1";

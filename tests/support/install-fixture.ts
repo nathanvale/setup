@@ -1,4 +1,10 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const repoRoot = join(import.meta.dir, "..", "..");
@@ -241,6 +247,25 @@ exit 0
 `;
   writeFileSync(join(binDir, "bun"), bunStub);
   chmodSync(join(binDir, "bun"), 0o755);
+  return { binDir };
+}
+
+const installRunSystemCommands = ["dirname", "env", "mkdir"] as const;
+
+export function makeSystemCommandBin(
+  root: string,
+  names: readonly string[] = installRunSystemCommands,
+  hostPath: string = process.env.PATH ?? "",
+): { readonly binDir: string } {
+  const binDir = join(root, "system-command-bin");
+  mkdirSync(binDir, { recursive: true });
+  for (const name of names) {
+    const hostCommand = Bun.which(name, { PATH: hostPath });
+    if (hostCommand === null) {
+      throw new Error(`system command ${name} is not on PATH ${hostPath}`);
+    }
+    symlinkSync(hostCommand, join(binDir, name));
+  }
   return { binDir };
 }
 

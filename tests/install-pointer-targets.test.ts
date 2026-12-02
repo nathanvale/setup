@@ -9,6 +9,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedAppRepoCommands,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -108,6 +109,7 @@ describe("instruction pointer target checks", () => {
         join(home, "code", "wiki-personal", "startup.md"),
         "# ok\n",
       );
+      seedAppRepoCommands(home);
 
       const cleanCheck = runWithoutMutation(
         ["check", "--profile", "desktop", "--json"],

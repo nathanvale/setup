@@ -1,4 +1,10 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 const repoRoot = join(import.meta.dir, "..", "..");
@@ -195,6 +201,10 @@ if [ -n "\${STUB_GH_FAIL:-}" ]; then
 fi
 if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "clone" ] && [ -n "\${4:-}" ]; then
   mkdir -p "$4"
+  if [ -n "\${STUB_GH_CLONE_FILE:-}" ]; then
+    mkdir -p "$(dirname "$4/$STUB_GH_CLONE_FILE")"
+    printf '#!/bin/sh\\n' > "$4/$STUB_GH_CLONE_FILE"
+  fi
   if [ -n "\${STUB_GH_SEED_STARTUP:-}" ]; then
     printf '# cloned wiki-personal\\n' > "$4/startup.md"
   fi
@@ -211,6 +221,60 @@ exit 0
   chmodSync(join(binDir, "gh"), 0o755);
 
   return { binDir, logFile };
+}
+
+export function makeBunStubBin(
+  root: string,
+  logFile: string,
+): { readonly binDir: string } {
+  const binDir = join(root, "bun-stub-bin");
+  mkdirSync(binDir, { recursive: true });
+  const bunStub = `#!/bin/sh
+printf 'bun %s\\n' "$*" >> "${logFile}"
+if [ "\${1:-}" != "install" ]; then
+  exit 0
+fi
+if [ -n "\${STUB_BUN_INSTALL_FAIL:-}" ]; then
+  exit 1
+fi
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--cwd" ] && [ -n "\${2:-}" ]; then
+    mkdir -p "$2/node_modules"
+  fi
+  shift
+done
+exit 0
+`;
+  writeFileSync(join(binDir, "bun"), bunStub);
+  chmodSync(join(binDir, "bun"), 0o755);
+  return { binDir };
+}
+
+const installRunSystemCommands = [
+  "basename",
+  "chmod",
+  "dirname",
+  "env",
+  "mkdir",
+  "sleep",
+  "tr",
+] as const;
+
+export function makeSystemCommandBin(
+  root: string,
+  names: readonly string[] = installRunSystemCommands,
+  hostPath: string = process.env.PATH ?? "",
+): { readonly binDir: string } {
+  const binDir = join(root, "system-command-bin");
+  mkdirSync(binDir, { recursive: true });
+  for (const name of names) {
+    const hostCommand = Bun.which(name, { PATH: hostPath });
+    if (hostCommand === null) {
+      throw new Error(`system command ${name} is not on PATH ${hostPath}`);
+    }
+    symlinkSync(hostCommand, join(binDir, name));
+  }
+  return { binDir };
 }
 
 export function readStubCalls(logFile: string): string[] {
@@ -263,6 +327,12 @@ export function seedPointerTargets(home: string): void {
   mkdirSync(wikiPersonal, { recursive: true });
   writeFileSync(join(agentHome, "startup.md"), "# agent-home startup\n");
   writeFileSync(join(wikiPersonal, "startup.md"), "# wiki-personal startup\n");
+}
+
+export function seedAppRepoCommands(home: string): void {
+  const hyperflowBin = join(home, "code", "hyperflow", "bin");
+  mkdirSync(hyperflowBin, { recursive: true });
+  writeFileSync(join(hyperflowBin, "hyperflow"), "#!/bin/sh\n");
 }
 
 export function writeDoneLayerCutoverLedger(

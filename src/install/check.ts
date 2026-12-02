@@ -5,6 +5,10 @@ import {
   inspectAgentClis,
 } from "../shared/agent-cli-check.ts";
 import { withMiseScratchEnv } from "../shared/agent-clis.ts";
+import {
+  type AppRepoCheckResult,
+  inspectAppRepos,
+} from "../shared/app-repos.ts";
 import { causes } from "../shared/causes.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
@@ -151,6 +155,7 @@ function formatCheckDriftMessage(params: {
   readonly pointers: readonly PointerCheckResult[];
   readonly ownedKeys: readonly OwnedKeyCheckResult[];
   readonly agentClis: readonly AgentCliCheckResult[];
+  readonly appRepos: readonly AppRepoCheckResult[];
 }): string {
   const driftedLinks = params.items.filter(
     (item) => item.status !== "in-place",
@@ -182,7 +187,14 @@ function formatCheckDriftMessage(params: {
               : `${item.binary} (${item.tool}@${item.expectedVersion}: ${item.status})`,
           )
           .join(", ")}.`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}`;
+  const missingAppRepoCommands = params.appRepos
+    .filter((item) => item.status !== "in-place")
+    .map((item) => item.command);
+  const missingAppReposSuffix =
+    missingAppRepoCommands.length === 0
+      ? ""
+      : ` Missing app repository command(s): ${missingAppRepoCommands.join(", ")}.`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}`;
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {
@@ -295,6 +307,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
           : { xdgDataHome: options.xdgDataHome }),
       });
       const profileState = inspectProfileState(options.home, profile);
+      const appRepos = inspectAppRepos(profile, options.home);
       const ok =
         (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
         miseCheck.status === "in-place" &&
@@ -303,6 +316,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         seeds.every((item) => item.status === "present") &&
         pointers.every((item) => item.status === "in-place") &&
         ownedKeys.every((item) => item.status === "in-place") &&
+        appRepos.every((item) => item.status === "in-place") &&
         profileState.status === "in-place";
 
       const data = {
@@ -316,6 +330,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         seeds,
         pointers,
         ownedKeys,
+        appRepos,
       };
 
       if (ok) {
@@ -345,6 +360,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             pointers,
             ownedKeys,
             agentClis,
+            appRepos,
           }),
           data,
           effects: nothingChanged,

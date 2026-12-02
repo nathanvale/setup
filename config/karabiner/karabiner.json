@@ -150,7 +150,7 @@
                     },
                     {
                         "description": "SuperWhisper Daily Note: Right Shift + Option + Space",
-                        "enabled": false,
+                        "enabled": true,
                         "manipulators": [
                             {
                                 "from": {
@@ -173,7 +173,7 @@
                     },
                     {
                         "description": "SuperWhisper Agent Prompt: Right Shift + Option + A",
-                        "enabled": false,
+                        "enabled": true,
                         "manipulators": [
                             {
                                 "from": {
@@ -196,7 +196,7 @@
                     },
                     {
                         "description": "Stream Deck Pedal F13 -> Right Option for Superwhisper Push-to-Talk",
-                        "enabled": false,
+                        "enabled": true,
                         "manipulators": [
                             {
                                 "from": {

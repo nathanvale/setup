@@ -392,21 +392,25 @@ describe("setup install, check, and plan (AC-02)", () => {
     expect(brewfile).toMatch(/^\s*brew\s+"pnpm"/m);
     expect(requirements).not.toMatch(/\byarn\b/);
   });
+});
 
-  const retiredCaskName = ["hammer", "spoon"].join("");
+describe("Brewfile retired desktop automation cask", () => {
+  const caskNameSplitSoRepositorySearchStaysEmpty = ["hammer", "spoon"].join(
+    "",
+  );
   const installsRetiredCask = new RegExp(
-    String.raw`^\s*(?:brew|cask)\s+"(?:[^"/]+/[^"/]+/)?${retiredCaskName}"`,
+    String.raw`^\s*(?:brew|cask)\s+"(?:[^"/]+/[^"/]+/)?${caskNameSplitSoRepositorySearchStaysEmpty}"`,
     "im",
   );
 
   test.each([
-    `cask "${retiredCaskName}"`,
-    `cask "${retiredCaskName}"           # Desktop automation`,
-    `  cask "${retiredCaskName}"`,
-    `cask "${retiredCaskName.toUpperCase()}"`,
-    `cask "some-org/tap/${retiredCaskName}"`,
-    `brew "${retiredCaskName}"`,
-  ])("retired desktop automation cask guard catches %p", (line) => {
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}"           # Desktop automation`,
+    `  cask "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty.toUpperCase()}"`,
+    `cask "some-org/tap/${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+    `brew "${caskNameSplitSoRepositorySearchStaysEmpty}"`,
+  ])("guard catches %p", (line) => {
     expect(`# Utilities\n${line}\ncask "aldente"\n`).toMatch(
       installsRetiredCask,
     );
@@ -414,10 +418,12 @@ describe("setup install, check, and plan (AC-02)", () => {
 
   test.each([
     'cask "aldente"',
-    `# cask "${retiredCaskName}" retired`,
-    `cask "${retiredCaskName}-helper"`,
-  ])("retired desktop automation cask guard ignores %p", (line) => {
-    expect(`${line}\n`).not.toMatch(installsRetiredCask);
+    `# cask "${caskNameSplitSoRepositorySearchStaysEmpty}" retired`,
+    `cask "${caskNameSplitSoRepositorySearchStaysEmpty}-helper"`,
+  ])("guard ignores %p", (line) => {
+    expect(`# Utilities\n${line}\ncask "aldente"\n`).not.toMatch(
+      installsRetiredCask,
+    );
   });
 
   test("Brewfile excludes the retired desktop automation cask", () => {

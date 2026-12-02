@@ -392,4 +392,44 @@ describe("setup install, check, and plan (AC-02)", () => {
     expect(brewfile).toMatch(/^\s*brew\s+"pnpm"/m);
     expect(requirements).not.toMatch(/\byarn\b/);
   });
+
+  const retiredCaskName = ["hammer", "spoon"].join("");
+  const installsRetiredCask = new RegExp(
+    String.raw`^\s*(?:brew|cask)\s+"(?:[^"/]+/[^"/]+/)?${retiredCaskName}"`,
+    "im",
+  );
+
+  test.each([
+    `cask "${retiredCaskName}"`,
+    `cask "${retiredCaskName}"           # Desktop automation`,
+    `  cask "${retiredCaskName}"`,
+    `cask "${retiredCaskName.toUpperCase()}"`,
+    `cask "some-org/tap/${retiredCaskName}"`,
+    `brew "${retiredCaskName}"`,
+  ])("retired desktop automation cask guard catches %p", (line) => {
+    expect(`# Utilities\n${line}\ncask "aldente"\n`).toMatch(
+      installsRetiredCask,
+    );
+  });
+
+  test.each([
+    'cask "aldente"',
+    `# cask "${retiredCaskName}" retired`,
+    `cask "${retiredCaskName}-helper"`,
+  ])("retired desktop automation cask guard ignores %p", (line) => {
+    expect(`${line}\n`).not.toMatch(installsRetiredCask);
+  });
+
+  test("Brewfile excludes the retired desktop automation cask", () => {
+    const brewfile = readFileSync(
+      join(repoRoot, "config", "brew", "Brewfile"),
+      "utf8",
+    );
+    const installingLines = brewfile
+      .split("\n")
+      .flatMap((line, index) =>
+        installsRetiredCask.test(line) ? [`${index + 1}: ${line}`] : [],
+      );
+    expect(installingLines).toEqual([]);
+  });
 });

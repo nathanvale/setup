@@ -209,7 +209,6 @@ if profile == "desktop"
   cask "steipete/tap/codexbar", trusted: true # Codex menubar app
 
   # Utilities
-  cask "hammerspoon"           # Desktop automation
   cask "bettertouchtool"       # Input automation and Stream Deck Pedal control
   cask "betterdisplay"         # Display management
   cask "cleanmymac"            # System cleanup

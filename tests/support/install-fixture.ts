@@ -256,6 +256,28 @@ export function seedResultsOf(parsed: unknown): readonly unknown[] {
   return Array.isArray(seeds) ? seeds : [];
 }
 
+export function makeSeedFixtureEnv(root: string): {
+  readonly home: string;
+  readonly stateHome: string;
+  readonly env: Readonly<Record<string, string>>;
+} {
+  const home = join(root, "home");
+  const stateHome = join(root, "state");
+  mkdirSync(home, { recursive: true });
+  mkdirSync(stateHome, { recursive: true });
+  seedPointerTargets(home);
+  const { binDir } = makeInstallStubBin(root);
+  return {
+    home,
+    stateHome,
+    env: {
+      HOME: home,
+      XDG_STATE_HOME: stateHome,
+      PATH: `${binDir}:/usr/bin:/bin`,
+    },
+  };
+}
+
 export function seedPointerTargets(home: string): void {
   const agentHome = join(home, "code", "agent-home");
   const wikiPersonal = join(home, "code", "wiki-personal");

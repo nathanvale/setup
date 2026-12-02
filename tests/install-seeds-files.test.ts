@@ -2,7 +2,6 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   existsSync,
   lstatSync,
-  mkdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -14,9 +13,8 @@ import {
 } from "./support/fingerprint.ts";
 import {
   type CliRun,
-  makeInstallStubBin,
+  makeSeedFixtureEnv,
   runSetupCli,
-  seedPointerTargets,
   seedResultsOf,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -43,29 +41,11 @@ function runWithoutMutation(
   return ran;
 }
 
-function makeFixtureEnv(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  seedPointerTargets(home);
-  const { binDir } = makeInstallStubBin(root);
-  return {
-    home,
-    stateHome,
-    env: {
-      HOME: home,
-      XDG_STATE_HOME: stateHome,
-      PATH: `${binDir}:/usr/bin:/bin`,
-    },
-  };
-}
-
 describe("file seeds for qmd and gogcli", () => {
   test("install --profile desktop seeds qmd and gogcli configs byte-for-byte, preserves edits across reinstall, and check reports present with no drift before and after edits", () => {
     const root = testFolder("seeds-qmd-gogcli-desktop-");
     try {
-      const { home, stateHome, env } = makeFixtureEnv(root);
+      const { home, stateHome, env } = makeSeedFixtureEnv(root);
       const qmdSource = join(repoRoot, "config", "qmd", "index.yml");
       const gogSource = join(repoRoot, "config", "gogcli", "config.json");
       const qmdDest = join(home, ".config", "qmd", "index.yml");
@@ -218,7 +198,7 @@ describe("file seeds for qmd and gogcli", () => {
   test("install --profile shell seeds qmd byte-for-byte and skips gogcli, while plan --profile server includes both", () => {
     const root = testFolder("seeds-qmd-gogcli-profiles-");
     try {
-      const { home, stateHome, env } = makeFixtureEnv(root);
+      const { home, stateHome, env } = makeSeedFixtureEnv(root);
       const qmdSource = join(repoRoot, "config", "qmd", "index.yml");
       const qmdDest = join(home, ".config", "qmd", "index.yml");
       const gogDest = join(
@@ -267,6 +247,16 @@ describe("file seeds for qmd and gogcli", () => {
               {
                 destination: gogDest,
                 source: "config/gogcli/config.json",
+                status: "missing",
+              },
+              {
+                destination: join(
+                  home,
+                  ".config",
+                  "hyperflow",
+                  "workspaces.json",
+                ),
+                source: "config/hyperflow/workspaces.json",
                 status: "missing",
               },
             ],

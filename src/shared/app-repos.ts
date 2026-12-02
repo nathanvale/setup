@@ -51,7 +51,9 @@ type AppRepoSpec = {
   readonly profiles: readonly Profile[];
 };
 
-const signedOutRepair = "run `gh auth login`, then setup install";
+const ghMissingRepair =
+  "install `gh` (run `brew bundle`), run `gh auth login`, then setup install";
+const ghSignedOutRepair = "run `gh auth login`, then setup install";
 const bunMissingRepair =
   "put `bun` on PATH (run `mise install`), then setup install";
 
@@ -97,13 +99,13 @@ async function resolveAppRepoTools(params: {
   readonly validatePath: PathValidator;
 }): Promise<AppRepoTools | { readonly repair: string }> {
   const ghPath = resolveExecutable("gh");
-  if (ghPath === null) return { repair: signedOutRepair };
+  if (ghPath === null) return { repair: ghMissingRepair };
   const gh = params.validatePath(ghPath);
   const authCheck = await runInspectProgram(params.programs, gh, [
     "auth",
     "status",
   ]);
-  if (authCheck.exitCode !== 0) return { repair: signedOutRepair };
+  if (authCheck.exitCode !== 0) return { repair: ghSignedOutRepair };
   const bunPath = resolveExecutable("bun");
   if (bunPath === null) return { repair: bunMissingRepair };
   return { gh, bun: params.validatePath(bunPath) };

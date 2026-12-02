@@ -2,7 +2,7 @@
 
 ## App repository
 
-A repository that holds an app this Mac runs, such as `~/code/hyperflow` (cloned with `gh repo clone nathanvale/hyperflow`). It is a kind of repository that `setup install` puts on desktop and server profiles only, never on the shell profile. `setup install` counts it present only after its dependencies install: it clones into a staging folder, runs `bun install --frozen-lockfile` there, and moves the folder into place only when both succeed. When `gh auth status` fails or `bun` is missing from `PATH`, the step is skipped with a repair line naming the missing tool. An existing folder is left untouched. `setup check` reports a missing app command, such as `~/code/hyperflow/bin/hyperflow`, as drift. See also Instruction repository, which is a repository that instruction pointers reference rather than an app.
+A repository that holds an app this Mac runs, such as `~/code/hyperflow` (cloned with `gh repo clone nathanvale/hyperflow`). It is a kind of repository that `setup install` puts on desktop and server profiles only, never on the shell profile. `setup install` counts it present only after its dependencies install: it clones into a staging folder, runs `bun install --frozen-lockfile` there, and moves the folder into place only when both succeed. When `gh` is missing or signed out, or `bun` is missing from `PATH`, the step is skipped with a repair line naming the missing tool. An existing folder is left untouched. `setup check` reports a missing app command, such as `~/code/hyperflow/bin/hyperflow`, as drift. See also Instruction repository, which is a repository that instruction pointers reference rather than an app.
 
 _Avoid_: tool repository (the install tools step means Homebrew and mise).
 

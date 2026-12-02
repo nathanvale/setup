@@ -16,24 +16,27 @@ import {
   makeInstallStubBin,
   readStubCalls,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
 } from "./support/install-fixture.ts";
+import type { Profile } from "../src/install/rules.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(60_000);
 
-const signedOutRepair = "run `gh auth login`, then setup install";
-const bunMissingRepair =
+const expectedGhMissingRepair =
+  "install `gh` (run `brew bundle`), run `gh auth login`, then setup install";
+const expectedGhSignedOutRepair = "run `gh auth login`, then setup install";
+const expectedBunMissingRepair =
   "put `bun` on PATH (run `mise install`), then setup install";
 
 type HyperflowState =
   | "absent"
   | "present"
   | "failed install"
+  | "gh missing"
   | "signed out"
   | "bun missing";
-
-type Profile = "desktop" | "server" | "shell";
 
 type ExpectedRun = {
   readonly exitCode: number;
@@ -47,9 +50,16 @@ const hyperflowStates: readonly HyperflowState[] = [
   "absent",
   "present",
   "failed install",
+  "gh missing",
   "signed out",
   "bun missing",
 ];
+
+const expectedSkipRepairs: Readonly<Partial<Record<HyperflowState, string>>> = {
+  "gh missing": expectedGhMissingRepair,
+  "signed out": expectedGhSignedOutRepair,
+  "bun missing": expectedBunMissingRepair,
+};
 
 const profiles: readonly Profile[] = ["desktop", "server", "shell"];
 
@@ -74,7 +84,8 @@ function expectedRun(state: HyperflowState, profile: Profile): ExpectedRun {
       checkoutAfter: true,
     };
   }
-  if (state === "signed out" || state === "bun missing") {
+  const skipRepair = expectedSkipRepairs[state];
+  if (skipRepair !== undefined) {
     return {
       exitCode: 0,
       appRepos: [
@@ -82,7 +93,7 @@ function expectedRun(state: HyperflowState, profile: Profile): ExpectedRun {
           ...hyperflow,
           status: "skipped",
           changed: false,
-          repair: state === "signed out" ? signedOutRepair : bunMissingRepair,
+          repair: skipRepair,
         },
       ],
       cloneCalls: 0,
@@ -126,12 +137,9 @@ function makeHyperflowHome(root: string, state: HyperflowState) {
   };
   if (state !== "signed out") env.STUB_GH_AUTH_OK = "1";
   if (state === "failed install") env.STUB_BUN_INSTALL_FAIL = "1";
+  if (state === "gh missing") rmSync(join(binDir, "gh"));
   if (state === "present") {
-    mkdirSync(join(home, "code", "hyperflow", "bin"), { recursive: true });
-    writeFileSync(
-      join(home, "code", "hyperflow", "bin", "hyperflow"),
-      "#!/bin/sh\n",
-    );
+    seedAppRepoCommands(home);
     writeFileSync(join(home, "code", "hyperflow", "local-edit.txt"), "keep\n");
   }
   return { home, env, logFile };
@@ -292,10 +300,11 @@ describe("HyperFlow app repository install", () => {
     }
   });
 
-  test("install output names the skip repair when gh is signed out or bun is missing", () => {
+  test("install output names the skip repair when gh is missing or signed out, or bun is missing", () => {
     for (const [state, repair] of [
-      ["signed out", signedOutRepair],
-      ["bun missing", bunMissingRepair],
+      ["gh missing", expectedGhMissingRepair],
+      ["signed out", expectedGhSignedOutRepair],
+      ["bun missing", expectedBunMissingRepair],
     ] as const) {
       const root = testFolder("install-app-repos-skip-");
       try {
@@ -340,11 +349,7 @@ describe("HyperFlow app repository check", () => {
         },
       ]);
 
-      mkdirSync(join(home, "code", "hyperflow", "bin"), { recursive: true });
-      writeFileSync(
-        join(home, "code", "hyperflow", "bin", "hyperflow"),
-        "#!/bin/sh\n",
-      );
+      seedAppRepoCommands(home);
       const present = runSetupCli(
         ["check", "--profile", "desktop", "--json"],
         env,

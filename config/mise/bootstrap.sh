@@ -5,6 +5,11 @@
 # This file is sourced by zsh startup and Husky's POSIX shell init. It must stay
 # silent: callers learn selection only through DOTFILES_MISE_ACTIVE and
 # MISE_GLOBAL_CONFIG_FILE.
+#
+# An active revision also gives pipx the absolute install path of the Python it
+# pins, in PIPX_DEFAULT_PYTHON. It is not a shim, so a project's .python-version
+# cannot redirect it, and Homebrew does not own it, so `brew autoremove` cannot
+# delete the interpreter pipx venvs are built on.
 
 unset MISE_GLOBAL_CONFIG_FILE
 dotfiles_mise_inherited_data_dir=${MISE_DATA_DIR:-}
@@ -18,6 +23,7 @@ unset MISE_INSTALLS_DIR
 unset MISE_SHIMS_DIR
 unset DOTFILES_MISE_ACTIVE
 unset DOTFILES_MISE_CONFIG_FILE
+unset PIPX_DEFAULT_PYTHON
 
 # Remove any inherited Mise shims and install-directory entries before deciding
 # whether this process may use Mise. This prevents a stale parent environment
@@ -139,6 +145,54 @@ if [ -n "$dotfiles_mise_home" ] &&
     DOTFILES_MISE_ACTIVE=1
     PATH="$dotfiles_mise_default_shims:$PATH"
     export MISE_GLOBAL_CONFIG_FILE MISE_DATA_DIR MISE_INSTALLS_DIR MISE_SHIMS_DIR DOTFILES_MISE_CONFIG_FILE DOTFILES_MISE_ACTIVE PATH
+
+    # Read the one python pin in [tools] with built-ins only: startup runs no
+    # subprocess here. Any pin this reader cannot parse counts as a pin with no
+    # version, so two pins, or one unreadable pin, leave pipx on its own default.
+    dotfiles_mise_python_pins=0
+    dotfiles_mise_python_version=
+    dotfiles_mise_toml_table=
+    while IFS= read -r dotfiles_mise_toml_line || [ -n "$dotfiles_mise_toml_line" ]; do
+      dotfiles_mise_toml_line=${dotfiles_mise_toml_line#"${dotfiles_mise_toml_line%%[![:space:]]*}"}
+      case "$dotfiles_mise_toml_line" in
+        '[tools]'|'[tools]'[[:space:]#]*) dotfiles_mise_toml_table=tools; continue ;;
+        '['*) dotfiles_mise_toml_table=other; continue ;;
+        python[[:space:]=]*) [ "$dotfiles_mise_toml_table" = tools ] || continue ;;
+        *) continue ;;
+      esac
+      dotfiles_mise_python_pins=$((dotfiles_mise_python_pins + 1))
+      dotfiles_mise_python_version=
+      dotfiles_mise_toml_value=${dotfiles_mise_toml_line#python}
+      dotfiles_mise_toml_value=${dotfiles_mise_toml_value#"${dotfiles_mise_toml_value%%[![:space:]]*}"}
+      case "$dotfiles_mise_toml_value" in
+        '='*) dotfiles_mise_toml_value=${dotfiles_mise_toml_value#'='} ;;
+        *) continue ;;
+      esac
+      dotfiles_mise_toml_value=${dotfiles_mise_toml_value#"${dotfiles_mise_toml_value%%[![:space:]]*}"}
+      case "$dotfiles_mise_toml_value" in
+        \"*\"*) dotfiles_mise_toml_value=${dotfiles_mise_toml_value#\"} ;;
+        *) continue ;;
+      esac
+      dotfiles_mise_toml_rest=${dotfiles_mise_toml_value#*\"}
+      dotfiles_mise_toml_rest=${dotfiles_mise_toml_rest#"${dotfiles_mise_toml_rest%%[![:space:]]*}"}
+      case "$dotfiles_mise_toml_rest" in
+        ''|'#'*) ;;
+        *) continue ;;
+      esac
+      dotfiles_mise_python_version=${dotfiles_mise_toml_value%%\"*}
+      case "$dotfiles_mise_python_version" in
+        ''|.|..|*[!0-9A-Za-z._+-]*) dotfiles_mise_python_version= ;;
+      esac
+    done <"$dotfiles_mise_config"
+
+    dotfiles_mise_python="$MISE_INSTALLS_DIR/python/$dotfiles_mise_python_version/bin/python3"
+    if [ "$dotfiles_mise_python_pins" -eq 1 ] &&
+      [ -n "$dotfiles_mise_python_version" ] &&
+      [ -f "$dotfiles_mise_python" ] &&
+      [ -x "$dotfiles_mise_python" ]; then
+      PIPX_DEFAULT_PYTHON=$dotfiles_mise_python
+      export PIPX_DEFAULT_PYTHON
+    fi
   fi
 fi
 
@@ -150,5 +204,8 @@ unset dotfiles_mise_inherited_data_installs dotfiles_mise_inherited_installs_dir
 unset dotfiles_mise_inherited_shims dotfiles_mise_inherited_shims_dir
 unset dotfiles_mise_path_entry dotfiles_mise_path_entry_norm
 unset dotfiles_mise_path_rest dotfiles_mise_path_seen
+unset dotfiles_mise_python dotfiles_mise_python_pins dotfiles_mise_python_version
+unset dotfiles_mise_toml_line dotfiles_mise_toml_rest dotfiles_mise_toml_table
+unset dotfiles_mise_toml_value
 unset dotfiles_mise_seen_entry dotfiles_mise_seen_rest dotfiles_mise_revision
 unset dotfiles_mise_revision_dir dotfiles_mise_state dotfiles_mise_target

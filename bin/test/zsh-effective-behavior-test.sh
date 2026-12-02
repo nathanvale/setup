@@ -1138,6 +1138,215 @@ assert_equals "$probe_err" '' 'empty PATH without Homebrew: stderr is empty'
   fail "empty PATH without Homebrew: command -v env did not resolve to an executable (got [$probe_out])"
 pass 'empty PATH without Homebrew: command -v env resolves'
 
+# pipx default Python from the applied toolchain revision (setup#51).
+#
+# With no PIPX_DEFAULT_PYTHON, pipx builds each venv on Homebrew's current
+# versioned Python, and `brew autoremove` later deletes that Python once no
+# formula declares it. When the applied revision is active, the bootstrap
+# exports the absolute install path of the Python that revision pins, and only
+# when that path is an executable regular file. Any inherited value is scrubbed
+# first, so a parent shell can never hand pipx a stale interpreter.
+#
+# The fixture pins a version this repository never pins, so a value matching it
+# can only have been read from the applied config. A second installed version,
+# named by a .python-version folder, is what a shim-based value would follow.
+pipx_home="$test_root_canonical/pipx-home"
+pipx_current="$pipx_home/.dotfiles_state/toolchain/current"
+pipx_revision_config="$pipx_home/.dotfiles_state/toolchain/revisions/$mise_rev/config.toml"
+pipx_pinned_version='3.13.5'
+pipx_folder_version='3.12.0'
+pipx_pinned_python="$pipx_home/.local/share/mise/installs/python/$pipx_pinned_version/bin/python3"
+pipx_folder_python="$pipx_home/.local/share/mise/installs/python/$pipx_folder_version/bin/python3"
+pipx_inherited_python="$fake_brew_bin_canonical/python3"
+pipx_plain_folder="$test_root_canonical/pipx-plain-folder"
+pipx_python_version_folder="$test_root_canonical/pipx-python-version-folder"
+harness_start_folder="$PWD"
+mkdir -p "$pipx_home/.config/mise" "${pipx_revision_config%/*}" \
+  "${pipx_pinned_python%/*}" "${pipx_folder_python%/*}" \
+  "$pipx_plain_folder" "$pipx_python_version_folder"
+cp "$REPO_ROOT/config/mise/bootstrap.sh" "$pipx_home/.config/mise/bootstrap.sh"
+for owner in .zshenv .zprofile .zshrc; do
+  sed "s#/opt/homebrew#${fake_brew}#g" "$REPO_ROOT/$owner" >"$pipx_home/$owner"
+done
+printf '%s\n' "$pipx_folder_version" >"$pipx_python_version_folder/.python-version"
+printf '#!/bin/sh\nexit 0\n' >"$pipx_folder_python"
+chmod 755 "$pipx_folder_python"
+
+# The [settings] table names python too, so a reader that ignored tables would
+# count a second pin and fail closed where it should succeed.
+write_pipx_revision_config() {
+  local python_lines="$1"
+  printf '[tools]\nnode = "26.9.0"\n%s\n[settings]\nidiomatic_version_file_enable_tools = ["node", "python"]\n' \
+    "$python_lines" >"$pipx_revision_config"
+}
+
+set_pipx_toolchain_state() {
+  local activity="$1" interpreter="$2"
+  rm -f "$pipx_current" "$pipx_pinned_python"
+  if [[ "$activity" == 'active' ]]; then
+    ln -s "revisions/$mise_rev" "$pipx_current"
+  fi
+  case "$interpreter" in
+    present)
+      printf '#!/bin/sh\nexit 0\n' >"$pipx_pinned_python"
+      chmod 755 "$pipx_pinned_python"
+      ;;
+    not-executable)
+      printf '#!/bin/sh\nexit 0\n' >"$pipx_pinned_python"
+      chmod 644 "$pipx_pinned_python"
+      ;;
+    absent) ;;
+    *) fail "unknown pipx interpreter state: $interpreter" ;;
+  esac
+}
+
+# `printenv` reads the exported environment, which is what pipx itself reads,
+# so a value set but never exported reads as unset here.
+# shellcheck disable=SC2016
+pipx_probe='
+  print -r -- "start_folder=$PWD"
+  print -r -- "pipx_default_python=$(printenv PIPX_DEFAULT_PYTHON || print unset)"
+'
+
+# Usage: run_pipx_mode <mode> <start folder> <inherited|none> <probe>
+run_pipx_mode() {
+  local mode="$1" start_folder="$2" inherited="$3" probe="$4"
+  cd -- "$start_folder" || fail "pipx $mode: could not enter start folder"
+  if [[ "$inherited" == 'inherited' ]]; then
+    run_fixture_mode "$pipx_home" "$mode" '/usr/bin:/bin' "$probe" \
+      "PIPX_DEFAULT_PYTHON=$pipx_inherited_python" "CONTRACT_PIPX=${pipx_command:-}"
+  else
+    run_fixture_mode "$pipx_home" "$mode" '/usr/bin:/bin' "$probe" \
+      "CONTRACT_PIPX=${pipx_command:-}"
+  fi
+  cd -- "$harness_start_folder" || fail "pipx $mode: could not return to the harness folder"
+}
+
+pipx_value_of() {
+  grep '^pipx_default_python=' <<<"$1" | sed 's/^pipx_default_python=//'
+}
+
+write_pipx_revision_config "python = \"$pipx_pinned_version\""
+
+# Row 1: active revision, pinned interpreter present.
+set_pipx_toolchain_state active present
+for mode in noninteractive-nonlogin noninteractive-login interactive-nonlogin interactive-login; do
+  run_pipx_mode "$mode" "$pipx_plain_folder" none "$pipx_probe"
+  assert_equals "$probe_status" '0' "pipx-default-python $mode: exits zero"
+  assert_equals "$(pipx_value_of "$probe_out")" "$pipx_pinned_python" \
+    "pipx-default-python $mode: PIPX_DEFAULT_PYTHON is the pinned Mise install path"
+done
+
+# Row 2: started in a folder whose .python-version names another installed
+# version. The start folder is asserted too, so the row cannot pass by running
+# somewhere the folder version is invisible.
+for mode in noninteractive-nonlogin interactive-login; do
+  run_pipx_mode "$mode" "$pipx_python_version_folder" none "$pipx_probe"
+  assert_equals "$probe_status" '0' "pipx-python-version-folder $mode: exits zero"
+  assert_equals "$(grep '^start_folder=' <<<"$probe_out")" "start_folder=$pipx_python_version_folder" \
+    "pipx-python-version-folder $mode: shell starts in the .python-version folder"
+  assert_equals "$(pipx_value_of "$probe_out")" "$pipx_pinned_python" \
+    "pipx-python-version-folder $mode: PIPX_DEFAULT_PYTHON ignores the folder version"
+done
+
+# Row 3: pipx itself reads the value. pipx comes from the harness PATH; the
+# stub HOME keeps its state out of the real home.
+pipx_command="$(command -v pipx 2>/dev/null || true)"
+if [[ -n "$pipx_command" ]]; then
+  # shellcheck disable=SC2016
+  pipx_environment_probe='print -r -- "pipx_default_python=$("$CONTRACT_PIPX" environment --value PIPX_DEFAULT_PYTHON)"'
+  run_pipx_mode noninteractive-nonlogin "$pipx_plain_folder" none "$pipx_environment_probe"
+  assert_equals "$probe_status" '0' 'pipx-environment: exits zero'
+  assert_equals "$(pipx_value_of "$probe_out")" "$pipx_pinned_python" \
+    'pipx-environment: pipx environment reports the pinned Mise install path'
+else
+  skip 'pipx-environment: pipx environment reports the pinned path (pipx is not on the test PATH)'
+fi
+pipx_command=''
+
+# Row 4: interpreter missing, or bootstrap inactive, leaves the variable unset
+# even when a parent shell exported one.
+for state in 'active absent' 'inactive present'; do
+  read -r activity interpreter <<<"$state"
+  set_pipx_toolchain_state "$activity" "$interpreter"
+  for mode in noninteractive-nonlogin interactive-login; do
+    for inherited in none inherited; do
+      run_pipx_mode "$mode" "$pipx_plain_folder" "$inherited" "$pipx_probe"
+      assert_equals "$probe_status" '0' "pipx-unset $activity/$interpreter/$inherited $mode: exits zero"
+      assert_equals "$(pipx_value_of "$probe_out")" 'unset' \
+        "pipx-unset $activity/$interpreter/$inherited $mode: PIPX_DEFAULT_PYTHON is unset"
+    done
+  done
+done
+
+# The applied config must pin exactly one python version; anything else leaves
+# pipx on its own default rather than guessing.
+set_pipx_toolchain_state active present
+for config_case in 'no-pin' 'two-pins'; do
+  case "$config_case" in
+    no-pin) write_pipx_revision_config '' ;;
+    two-pins) write_pipx_revision_config "python = \"$pipx_pinned_version\"
+python = \"$pipx_folder_version\"" ;;
+  esac
+  run_pipx_mode noninteractive-nonlogin "$pipx_plain_folder" inherited "$pipx_probe"
+  assert_equals "$probe_status" '0' "pipx-config $config_case: exits zero"
+  assert_equals "$(pipx_value_of "$probe_out")" 'unset' \
+    "pipx-config $config_case: PIPX_DEFAULT_PYTHON is unset"
+done
+write_pipx_revision_config "python = \"$pipx_pinned_version\""
+
+# Generated over every guard state: activity, interpreter, inherited value and
+# start folder. The oracle is the contract itself: the pinned path exactly when
+# the revision is active and the interpreter is an executable file, otherwise
+# unset.
+for activity in active inactive; do
+  for interpreter in present absent not-executable; do
+    set_pipx_toolchain_state "$activity" "$interpreter"
+    for inherited in none inherited; do
+      for start_folder in "$pipx_plain_folder" "$pipx_python_version_folder"; do
+        for mode in noninteractive-nonlogin interactive-login; do
+          if [[ "$activity" == 'active' && "$interpreter" == 'present' ]]; then
+            expected_pipx_python="$pipx_pinned_python"
+          else
+            expected_pipx_python='unset'
+          fi
+          state_label="pipx-states $activity/$interpreter/$inherited/${start_folder##*/} $mode"
+          run_pipx_mode "$mode" "$start_folder" "$inherited" "$pipx_probe"
+          assert_equals "$probe_status" '0' "$state_label: exits zero"
+          assert_equals "$(pipx_value_of "$probe_out")" "$expected_pipx_python" \
+            "$state_label: PIPX_DEFAULT_PYTHON follows the guard"
+        done
+      done
+    done
+  done
+done
+
+# Row 5: the pinned version lives only in the toolchain config. The version is
+# read from that config, so the check follows a future pin move.
+# Returns 0 when no startup owner under the root names the version.
+startup_owners_omit_version() {
+  local root="$1" version="$2"
+  ! grep -rqF -- "$version" "$root/.zshenv" "$root/.zshrc" "$root/.zprofile" \
+    "$root/config/zsh" "$root/config/mise/bootstrap.sh"
+}
+source_python_version="$(sed -n 's/^python = "\([^"]*\)"$/\1/p' "$REPO_ROOT/config/mise/source.toml")"
+[[ -n "$source_python_version" ]] || fail 'pinned-version-owner: config/mise/source.toml pins no python version'
+hardcoded_root="$TEST_ROOT/hardcoded-version-owners"
+mkdir -p "$hardcoded_root/config/mise"
+cp "$REPO_ROOT/.zshenv" "$REPO_ROOT/.zshrc" "$REPO_ROOT/.zprofile" "$hardcoded_root/"
+cp -R "$REPO_ROOT/config/zsh" "$hardcoded_root/config/zsh"
+{
+  cat "$REPO_ROOT/config/mise/bootstrap.sh"
+  printf 'dotfiles_mise_python_version=%s\n' "$source_python_version"
+} >"$hardcoded_root/config/mise/bootstrap.sh"
+if startup_owners_omit_version "$hardcoded_root" "$source_python_version"; then
+  fail 'pinned-version-owner: detector accepted a hard-coded version'
+fi
+pass 'pinned-version-owner: detector rejects a hard-coded version'
+startup_owners_omit_version "$REPO_ROOT" "$source_python_version" ||
+  fail 'pinned-version-owner: a startup owner hard-codes the pinned python version'
+pass 'pinned-version-owner: the pinned python version appears only in the toolchain config'
+
 # Snapshot replay lane. The path is supplied at run time; absence is reported as
 # a skip so a missing input can never be mistaken for proof.
 if [[ -n "${ZSH_CONTRACT_SNAPSHOT:-}" ]]; then

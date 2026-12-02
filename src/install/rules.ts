@@ -222,6 +222,7 @@ export function plannedStepsForProfile(profile: Profile): readonly string[] {
         "pointers",
         "owned-keys",
         "instruction-repos",
+        "app-repos",
       ];
 }
 

@@ -16,6 +16,7 @@ import {
   makeInstallStubBin,
   readStubCalls,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
@@ -34,6 +35,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -114,6 +116,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -267,6 +270,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,
@@ -298,6 +302,7 @@ describe("setup install, check, and plan (AC-02)", () => {
               "pointers",
               "owned-keys",
               "instruction-repos",
+              "app-repos",
             ],
           },
         },
@@ -322,6 +327,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
         HOME: home,

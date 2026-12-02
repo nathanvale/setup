@@ -7,6 +7,14 @@ import {
   resolveAgentCliBackupCandidates,
 } from "../shared/agent-clis.ts";
 import {
+  type AppRepoInstallResult,
+  type AppReposStepOutcome,
+  appReposConfirmed,
+  appReposStopped,
+  applyAppReposStep,
+  settledAppReposOutcome,
+} from "../shared/app-repos.ts";
+import {
   allBackupRowsDone,
   applyBackupRun,
   type BackupProgressHook,
@@ -88,6 +96,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     capabilities: { programs: true },
     effectClass: "external",
     effects: [
+      "app-repos.apply",
       "backup.apply",
       "install.tools",
       "instruction-repos.apply",
@@ -175,6 +184,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
       const appliedPointers: PointerInstallResult[] = [];
       const appliedOwnedKeys: OwnedKeyInstallResult[] = [];
       const appliedInstructionRepos: InstructionRepoInstallResult[] = [];
+      const appliedAppRepos: AppRepoInstallResult[] = [];
+      let appReposOutcome: AppReposStepOutcome = settledAppReposOutcome;
       let instructionReposOutcome: InstructionReposStepOutcome = {
         confirmed: true,
         failedRepo: null,
@@ -345,6 +356,23 @@ export function createInstallCommand(options: InstallCommandOptions) {
             return;
           }
 
+          appReposOutcome = await transaction.record(
+            "app-repos.apply",
+            (recorded) =>
+              applyAppReposStep({
+                profile,
+                programs: context.programs,
+                recorded,
+                home: options.home,
+                validatePath: options.validatePath,
+                signal: context.signal,
+                results: appliedAppRepos,
+              }),
+            (result) =>
+              appReposConfirmed(result, appliedAppRepos, options.home),
+          );
+          if (appReposStopped(appReposOutcome)) return;
+
           await transaction.record(
             "profile.write",
             () => writeProfileState(options.home, profile),
@@ -396,6 +424,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
               profile,
               tools,
               instructionReposOutcome,
+              appReposOutcome,
             ),
             data: null,
             transaction: outcome.proof,
@@ -414,6 +443,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
               profile,
               tools,
               instructionReposOutcome,
+              appReposOutcome,
             ),
             data: null,
             transaction: outcome.proof,
@@ -435,6 +465,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         appliedPointers,
         appliedOwnedKeys,
         appliedInstructionRepos,
+        appliedAppRepos,
       });
       if (interruptedToolsIds.length > 0) {
         return context.result(

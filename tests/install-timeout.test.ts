@@ -12,6 +12,7 @@ import { programsAddon } from "agent-cli-kernel/addons/programs";
 import { setupCli } from "../src/commands.ts";
 import {
   makeInstallStubBin,
+  seedAppRepoCommands,
   seedPointerTargets,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -77,6 +78,7 @@ describe("setup install program timeout limits", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir } = makeInstallStubBin(root);
       process.env.PATH = `${binDir}:/usr/bin:/bin`;
 
@@ -150,6 +152,7 @@ describe("setup install program timeout limits", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { binDir } = makeInstallStubBin(root);
       writeSleepingBrewStub(binDir);
       process.env.PATH = `${binDir}:/usr/bin:/bin`;

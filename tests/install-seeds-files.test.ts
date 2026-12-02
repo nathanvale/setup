@@ -16,6 +16,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
   seedResultsOf,
 } from "./support/install-fixture.ts";
@@ -49,6 +50,7 @@ function makeFixtureEnv(root: string) {
   mkdirSync(home, { recursive: true });
   mkdirSync(stateHome, { recursive: true });
   seedPointerTargets(home);
+  seedAppRepoCommands(home);
   const { binDir } = makeInstallStubBin(root);
   return {
     home,

@@ -1,5 +1,11 @@
 # Glossary
 
+## App repository
+
+A repository that holds an app this Mac runs, such as `~/code/hyperflow` (cloned with `gh repo clone nathanvale/hyperflow`). It is a kind of repository that `setup install` puts on desktop and server profiles only, never on the shell profile. `setup install` counts it present only after its dependencies install: it clones into a staging folder, runs `bun install --frozen-lockfile` there, and moves the folder into place only when both succeed. When `gh auth status` fails or `bun` is missing from `PATH`, the step is skipped with a repair line naming the missing tool. An existing folder is left untouched. `setup check` reports a missing app command, such as `~/code/hyperflow/bin/hyperflow`, as drift. See also Instruction repository, which is a repository that instruction pointers reference rather than an app.
+
+_Avoid_: tool repository (the install tools step means Homebrew and mise).
+
 ## Archive gate
 
 The seven-day prerequisite enforced by `setup migration scan --archive-gate` before renaming the old checkout to the graveyard or archiving `dotfiles-private`. It passes only when the current scan is clean, each of the seven Australia/Melbourne calendar days ending today has at least one entry in the scan log, and every logged scan in that window is clean.
@@ -42,7 +48,7 @@ A small real file copied from `pointer/` into a harness's global instruction des
 
 ## Instruction repository
 
-One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched.
+One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched. See also App repository, which is a repository that holds an app rather than instructions.
 
 ## Ledger
 

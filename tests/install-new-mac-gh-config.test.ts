@@ -12,7 +12,11 @@ import {
   listBackupRuns,
   makeBackupTestFixture,
 } from "./support/backup-fixture.ts";
-import { runSetupCli, seedPointerTargets } from "./support/install-fixture.ts";
+import {
+  runSetupCli,
+  seedAppRepoCommands,
+  seedPointerTargets,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -41,6 +45,7 @@ describe("new Mac gh config conflict handling (#22)", () => {
     try {
       const { home, env } = makeBackupTestFixture(root);
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { ghConfigPath, ghHostsPath } = seedGhLoginFiles(home);
 
       const installed = runSetupCli(
@@ -115,6 +120,7 @@ describe("new Mac gh config conflict handling (#22)", () => {
     try {
       const { home, env } = makeBackupTestFixture(root);
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const { ghConfigPath } = seedGhLoginFiles(home);
 
       const refused = runSetupCli(

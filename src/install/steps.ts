@@ -5,6 +5,12 @@ import {
   type AgentCliBinaryLink,
   runMiseToolsInstall,
 } from "../shared/agent-clis.ts";
+import {
+  type AppRepoInstallResult,
+  type AppReposStepOutcome,
+  formatAppReposFailure,
+  formatAppReposTimeout,
+} from "../shared/app-repos.ts";
 import type { BackupRunResult } from "../shared/backup.ts";
 import {
   applyAtomicSymlink,
@@ -303,7 +309,11 @@ export function toolFailureMessage(
   profile: Profile,
   tools: ToolsStepOutcome,
   instructionRepos?: InstructionReposStepOutcome,
+  appRepos?: AppReposStepOutcome,
 ): string {
+  const appReposFailure =
+    appRepos === undefined ? null : formatAppReposFailure(profile, appRepos);
+  if (appReposFailure !== null) return appReposFailure;
   if (tools.brewExitCode !== null && tools.brewExitCode !== 0) {
     return `Install step brew bundle failed for ${profile} (exit ${String(tools.brewExitCode)}).${formatBrewFailureDetails(tools)}`;
   }
@@ -328,7 +338,11 @@ export function unconfirmedInstallMessage(
   profile: Profile,
   tools: ToolsStepOutcome,
   instructionRepos?: InstructionReposStepOutcome,
+  appRepos?: AppReposStepOutcome,
 ): string {
+  const appReposTimeout =
+    appRepos === undefined ? null : formatAppReposTimeout(profile, appRepos);
+  if (appReposTimeout !== null) return appReposTimeout;
   if (tools.timedOutTool !== null) {
     return `Install step ${tools.timedOutTool} timed out for ${profile}.${formatBrewFailureDetails(tools)}`;
   }
@@ -395,27 +409,26 @@ export function buildInstallSuccessPayload(params: {
   readonly appliedPointers: readonly PointerInstallResult[];
   readonly appliedOwnedKeys: readonly OwnedKeyInstallResult[];
   readonly appliedInstructionRepos: readonly InstructionRepoInstallResult[];
+  readonly appliedAppRepos: readonly AppRepoInstallResult[];
 }) {
+  const fileResults = [
+    ...params.appliedItems,
+    ...params.appliedSeeds,
+    ...params.appliedPointers,
+    ...params.appliedOwnedKeys,
+  ];
+  const repoResults = [
+    ...params.appliedInstructionRepos,
+    ...params.appliedAppRepos,
+  ];
+  const changedFileCount = fileResults.filter((item) => item.changed).length;
   const changedCount =
-    params.appliedItems.filter((item) => item.changed).length +
-    params.appliedSeeds.filter((item) => item.changed).length +
-    params.appliedPointers.filter((item) => item.changed).length +
-    params.appliedOwnedKeys.filter((item) => item.changed).length +
-    params.appliedInstructionRepos.filter((item) => item.changed).length;
-  const presentRepoCount = params.appliedInstructionRepos.filter(
-    (item) => item.status === "present",
-  ).length;
+    changedFileCount + repoResults.filter((item) => item.changed).length;
   const unchangedCount =
-    params.appliedItems.length +
-    params.appliedSeeds.length +
-    params.appliedPointers.length +
-    params.appliedOwnedKeys.length +
-    presentRepoCount -
-    (changedCount -
-      params.appliedInstructionRepos.filter((item) => item.changed).length);
-  const skippedRepos = params.appliedInstructionRepos.filter(
-    (item) => item.status === "skipped",
-  );
+    fileResults.length -
+    changedFileCount +
+    repoResults.filter((item) => item.status === "present").length;
+  const skippedRepos = repoResults.filter((item) => item.status === "skipped");
   const skippedSuffix =
     skippedRepos.length === 0
       ? ""
@@ -444,6 +457,7 @@ export function buildInstallSuccessPayload(params: {
     pointers: params.appliedPointers,
     ownedKeys: params.appliedOwnedKeys,
     instructionRepos: params.appliedInstructionRepos,
+    appRepos: params.appliedAppRepos,
   };
   return { baseMessage, data };
 }

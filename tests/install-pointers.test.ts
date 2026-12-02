@@ -18,6 +18,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
@@ -95,6 +96,7 @@ describe("harness instruction pointers (AC-04)", () => {
     try {
       const { home, stateHome, env } = makeFixtureEnv(root);
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
 
       const planned = runWithoutMutation(
         ["plan", "--profile", "desktop", "--json"],
@@ -119,6 +121,7 @@ describe("harness instruction pointers (AC-04)", () => {
               "pointers",
               "owned-keys",
               "instruction-repos",
+              "app-repos",
             ],
             pointers: expectedPointers.map((entry) => ({
               harness: entry.harness,

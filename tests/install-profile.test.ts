@@ -13,6 +13,7 @@ import {
 } from "./support/fingerprint.ts";
 import {
   makeInstallStubBin,
+  seedAppRepoCommands,
   seedPointerTargets,
 } from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -64,6 +65,7 @@ describe("server profile persistence and check", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const binDir = makeStubBin(root);
       const env = {
         HOME: home,
@@ -165,6 +167,7 @@ describe("server profile persistence and check", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       seedPointerTargets(home);
+      seedAppRepoCommands(home);
       const binDir = makeStubBin(root);
       const env = {
         HOME: home,

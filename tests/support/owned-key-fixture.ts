@@ -6,6 +6,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
 } from "./install-fixture.ts";
 
@@ -22,6 +23,7 @@ export function makeOwnedKeyFixtureEnv(root: string) {
   mkdirSync(home, { recursive: true });
   mkdirSync(stateHome, { recursive: true });
   seedPointerTargets(home);
+  seedAppRepoCommands(home);
   const { binDir } = makeInstallStubBin(root);
   return {
     home,

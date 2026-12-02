@@ -18,6 +18,7 @@ import {
   type CliRun,
   makeInstallStubBin,
   runSetupCli,
+  seedAppRepoCommands,
   seedPointerTargets,
   seedResultsOf,
   writeDoneLayerCutoverLedger,
@@ -59,6 +60,7 @@ function makeFixtureEnv(root: string) {
   mkdirSync(home, { recursive: true });
   mkdirSync(stateHome, { recursive: true });
   seedPointerTargets(home);
+  seedAppRepoCommands(home);
   const { binDir } = makeInstallStubBin(root);
   return {
     home,
@@ -131,6 +133,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
               "pointers",
               "owned-keys",
               "instruction-repos",
+              "app-repos",
             ],
           },
         },

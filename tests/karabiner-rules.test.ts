@@ -22,11 +22,16 @@ const expectedDescriptions = [
   ...restoredDescriptions,
 ];
 
-type Rule = { readonly description: unknown; readonly manipulators: unknown };
+type Rule = {
+  readonly description: unknown;
+  readonly enabled: unknown;
+  readonly manipulators: unknown;
+};
 
 function ruleOf(value: unknown): Rule {
   return {
     description: Reflect.get(Object(value), "description"),
+    enabled: Reflect.get(Object(value), "enabled"),
     manipulators: Reflect.get(Object(value), "manipulators"),
   };
 }
@@ -69,7 +74,7 @@ describe("Karabiner rules", () => {
   });
 
   test.each(restoredDescriptions)(
-    "%s keeps its manipulators byte-identical to setup main 2ef5025",
+    "%s keeps its enabled flag and byte-identical manipulators from setup main 2ef5025",
     (description) => {
       const atSetupMain = restoredRulesAtSetupMain().find(
         (rule) => rule.description === description,
@@ -82,6 +87,7 @@ describe("Karabiner rules", () => {
       expect(JSON.stringify(carried?.manipulators)).toBe(
         JSON.stringify(atSetupMain?.manipulators),
       );
+      expect(carried?.enabled).toBe(atSetupMain?.enabled);
     },
   );
 });

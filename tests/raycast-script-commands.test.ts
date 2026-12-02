@@ -89,9 +89,11 @@ describe("Raycast script commands", () => {
   test("the folder holds the 12 HyperFlow slot scripts and the 4 other scripts, all executable", () => {
     const scripts = scriptsInFolder();
     expect(scripts).toEqual(
-      [...slotScriptsInFolder(), ...otherScripts].toSorted(),
+      [
+        ...expectedSlots.map((slot) => `hyperflow-${slot.toLowerCase()}.sh`),
+        ...otherScripts,
+      ].toSorted(),
     );
-    expect(scripts).toHaveLength(16);
     const notExecutable = scripts.filter(
       (name) =>
         (statSync(join(scriptFolder, name)).mode & ownerExecuteBit) === 0,

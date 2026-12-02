@@ -1,9 +1,3 @@
 #!/usr/bin/env bash
-# HyperFlow CLI Entry Point
-
-# Find HyperFlow root
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-HYPERFLOW_BIN="$SCRIPT_DIR/../apps/hyperflow/hyperflow.sh"
-
-# Execute HyperFlow
-exec "$HYPERFLOW_BIN" "$@"
+# HyperFlow compatibility entry: hyperflow <slot> runs the hyperflow repository's slot focus command.
+exec "$HOME/code/hyperflow/bin/hyperflow" slot focus "$@"

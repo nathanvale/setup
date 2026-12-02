@@ -250,7 +250,15 @@ exit 0
   return { binDir };
 }
 
-const installRunSystemCommands = ["dirname", "env", "mkdir"] as const;
+const installRunSystemCommands = [
+  "basename",
+  "chmod",
+  "dirname",
+  "env",
+  "mkdir",
+  "sleep",
+  "tr",
+] as const;
 
 export function makeSystemCommandBin(
   root: string,

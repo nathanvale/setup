@@ -280,6 +280,27 @@ describe("HyperFlow app repository install", () => {
     }
   });
 
+  test("the HyperFlow test PATH carries every command the install stubs run, so the mise stub files each agent CLI under its slug", () => {
+    const root = testFolder("install-app-repos-stub-commands-");
+    try {
+      const { env } = makeHyperflowHome(root, "absent");
+
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+
+      expect(installed.exitCode).toBe(0);
+      expect(readdirSync(join(root, "fake-mise-installs")).toSorted()).toEqual([
+        "aqua-anthropics-claude-code",
+        "aqua-google-antigravity-antigravity-cli",
+        "aqua-openai-codex",
+      ]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a failed bun install reports the failure by name and leaves no ~/code/hyperflow or staging folder", () => {
     const root = testFolder("install-app-repos-failed-");
     try {

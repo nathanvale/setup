@@ -40,6 +40,11 @@
         "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/.claude/hooks/git/git-safety.ts\"",
         "CLAUDE_GIT_SAFETY_MODE=narrow bun run \"$HOME/code/setup/bin/git-safety/git-safety.ts\""
       ]
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "Bash",
+      "command": "[ -r \"$HOME/.config/mise/bootstrap.sh\" ] && . \"$HOME/.config/mise/bootstrap.sh\"; \"$HOME/code/setup/bin/fallow-gate/fallow-gate.sh\""
     }
   ]
 }

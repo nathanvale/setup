@@ -46,6 +46,7 @@ bin/test/atuin-agent-history-test.sh
 python3 bin/test/test_model_selection_preflight.py
 bin/test/symlinks-manage-test.sh
 bin/test/symlinks-real-directory-test.sh
+bin/test/fallow-gate-test.sh
 ```
 
 `symlinks-real-directory-test.sh` copies the public symlink manager into

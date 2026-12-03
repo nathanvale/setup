@@ -20,6 +20,8 @@ setDefaultTimeout(30_000);
 const repoRoot = join(import.meta.dir, "..");
 const ownedGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
+const ownedCodexFallowGateCommand =
+  '[ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
 const previousBareBunGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow bun run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
 const oldGitSafetyCommand =
@@ -124,7 +126,10 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
               {
                 destination: "~/.codex/hooks.json",
                 status: "different",
-                driftedHooks: [`PreToolUse: ${ownedGitSafetyCommand}`],
+                driftedHooks: [
+                  `PreToolUse: ${ownedGitSafetyCommand}`,
+                  `PreToolUse: ${ownedCodexFallowGateCommand}`,
+                ],
               },
               {
                 destination: "~/.gemini/config/hooks.json",
@@ -229,7 +234,10 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;
     for (const spec of loaded.specs) {
-      const preTool = spec.hooks.find((hook) => hook.event === "PreToolUse");
+      const preTool = spec.hooks.find(
+        (hook) =>
+          hook.event === "PreToolUse" && hook.command === ownedGitSafetyCommand,
+      );
       expect(preTool?.command).toBe(ownedGitSafetyCommand);
       expect(preTool?.replaces).toContain(previousBareBunGitSafetyCommand);
     }

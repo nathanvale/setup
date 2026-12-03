@@ -22,6 +22,10 @@ One of the named intermediate filesystem states at which a migration ledger acti
 
 The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
 
+## Fallow gate
+
+The `PreToolUse` hook script carried at `bin/fallow-gate/fallow-gate.sh` and wired as an Owned hook in `owned-key/claude-settings.json` and `owned-key/codex-hooks.json`. Before `git commit` or `git push`, each harness sources `$HOME/.config/mise/bootstrap.sh` so `node` is on `PATH` and runs the gate; `verdict fail` from `fallow audit` (including merge-in-progress audits against the default branch) exits 2 to block the command.
+
 ## Fingerprint
 
 A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. For each entry it records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (matched on both the original path and the resolved path) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. All other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in options rather than defaults.

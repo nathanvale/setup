@@ -21,7 +21,7 @@
     {
       "event": "PreToolUse",
       "matcher": "Bash",
-      "command": "[ -r \"$HOME/.config/mise/bootstrap.sh\" ] && . \"$HOME/.config/mise/bootstrap.sh\"; cd \"./$(git rev-parse --show-cdup 2>/dev/null)\" && \"$HOME/code/setup/bin/fallow-gate/fallow-gate.sh\""
+      "command": "PATH=\"/opt/homebrew/bin:/usr/local/bin:$PATH\"; [ -r \"$HOME/.config/mise/bootstrap.sh\" ] && . \"$HOME/.config/mise/bootstrap.sh\"; cd \"./$(git rev-parse --show-cdup 2>/dev/null)\" && \"$HOME/code/setup/bin/fallow-gate/fallow-gate.sh\""
     }
   ]
 }

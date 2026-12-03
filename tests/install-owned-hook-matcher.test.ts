@@ -5,6 +5,7 @@ import { runSetupCli } from "./support/install-fixture.ts";
 import {
   countHookCommand,
   makeOwnedKeyFixtureEnv,
+  ownedCodexFallowGateCommand,
   readJsonObject,
   runWithoutMutation,
 } from "./support/owned-key-fixture.ts";
@@ -20,8 +21,6 @@ setDefaultTimeout(30_000);
 const repoRoot = join(import.meta.dir, "..");
 const ownedGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
-const ownedCodexFallowGateCommand =
-  '[ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
 const previousBareBunGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow bun run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
 const oldGitSafetyCommand =

@@ -14,6 +14,10 @@ export const ownedDiskHygieneCommand =
   'bash "$HOME/code/setup/bin/system/disk_hygiene.sh" --hook';
 export const oldDotfilesDiskHygieneCommand =
   'bash "$HOME/code/dotfiles/bin/system/disk_hygiene.sh" --hook';
+export const ownedClaudeFallowGateCommand =
+  'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; [ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
+export const ownedCodexFallowGateCommand =
+  'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; [ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
 export const herdrHookCommand = 'bash "$HOME/.local/bin/herdr-agent-state.sh"';
 export const codexPreToolCommand = 'bash "$HOME/.local/bin/codex-pre-tool.sh"';
 

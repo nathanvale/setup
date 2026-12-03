@@ -13,6 +13,8 @@ import { runSetupCli } from "./support/install-fixture.ts";
 import {
   countHookCommand,
   makeOwnedKeyFixtureEnv,
+  ownedClaudeFallowGateCommand,
+  ownedCodexFallowGateCommand,
   readJsonObject,
   runWithoutMutation,
 } from "./support/owned-key-fixture.ts";
@@ -21,10 +23,6 @@ import { testFolder } from "./support/test-folder.ts";
 setDefaultTimeout(30_000);
 
 const repoRoot = join(import.meta.dir, "..");
-const expectedClaudeFallowGateCommand =
-  '[ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
-const expectedCodexFallowGateCommand =
-  '[ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
 const oldClaudeFallowGateCommand = '"$HOME"/.claude/hooks/fallow-gate.sh';
 const oldCodexFallowGateCommand =
   'cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME"/.codex/hooks/fallow-gate.sh';
@@ -85,9 +83,7 @@ const ownedKeyStateCases: readonly HarnessStateCase[] = [
         PreToolUse: [
           {
             matcher: "Bash",
-            hooks: [
-              { type: "command", command: expectedClaudeFallowGateCommand },
-            ],
+            hooks: [{ type: "command", command: ownedClaudeFallowGateCommand }],
           },
         ],
       },
@@ -97,9 +93,7 @@ const ownedKeyStateCases: readonly HarnessStateCase[] = [
         PreToolUse: [
           {
             matcher: "Bash",
-            hooks: [
-              { type: "command", command: expectedCodexFallowGateCommand },
-            ],
+            hooks: [{ type: "command", command: ownedCodexFallowGateCommand }],
           },
         ],
       },
@@ -166,6 +160,10 @@ function createFixtureGitRepoWithStubFallow(root: string): {
     fallowStubPath,
     [
       "#!/usr/bin/env node",
+      'if (process.env.STUB_MISE_NODE_USED !== "1") {',
+      '  process.stderr.write("env: node: No such file or directory\\n");',
+      "  process.exit(127);",
+      "}",
       "const args = process.argv.slice(2);",
       'if (args.includes("--version")) {',
       '  process.stdout.write("fallow 3.43.2\\n");',
@@ -182,11 +180,20 @@ function createFixtureGitRepoWithStubFallow(root: string): {
   return { repoDir, nestedDir };
 }
 
-function setupStubMiseBootstrap(home: string): { readonly shimsDir: string } {
+function setupStubMiseBootstrap(
+  home: string,
+  root: string,
+): { readonly shimsDir: string; readonly homebrewBinDir: string } {
   const realNode = Bun.which("node");
   if (realNode === null) {
     throw new Error("node must be available on PATH to run this test.");
   }
+  const homebrewBinDir = join(root, "fake-homebrew", "bin");
+  mkdirSync(homebrewBinDir, { recursive: true });
+  const miseStubPath = join(homebrewBinDir, "mise");
+  writeFileSync(miseStubPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  chmodSync(miseStubPath, 0o755);
+
   const shimsDir = join(home, ".local", "share", "mise", "shims");
   mkdirSync(shimsDir, { recursive: true });
 
@@ -199,6 +206,7 @@ function setupStubMiseBootstrap(home: string): { readonly shimsDir: string } {
       '  echo "No version is set for shim: node" >&2',
       "  exit 1",
       "fi",
+      "export STUB_MISE_NODE_USED=1",
       `exec "${realNode}" "$@"`,
       "",
     ].join("\n"),
@@ -215,15 +223,17 @@ function setupStubMiseBootstrap(home: string): { readonly shimsDir: string } {
   writeFileSync(
     join(miseConfigDir, "bootstrap.sh"),
     [
-      'MISE_GLOBAL_CONFIG_FILE="$HOME/.dotfiles_state/toolchain/current/config.toml"',
-      'PATH="$HOME/.local/share/mise/shims:$PATH"',
-      "export MISE_GLOBAL_CONFIG_FILE PATH",
+      "if command -v mise >/dev/null 2>&1; then",
+      '  MISE_GLOBAL_CONFIG_FILE="$HOME/.dotfiles_state/toolchain/current/config.toml"',
+      '  PATH="$HOME/.local/share/mise/shims:$PATH"',
+      "  export MISE_GLOBAL_CONFIG_FILE PATH",
+      "fi",
       "",
     ].join("\n"),
     { mode: 0o644 },
   );
 
-  return { shimsDir };
+  return { shimsDir, homebrewBinDir };
 }
 
 describe("fallow-gate owned hook installation and minimal PATH execution", () => {
@@ -266,15 +276,11 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
           countHookCommand(
             claudeDoc,
             "PreToolUse",
-            expectedClaudeFallowGateCommand,
+            ownedClaudeFallowGateCommand,
           ),
         ).toBe(1);
         expect(
-          countHookCommand(
-            codexDoc,
-            "PreToolUse",
-            expectedCodexFallowGateCommand,
-          ),
+          countHookCommand(codexDoc, "PreToolUse", ownedCodexFallowGateCommand),
         ).toBe(1);
         expect(
           findPreToolUseCommand(
@@ -282,14 +288,14 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
             "Bash",
             "bin/fallow-gate/fallow-gate.sh",
           ),
-        ).toBe(expectedClaudeFallowGateCommand);
+        ).toBe(ownedClaudeFallowGateCommand);
         expect(
           findPreToolUseCommand(
             codexDoc,
             "Bash",
             "bin/fallow-gate/fallow-gate.sh",
           ),
-        ).toBe(expectedCodexFallowGateCommand);
+        ).toBe(ownedCodexFallowGateCommand);
         expect(
           countHookCommand(claudeDoc, "PreToolUse", oldClaudeFallowGateCommand),
         ).toBe(stateCase.expectOldClaudeCount);
@@ -360,15 +366,16 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
         "Bash",
         "fallow-gate.sh",
       );
-      expect(claudeCommand).toBe(expectedClaudeFallowGateCommand);
-      expect(codexCommand).toBe(expectedCodexFallowGateCommand);
+      expect(claudeCommand).toBe(ownedClaudeFallowGateCommand);
+      expect(codexCommand).toBe(ownedCodexFallowGateCommand);
       if (claudeCommand === null || codexCommand === null) return;
 
       const { repoDir, nestedDir } = createFixtureGitRepoWithStubFallow(root);
-      const { shimsDir } = setupStubMiseBootstrap(home);
+      const { shimsDir, homebrewBinDir } = setupStubMiseBootstrap(home, root);
 
       const minimalPath = `${join(sep, "usr", "bin")}:${join(sep, "bin")}`;
       const shBin = join(sep, "bin", "sh");
+      const appleSiliconHomebrewBin = join(sep, "opt", "homebrew", "bin");
 
       const claudePayload = JSON.stringify({
         hook_event_name: "PreToolUse",
@@ -383,27 +390,41 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
         cwd: nestedDir,
       });
 
-      const claudeRun = Bun.spawnSync([shBin, "-c", claudeCommand], {
-        cwd: repoDir,
-        env: { HOME: home, PATH: minimalPath, TMPDIR: root },
-        stdin: Buffer.from(claudePayload),
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 15_000,
-      });
+      const claudeRun = Bun.spawnSync(
+        [
+          shBin,
+          "-c",
+          claudeCommand.replace(appleSiliconHomebrewBin, homebrewBinDir),
+        ],
+        {
+          cwd: repoDir,
+          env: { HOME: home, PATH: minimalPath, TMPDIR: root },
+          stdin: Buffer.from(claudePayload),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
       expect(claudeRun.exitCode).toBe(2);
       expect(claudeRun.stderr.toString()).toContain(
         "fallow-gate: blocked by fallow",
       );
 
-      const codexRun = Bun.spawnSync([shBin, "-c", codexCommand], {
-        cwd: nestedDir,
-        env: { HOME: home, PATH: minimalPath, TMPDIR: root },
-        stdin: Buffer.from(codexPayload),
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 15_000,
-      });
+      const codexRun = Bun.spawnSync(
+        [
+          shBin,
+          "-c",
+          codexCommand.replace(appleSiliconHomebrewBin, homebrewBinDir),
+        ],
+        {
+          cwd: nestedDir,
+          env: { HOME: home, PATH: minimalPath, TMPDIR: root },
+          stdin: Buffer.from(codexPayload),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
       expect(codexRun.exitCode).toBe(2);
       expect(codexRun.stderr.toString()).toContain(
         "fallow-gate: blocked by fallow",
@@ -429,6 +450,28 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
       expect(unbootstrappedRun.exitCode).toBe(0);
       expect(unbootstrappedRun.stderr.toString()).toContain(
         "No version is set for shim: node",
+      );
+
+      const commandWithoutHomebrewPath =
+        '[ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
+      const withoutHomebrewRun = Bun.spawnSync(
+        [shBin, "-c", commandWithoutHomebrewPath],
+        {
+          cwd: repoDir,
+          env: {
+            HOME: home,
+            PATH: minimalPath,
+            TMPDIR: root,
+          },
+          stdin: Buffer.from(claudePayload),
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 15_000,
+        },
+      );
+      expect(withoutHomebrewRun.exitCode).toBe(0);
+      expect(withoutHomebrewRun.stderr.toString()).toContain(
+        "env: node: No such file or directory",
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

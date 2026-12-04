@@ -2,7 +2,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isMissingFsError, isStrictlyInside } from "./ledger-io.ts";
 
-export type BackupRootResolution =
+type BackupRootResolution =
   | {
       readonly ok: true;
       readonly backupsRoot: string;

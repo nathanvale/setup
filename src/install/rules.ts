@@ -6,7 +6,7 @@ export type CheckItemStatus = "in-place" | "missing" | "different" | "linked";
 
 export type SeedCheckStatus = "present" | "missing" | "linked";
 
-export type SeedInstallStatus = "created" | "present";
+type SeedInstallStatus = "created" | "present";
 
 export type InstallItemStatus =
   | "created"
@@ -51,7 +51,7 @@ export type CheckItemResult = {
   readonly status: CheckItemStatus;
 };
 
-export type PointerCheckStatus = CheckItemStatus | "missing-target";
+type PointerCheckStatus = CheckItemStatus | "missing-target";
 
 export type PointerCheckResult = {
   readonly harness: HarnessName;

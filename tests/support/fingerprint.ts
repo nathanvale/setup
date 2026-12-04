@@ -8,9 +8,9 @@ import {
   secretPathPattern,
 } from "./fingerprint-capture.ts";
 
-export { captureFingerprint, secretPathPattern, type Fingerprint };
+export { captureFingerprint, secretPathPattern };
 
-export type FingerprintDifferenceField =
+type FingerprintDifferenceField =
   | "entry"
   | "type"
   | "mode"
@@ -23,19 +23,19 @@ export type FingerprintDifferenceField =
   | "mtimeNs"
   | "ctimeNs";
 
-export type FingerprintDifference = {
+type FingerprintDifference = {
   readonly path: string;
   readonly field: FingerprintDifferenceField;
   readonly before: string | null;
   readonly after: string | null;
 };
 
-export type FingerprintComparison = {
+type FingerprintComparison = {
   readonly equal: boolean;
   readonly differences: readonly FingerprintDifference[];
 };
 
-export type FingerprintCompareOptions = {
+type FingerprintCompareOptions = {
   readonly allowScanLogAppend?: string;
   readonly allowLedgerFolder?: string;
   readonly afterRevert?: boolean;

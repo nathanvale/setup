@@ -9,7 +9,6 @@ export {
   fsErrorCode,
   isMissingFsError,
   type LedgerAction,
-  type LedgerRowState,
   ledgerActions,
   missingEntryState,
   statEntryState,

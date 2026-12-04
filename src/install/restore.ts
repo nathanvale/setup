@@ -18,7 +18,7 @@ import {
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
-export type RestoreCommandOptions = {
+type RestoreCommandOptions = {
   readonly home: string;
   readonly xdgDataHome?: string;
   readonly state: SetupStateAddon;

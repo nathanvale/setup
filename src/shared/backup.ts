@@ -40,9 +40,9 @@ export type BackupCandidate = {
   readonly homeRelativePath: string;
 };
 
-export type BackupProgressStage = "after-planned" | "after-move" | "after-done";
+type BackupProgressStage = "after-planned" | "after-move" | "after-done";
 
-export type BackupProgressEvent = {
+type BackupProgressEvent = {
   readonly stage: BackupProgressStage;
   readonly runDir: string;
   readonly destination: string;
@@ -73,7 +73,7 @@ export type BackupRunResult = {
   readonly files: readonly BackupFileSummary[];
 };
 
-export type DestinationAncestorsCheck =
+type DestinationAncestorsCheck =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
 

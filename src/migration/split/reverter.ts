@@ -56,7 +56,7 @@ function removeEmptyDirIfPresent(dirPath: string): void {
   }
 }
 
-export type RevertProgressEvent = {
+type RevertProgressEvent = {
   readonly phase: "root-after-rename" | "root-reverted" | "row-reverted";
   readonly rowIndex: number;
   readonly action: LedgerRow["action"];

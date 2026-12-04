@@ -12,7 +12,7 @@ export type ShellSourceDirective = {
   readonly guardedTargets: readonly string[];
 };
 
-export type ResolvedShellSource =
+type ResolvedShellSource =
   | { readonly resolved: string; readonly unresolved: false }
   | { readonly resolved: null; readonly unresolved: true };
 

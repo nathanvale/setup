@@ -183,19 +183,31 @@ function checkRepoPathsInLine(
   return missing;
 }
 
+function checkLinesInText(
+  ctx: CommandGuardContext,
+  filePath: string,
+  text: string,
+  checkLine: (
+    ctx: CommandGuardContext,
+    filePath: string,
+    lineNumber: number,
+    line: string,
+  ) => string[],
+): string[] {
+  const missing: string[] = [];
+  const lines = text.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    missing.push(...checkLine(ctx, filePath, index + 1, lines[index] ?? ""));
+  }
+  return missing;
+}
+
 export function checkRepoPathsInText(
   ctx: CommandGuardContext,
   filePath: string,
   text: string,
 ): string[] {
-  const missing: string[] = [];
-  const lines = text.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    missing.push(
-      ...checkRepoPathsInLine(ctx, filePath, index + 1, lines[index] ?? ""),
-    );
-  }
-  return missing;
+  return checkLinesInText(ctx, filePath, text, checkRepoPathsInLine);
 }
 
 function checkVscodeTaskArgs(
@@ -379,14 +391,7 @@ export function checkShellFileText(
   filePath: string,
   text: string,
 ): string[] {
-  const missing: string[] = [];
-  const lines = text.split("\n");
-  for (let index = 0; index < lines.length; index += 1) {
-    missing.push(
-      ...checkShellLine(ctx, filePath, index + 1, lines[index] ?? ""),
-    );
-  }
-  return missing;
+  return checkLinesInText(ctx, filePath, text, checkShellLine);
 }
 
 function isNamedShellFile(relPath: string): boolean {

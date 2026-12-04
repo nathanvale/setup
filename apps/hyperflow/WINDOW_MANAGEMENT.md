@@ -4,7 +4,7 @@ HyperFlow now includes integrated window management using Raycast + Karabiner.
 
 ## Keyboard Shortcuts
 
-**Hyper Key = Ctrl + Option + Command (all held together)**
+Hyper Key = Ctrl + Option + Command (all held together)
 
 ### Window Positioning (Vim-style)
 
@@ -35,7 +35,7 @@ Open Raycast → Extensions → Window Management → Enable
 
 Raycast will prompt for Accessibility permissions on first use.
 
-**System Settings → Privacy & Security → Accessibility → Enable Raycast**
+System Settings → Privacy & Security → Accessibility → Enable Raycast
 
 ### 3. Karabiner Configuration
 
@@ -67,6 +67,7 @@ Try these combinations:
    Accessibility
 
 3. **Test Raycast deeplink manually**:
+
    ```bash
    open 'raycast://extensions/raycast/window-management/left-half'
    ```

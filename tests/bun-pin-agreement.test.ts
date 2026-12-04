@@ -1,28 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  allPinSources,
+  buildMustRefuseCases,
+  type PinFiles,
+  type PinSource,
+  perturbSinglePin,
+  readRepoPinFiles,
+} from "./support/bun-pin-fixtures.ts";
 
-const repoRoot = join(import.meta.dir, "..");
 const exactSemverPattern = /^\d+\.\d+\.\d+$/;
-
-const allPinSources = [
-  "config/mise/source.toml",
-  "config/toolchain/versions.tsv",
-  "mise.toml",
-  "package.json#packageManager",
-  "package.json#devDependencies.@types/bun",
-  ".github/workflows/ci.yml#bun-version",
-] as const;
-
-type PinSource = (typeof allPinSources)[number];
-
-type PinFiles = {
-  readonly miseSourceToml: string;
-  readonly toolchainVersionsTsv: string;
-  readonly rootMiseToml: string;
-  readonly packageJson: string;
-  readonly ciWorkflowYaml: string;
-};
 
 type ParseResult =
   | { readonly ok: true; readonly version: string }
@@ -128,18 +114,36 @@ function parsePackageJsonObject(
   return { ok: true, doc };
 }
 
-function parsePackageManagerBunPin(content: string): ParseResult {
-  const label: PinSource = "package.json#packageManager";
+function parseDevEnginesPackageManagerBunPin(content: string): ParseResult {
+  const label: PinSource = "package.json#devEngines.packageManager.version";
   const parsed = parsePackageJsonObject(content, label);
   if (!parsed.ok) return parsed;
-  const raw: unknown = Reflect.get(parsed.doc, "packageManager");
-  if (typeof raw !== "string" || !raw.startsWith("bun@")) {
+  const devEngines = asObject(Reflect.get(parsed.doc, "devEngines"));
+  const packageManager =
+    devEngines === null
+      ? null
+      : asObject(Reflect.get(devEngines, "packageManager"));
+  if (packageManager === null) {
     return {
       ok: false,
-      reason: `${label}: expected "bun@X.Y.Z", got ${JSON.stringify(raw)}`,
+      reason: `${label}: missing devEngines.packageManager object`,
     };
   }
-  return validateExactSemver(raw.slice("bun@".length), label);
+  const name: unknown = Reflect.get(packageManager, "name");
+  if (name !== "bun") {
+    return {
+      ok: false,
+      reason: `${label}: expected name "bun", got ${JSON.stringify(name)}`,
+    };
+  }
+  const onFail: unknown = Reflect.get(packageManager, "onFail");
+  if (onFail !== "error") {
+    return {
+      ok: false,
+      reason: `${label}: expected onFail "error", got ${JSON.stringify(onFail)}`,
+    };
+  }
+  return validateExactSemver(Reflect.get(packageManager, "version"), label);
 }
 
 function parseTypesBunPin(content: string): ParseResult {
@@ -231,8 +235,8 @@ function checkBunPinAgreement(files: PinFiles): AgreementResult {
       result: parseMiseTomlBunPin(files.rootMiseToml, "mise.toml"),
     },
     {
-      source: "package.json#packageManager",
-      result: parsePackageManagerBunPin(files.packageJson),
+      source: "package.json#devEngines.packageManager.version",
+      result: parseDevEnginesPackageManagerBunPin(files.packageJson),
     },
     {
       source: "package.json#devDependencies.@types/bun",
@@ -276,88 +280,6 @@ function checkBunPinAgreement(files: PinFiles): AgreementResult {
   }
 
   return { ok: true, version: agreedVersion, observations };
-}
-
-function readRepoPinFiles(): PinFiles {
-  return {
-    miseSourceToml: readFileSync(
-      join(repoRoot, "config", "mise", "source.toml"),
-      "utf8",
-    ),
-    toolchainVersionsTsv: readFileSync(
-      join(repoRoot, "config", "toolchain", "versions.tsv"),
-      "utf8",
-    ),
-    rootMiseToml: readFileSync(join(repoRoot, "mise.toml"), "utf8"),
-    packageJson: readFileSync(join(repoRoot, "package.json"), "utf8"),
-    ciWorkflowYaml: readFileSync(
-      join(repoRoot, ".github", "workflows", "ci.yml"),
-      "utf8",
-    ),
-  };
-}
-
-function perturbSinglePin(options: {
-  readonly files: PinFiles;
-  readonly source: PinSource;
-  readonly fromVersion: string;
-  readonly toVersion: string;
-}): PinFiles {
-  const { files, source, fromVersion, toVersion } = options;
-  switch (source) {
-    case "config/mise/source.toml":
-      return {
-        ...files,
-        miseSourceToml: files.miseSourceToml.replace(
-          `bun = "${fromVersion}"`,
-          `bun = "${toVersion}"`,
-        ),
-      };
-    case "config/toolchain/versions.tsv":
-      return {
-        ...files,
-        toolchainVersionsTsv: files.toolchainVersionsTsv.replace(
-          `bun|${fromVersion}|`,
-          `bun|${toVersion}|`,
-        ),
-      };
-    case "mise.toml":
-      return {
-        ...files,
-        rootMiseToml: files.rootMiseToml.replace(
-          `bun = "${fromVersion}"`,
-          `bun = "${toVersion}"`,
-        ),
-      };
-    case "package.json#packageManager":
-      return {
-        ...files,
-        packageJson: files.packageJson.replace(
-          `"packageManager": "bun@${fromVersion}"`,
-          `"packageManager": "bun@${toVersion}"`,
-        ),
-      };
-    case "package.json#devDependencies.@types/bun":
-      return {
-        ...files,
-        packageJson: files.packageJson.replace(
-          `"@types/bun": "${fromVersion}"`,
-          `"@types/bun": "${toVersion}"`,
-        ),
-      };
-    case ".github/workflows/ci.yml#bun-version":
-      return {
-        ...files,
-        ciWorkflowYaml: files.ciWorkflowYaml.replace(
-          `bun-version: ${fromVersion}`,
-          `bun-version: ${toVersion}`,
-        ),
-      };
-    default: {
-      const unhandled: never = source;
-      throw new Error(`Unhandled pin source: ${String(unhandled)}`);
-    }
-  }
 }
 
 describe("declared Bun pin agreement", () => {
@@ -406,74 +328,7 @@ describe("declared Bun pin agreement", () => {
 
   test("must-refuse inputs per syntax form (TOML, TSV, JSON, YAML) are rejected", () => {
     const baseline = readRepoPinFiles();
-
-    const cases: readonly {
-      readonly name: string;
-      readonly mutated: PinFiles;
-      readonly expectedFragment: string;
-    }[] = [
-      {
-        name: "malformed TOML",
-        mutated: { ...baseline, rootMiseToml: '[tools]\nbun = "1.4.5\n' },
-        expectedFragment: "mise.toml: invalid TOML",
-      },
-      {
-        name: "TOML missing bun pin",
-        mutated: { ...baseline, miseSourceToml: '[tools]\nnode = "26.9.0"\n' },
-        expectedFragment: "config/mise/source.toml: expected exact X.Y.Z",
-      },
-      {
-        name: "TSV malformed column count",
-        mutated: { ...baseline, toolchainVersionsTsv: "bun|1.4.5|mise\n" },
-        expectedFragment:
-          "config/toolchain/versions.tsv: expected 5 pipe-delimited columns",
-      },
-      {
-        name: "malformed JSON",
-        mutated: { ...baseline, packageJson: "{" },
-        expectedFragment: "package.json#packageManager: invalid JSON",
-      },
-      {
-        name: "JSON non-bun packageManager",
-        mutated: {
-          ...baseline,
-          packageJson: JSON.stringify({
-            packageManager: "pnpm@10.0.0",
-            devDependencies: { "@types/bun": "1.4.5" },
-          }),
-        },
-        expectedFragment: 'package.json#packageManager: expected "bun@X.Y.Z"',
-      },
-      {
-        name: "JSON range @types/bun",
-        mutated: {
-          ...baseline,
-          packageJson: JSON.stringify({
-            packageManager: "bun@1.4.5",
-            devDependencies: { "@types/bun": "^1.4.5" },
-          }),
-        },
-        expectedFragment:
-          "package.json#devDependencies.@types/bun: expected exact X.Y.Z",
-      },
-      {
-        name: "malformed YAML",
-        mutated: { ...baseline, ciWorkflowYaml: "jobs:\n  check: [unclosed\n" },
-        expectedFragment: ".github/workflows/ci.yml#bun-version: invalid YAML",
-      },
-      {
-        name: "YAML missing setup-bun step",
-        mutated: {
-          ...baseline,
-          ciWorkflowYaml:
-            "jobs:\n  check:\n    steps:\n      - uses: actions/checkout@v4\n",
-        },
-        expectedFragment:
-          ".github/workflows/ci.yml#bun-version: expected exactly 1 oven-sh/setup-bun step",
-      },
-    ];
-
-    for (const testCase of cases) {
+    for (const testCase of buildMustRefuseCases(baseline)) {
       const result = checkBunPinAgreement(testCase.mutated);
       expect(result.ok).toBe(false);
       if (result.ok) continue;

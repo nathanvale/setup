@@ -71,7 +71,7 @@ export const recursiveTextDirs = [
 
 export const flatTextDirs = [".claude/rules", ".claude/agents"] as const;
 
-export type FileReadResult =
+type FileReadResult =
   | {
       readonly status: "loaded";
       readonly realPath: string;

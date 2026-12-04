@@ -25,6 +25,7 @@ code bin/my-tool
 ## Adding Commands
 
 1. Create function with `cmd_` prefix:
+
 ```bash
 cmd_mycommand() {
   local arg="${1:-default}"
@@ -33,6 +34,7 @@ cmd_mycommand() {
 ```
 
 2. Add to router in `main()`:
+
 ```bash
 case "${cmd}" in
   mycommand) cmd_mycommand "$@" ;;
@@ -41,6 +43,7 @@ esac
 ```
 
 3. Document in `cmd_help()`:
+
 ```bash
 ${GREEN}mycommand [arg]${RESET}  Description here
 ```

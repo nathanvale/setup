@@ -11,7 +11,7 @@ import {
   prepareConfigSplit,
 } from "./command-shared.ts";
 
-export type MigrationPlanCommandOptions = {
+type MigrationPlanCommandOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly validatePath: PathValidator;

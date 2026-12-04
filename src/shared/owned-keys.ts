@@ -26,16 +26,16 @@ import {
   writeAtomicFile,
 } from "./pointers.ts";
 
-export type OwnedKeyValidationError = {
+type OwnedKeyValidationError = {
   readonly source: string;
   readonly reason: string;
 };
 
-export type OwnedKeyLoadResult =
+type OwnedKeyLoadResult =
   | { readonly ok: true; readonly specs: readonly OwnedKeyFileSpec[] }
   | { readonly ok: false; readonly errors: readonly OwnedKeyValidationError[] };
 
-export type InvalidSettingsJson = {
+type InvalidSettingsJson = {
   readonly harness: OwnedKeyFileSpec["harness"];
   readonly destination: string;
   readonly reason: string;

@@ -4,10 +4,7 @@ import {
   type AgentCliCheckResult,
   inspectAgentClis,
 } from "../shared/agent-cli-check.ts";
-import {
-  resolveMiseInstallsDir,
-  withMiseScratchEnv,
-} from "../shared/mise-env.ts";
+import { resolveMiseHostDirs, withMiseScratchEnv } from "../shared/mise-env.ts";
 import {
   type AppRepoCheckResult,
   inspectAppRepos,
@@ -141,14 +138,14 @@ async function checkRepoMise(params: {
     return { status: "missing", exitCode: null };
   }
   const misePath = params.misePath;
-  const installsDir = resolveMiseInstallsDir({
+  const { installsDir, pluginsDir } = resolveMiseHostDirs({
     home: params.home,
     ...(params.xdgDataHome === undefined
       ? {}
       : { xdgDataHome: params.xdgDataHome }),
   });
   return withMiseScratchEnv(
-    { prefix: "setup-mise-check-", installsDir },
+    { prefix: "setup-mise-check-", installsDir, pluginsDir },
     async (scratchEnv) => {
       const ran = await runInspectProgram(
         params.programs,

@@ -203,8 +203,9 @@ export async function inspectAgentClis(params: {
 
   const misePath = params.misePath;
   const installsDir = agentClisInstallsDir(params.home);
+  const pluginsDir = join(params.home, ".local", "share", "mise", "plugins");
   return withMiseScratchEnv(
-    { prefix: "setup-agent-clis-check-", installsDir },
+    { prefix: "setup-agent-clis-check-", installsDir, pluginsDir },
     async (scratchEnv) => {
       const miseEnv = agentClisMiseEnv(params.home, scratchEnv);
       const validatedMise = params.validatePath(misePath);

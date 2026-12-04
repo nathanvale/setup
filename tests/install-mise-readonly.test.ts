@@ -1,6 +1,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { resolveMiseHostDirs } from "../src/shared/mise-env.ts";
 import {
   captureFingerprint,
   compareFingerprints,
@@ -109,18 +110,67 @@ function seedLocalAsdfPluginFixture(params: {
     join(configDir, "config.toml"),
     `[tools]\n"asdf:myplug" = "${params.pin}"\n`,
   );
-  writeFileSync(
-    join(pluginBinDir, "list-all"),
-    "#!/bin/sh\nprintf '1.0.0\\n'\n",
-  );
-  writeFileSync(join(pluginBinDir, "download"), "#!/bin/sh\nexit 0\n");
-  writeFileSync(join(pluginBinDir, "install"), "#!/bin/sh\nexit 0\n");
-  writeFileSync(join(toolBinDir, "myplug"), "#!/bin/sh\nexit 0\n");
+  const executables = [
+    [join(pluginBinDir, "list-all"), "#!/bin/sh\nprintf '1.0.0\\n'\n"],
+    [join(pluginBinDir, "download"), "#!/bin/sh\nexit 0\n"],
+    [join(pluginBinDir, "install"), "#!/bin/sh\nexit 0\n"],
+    [join(toolBinDir, "myplug"), "#!/bin/sh\nexit 0\n"],
+  ] as const;
+  for (const [filePath, contents] of executables) {
+    writeFileSync(filePath, contents);
+    chmodSync(filePath, 0o755);
+  }
+}
 
-  chmodSync(join(pluginBinDir, "list-all"), 0o755);
-  chmodSync(join(pluginBinDir, "download"), 0o755);
-  chmodSync(join(pluginBinDir, "install"), 0o755);
-  chmodSync(join(toolBinDir, "myplug"), 0o755);
+type PrecedenceCase = {
+  readonly xdgDataHome: string | undefined;
+  readonly miseDataDir: string | undefined;
+  readonly miseInstallsDir: string | undefined;
+  readonly misePluginsDir: string | undefined;
+};
+
+function expectedMiseHostDirs(home: string, entry: PrecedenceCase) {
+  const base =
+    entry.miseDataDir === "/sandbox/mise-data"
+      ? "/sandbox/mise-data"
+      : entry.xdgDataHome === "/sandbox/xdg-data"
+        ? "/sandbox/xdg-data/mise"
+        : `${home}/.local/share/mise`;
+  return {
+    installsDir:
+      entry.miseInstallsDir === "/sandbox/mise-installs"
+        ? "/sandbox/mise-installs"
+        : `${base}/installs`,
+    pluginsDir:
+      entry.misePluginsDir === "/sandbox/mise-plugins"
+        ? "/sandbox/mise-plugins"
+        : `${base}/plugins`,
+  };
+}
+
+function buildPrecedenceCases(): readonly PrecedenceCase[] {
+  const baseCombos = [
+    undefined,
+    "",
+    "   ",
+    "relative/xdg",
+    "/sandbox/xdg-data",
+  ].flatMap((xdgDataHome) =>
+    [undefined, "   ", "/sandbox/mise-data"].map((miseDataDir) => ({
+      xdgDataHome,
+      miseDataDir,
+    })),
+  );
+  const overrideCombos = [undefined, "   ", "/sandbox/mise-installs"].flatMap(
+    (miseInstallsDir) =>
+      [undefined, "   ", "/sandbox/mise-plugins"].map((misePluginsDir) => ({
+        miseInstallsDir,
+        misePluginsDir,
+      })),
+  );
+  return baseCombos.flatMap((base) =>
+    overrideCombos.map((overrides) => ({ ...base, ...overrides })),
+  );
 }
 
 describe("setup check keeps mise read-only", () => {
@@ -148,7 +198,7 @@ describe("setup check keeps mise read-only", () => {
         const hostMiseData = join(root, "host-mise-data");
         const hostMiseInstalls = join(root, "host-mise-installs");
         const hostMisePlugins = join(root, "host-mise-plugins");
-        for (const dir of [
+        const watchedDirs = [
           home,
           stateHome,
           cacheHome,
@@ -156,7 +206,8 @@ describe("setup check keeps mise read-only", () => {
           hostMiseData,
           hostMiseInstalls,
           hostMisePlugins,
-        ]) {
+        ];
+        for (const dir of watchedDirs) {
           mkdirSync(dir, { recursive: true });
         }
 
@@ -213,34 +264,23 @@ describe("setup check keeps mise read-only", () => {
           ...selected.envOverrides,
         };
 
-        assertDirsUnchanged(
-          [
-            home,
-            stateHome,
-            cacheHome,
-            dataHome,
-            hostMiseData,
-            hostMiseInstalls,
-            hostMisePlugins,
-          ],
-          () => {
-            const checked = runSetupCliInDir(
-              setupRepoRoot,
-              ["check", "--profile", "shell", "--json"],
-              env,
-            );
-            expect(checked.parsed).toMatchObject({
-              result: {
-                data: {
-                  mise: {
-                    status: "in-place",
-                    exitCode: 0,
-                  },
+        assertDirsUnchanged(watchedDirs, () => {
+          const checked = runSetupCliInDir(
+            setupRepoRoot,
+            ["check", "--profile", "shell", "--json"],
+            env,
+          );
+          expect(checked.parsed).toMatchObject({
+            result: {
+              data: {
+                mise: {
+                  status: "in-place",
+                  exitCode: 0,
                 },
               },
-            });
-          },
-        );
+            },
+          });
+        });
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -433,6 +473,21 @@ describe("setup check keeps mise read-only", () => {
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
+    }
+  });
+
+  test("resolveMiseHostDirs follows mise precedence across all env combinations", () => {
+    const home = "/sandbox/home";
+    for (const entry of buildPrecedenceCases()) {
+      const env: Record<string, string | undefined> = {
+        XDG_DATA_HOME: entry.xdgDataHome,
+        MISE_DATA_DIR: entry.miseDataDir,
+        MISE_INSTALLS_DIR: entry.miseInstallsDir,
+        MISE_PLUGINS_DIR: entry.misePluginsDir,
+      };
+      expect(resolveMiseHostDirs({ home, env })).toEqual(
+        expectedMiseHostDirs(home, entry),
+      );
     }
   });
 });

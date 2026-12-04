@@ -1,3 +1,4 @@
+import "agent-gates/package.json" with { type: "json" };
 import { readdirSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import js from "@eslint/js";
@@ -7,13 +8,30 @@ import tseslint from "typescript-eslint";
 import antiSlop from "./config/anti-slop-rules.mjs";
 import payloadRules from "./config/payload-rules.mjs";
 import platformRules from "./config/platform-rules.mjs";
+import { ruleDocsUrl } from "./config/rule-docs.mjs";
 import templateRules from "./config/template-rules.mjs";
+
+const bunBuiltInReaders = [
+  "yaml",
+  "js-yaml",
+  "smol-toml",
+  "@iarna/toml",
+  "toml",
+  "jsonc-parser",
+  "json5",
+  "strip-json-comments",
+];
+const bunBuiltInReaderMessage =
+  "Use Bun's built-in reader: Bun.YAML, Bun.TOML or Bun.JSONC.";
 
 const entrySourceFiles = new Set(["cli.ts", "commands.ts"]);
 
 const noLooseSourceWithSubjects = {
   meta: {
     type: "problem",
+    docs: {
+      url: ruleDocsUrl("no-loose-source-with-subjects"),
+    },
     schema: [],
     messages: {
       looseSource:
@@ -66,6 +84,7 @@ export default tseslint.config(
       "bin/teams/**",
       "bin/test/teams-scraper.test.ts",
       "config/crossnote/**",
+      ".review/**",
     ],
   },
   { linterOptions: { noInlineConfig: true } },
@@ -143,6 +162,27 @@ export default tseslint.config(
       "anti-slop/no-unknown-type-aliases": "error",
       "anti-slop/no-module-mocking": "error",
       "anti-slop/no-reduce-accumulator-copy": "error",
+    },
+  },
+  {
+    files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
+    plugins: { "@typescript-eslint": tseslint.plugin },
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: bunBuiltInReaders.map((name) => ({
+            name,
+            message: bunBuiltInReaderMessage,
+          })),
+          patterns: [
+            {
+              group: bunBuiltInReaders.map((name) => `${name}/*`),
+              message: bunBuiltInReaderMessage,
+            },
+          ],
+        },
+      ],
     },
   },
   {

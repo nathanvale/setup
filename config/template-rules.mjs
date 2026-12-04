@@ -1,3 +1,4 @@
+import { withRuleDocs } from "./rule-docs.mjs";
 const localeNames = new Set(["localeCompare", "Collator"]);
 const folding = new Set(["TemplateLiteral", "BinaryExpression"]);
 const comma = { type: "Literal", value: "," };
@@ -66,7 +67,7 @@ const refusals = {
   decision: {
     problem: "This comment names an accepted decision but cites none.",
     repair:
-      "cite the decision by its id or ruling date right after the words (accepted decision N4a, or Accepted decision (Nathan, 19 November 2026, 12:08 AEDT), or Accepted decision (Command Contract 3 question 4)); if no ruling exists, ",
+      "cite the decision by its id or ruling date right after the words (accepted decision N4a, or Accepted decision (repository owner, 19 November 2026, 12:08 AEDT), or Accepted decision (Command Contract 3 question 4)); if no ruling exists, ",
   },
 };
 const castOwners = new Set([
@@ -139,7 +140,6 @@ function outermost(context, node) {
     constantText(context, node.parent) === undefined
   );
 }
-
 const testFolderOwner = "/tests/support/test-folder.ts";
 const folderCalls = new Set(["tmpdir", "mkdtemp", "mkdtempSync"]);
 const timerPromises = new Set(["node:timers/promises", "timers/promises"]);
@@ -381,7 +381,7 @@ function labelRefusal(source, block, placed) {
 }
 
 export default {
-  rules: {
+  rules: withRuleDocs({
     "no-comments": {
       meta: {
         type: "problem",
@@ -548,5 +548,5 @@ export default {
         };
       },
     },
-  },
+  }),
 };

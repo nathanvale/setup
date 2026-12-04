@@ -2,7 +2,7 @@
 
 A Bun command-line tool on the CLI kernel.
 
-Source packet: `/Users/nathanvale/.local/state/my-agent-dojo/agent-coordination/super-coordinator/research/dotfiles-untangle/PLAN.md`
+Source packet: `~/.local/state/my-agent-dojo/agent-coordination/super-coordinator/research/dotfiles-untangle/PLAN.md`
 
 ```sh
 bun install --frozen-lockfile

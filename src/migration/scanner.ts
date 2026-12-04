@@ -385,7 +385,7 @@ export type CrontabInspection =
   | { readonly readable: true; readonly stdout: string }
   | { readonly readable: false };
 
-export type ScanHomeOptions = {
+type ScanHomeOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly repoRoot: string;

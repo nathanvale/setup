@@ -115,7 +115,7 @@ function executeRealFolderRow(
   };
 }
 
-export type ApplyProgressEvent = {
+type ApplyProgressEvent = {
   readonly phase: "row-started" | "row-done";
   readonly rowIndex: number;
   readonly action: LedgerRow["action"];

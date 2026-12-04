@@ -12,7 +12,7 @@ import {
   runInspectProgram,
 } from "./programs.ts";
 
-export type InstructionRepoInstallStatus = "cloned" | "present" | "skipped";
+type InstructionRepoInstallStatus = "cloned" | "present" | "skipped";
 
 export type InstructionRepoInstallResult = {
   readonly name: string;

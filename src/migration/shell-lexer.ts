@@ -1,9 +1,9 @@
-export type LogicalShellLine = {
+type LogicalShellLine = {
   readonly text: string;
   readonly lineNumber: number;
 };
 
-export type ShellSeparator = ";" | "&&" | "||" | "|" | "&" | null;
+type ShellSeparator = ";" | "&&" | "||" | "|" | "&" | null;
 
 export type ShellSegment = {
   readonly text: string;

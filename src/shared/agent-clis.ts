@@ -39,7 +39,7 @@ export type PinnedToolEntry = {
   readonly version: string;
 };
 
-export type AgentCliPinValidation =
+type AgentCliPinValidation =
   | { readonly ok: true; readonly entries: readonly PinnedToolEntry[] }
   | {
       readonly ok: false;
@@ -47,7 +47,7 @@ export type AgentCliPinValidation =
       readonly reason: string;
     };
 
-export type AgentCliStatePathValidation =
+type AgentCliStatePathValidation =
   | { readonly ok: true }
   | {
       readonly ok: false;

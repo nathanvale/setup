@@ -14,7 +14,7 @@ import {
 } from "../ledger/types.ts";
 import { findReachableSpecial } from "./gates.ts";
 
-export type RevertValidationCause =
+type RevertValidationCause =
   | "DOMAIN_MIGRATION_NO_LEDGER"
   | "DOMAIN_MIGRATION_ALREADY_REVERTED"
   | "DOMAIN_MIGRATION_LEDGER_INVALID"

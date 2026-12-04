@@ -8,7 +8,7 @@ import {
 } from "../ledger/types.ts";
 import type { ConfigSplitPreflight } from "./gates.ts";
 
-export type MixedDirPlan = {
+type MixedDirPlan = {
   readonly rel: string;
   readonly mode: number;
 };

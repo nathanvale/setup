@@ -15,7 +15,7 @@ import {
   validateRootRowConfinement,
 } from "./revert-confinement.ts";
 
-export type RealFolderBoundary =
+type RealFolderBoundary =
   | "before"
   | "staging-aside-dest-absent"
   | "old-aside-dest-absent"
@@ -36,7 +36,7 @@ export type ValidatedConfigSplitRevert = {
   readonly carryPaths: readonly string[];
 };
 
-export type RevertValidationOutcome =
+type RevertValidationOutcome =
   | ValidatedConfigSplitRevert
   | RevertValidationFailure;
 

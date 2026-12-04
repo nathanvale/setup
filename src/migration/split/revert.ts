@@ -18,7 +18,7 @@ import {
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
-export type MigrationRevertRunOptions = {
+type MigrationRevertRunOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly state: SetupStateAddon;

@@ -9,7 +9,7 @@ import { detectMissingTools, formatMissingToolsRepair } from "./preflight.ts";
 import { plannedStepsForProfile, profileOption } from "./rules.ts";
 import { inspectProfileItems } from "./steps.ts";
 
-export type PlanCommandOptions = {
+type PlanCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly xdgDataHome?: string;

@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-export type ScanLogSafetyResult =
+type ScanLogSafetyResult =
   | { readonly ok: true; readonly logPath: string }
   | {
       readonly ok: false;

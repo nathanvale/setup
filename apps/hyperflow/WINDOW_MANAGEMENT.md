@@ -67,6 +67,7 @@ Try these combinations:
    Accessibility
 
 3. **Test Raycast deeplink manually**:
+
    ```bash
    open 'raycast://extensions/raycast/window-management/left-half'
    ```

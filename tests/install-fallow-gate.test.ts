@@ -470,8 +470,8 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
         },
       );
       expect(withoutHomebrewRun.exitCode).toBe(0);
-      expect(withoutHomebrewRun.stderr.toString()).toContain(
-        "env: node: No such file or directory",
+      expect(withoutHomebrewRun.stderr.toString()).toMatch(
+        /env: '?node'?: No such file or directory/,
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

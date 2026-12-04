@@ -5,10 +5,27 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { seedPointerTargets } from "./support/install-fixture.ts";
 import { runSetupCliInDir, setupRepoRoot } from "./support/mise-cli-runner.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
+
+function assertDirsUnchanged(
+  watchedDirs: readonly string[],
+  action: () => void,
+): void {
+  const before = watchedDirs.map((dir) => ({
+    dir,
+    snapshot: captureFingerprint(dir),
+  }));
+  action();
+  for (const entry of before) {
+    expect(
+      compareFingerprints(entry.snapshot, captureFingerprint(entry.dir)).equal,
+    ).toBe(true);
+  }
+}
 
 const writingMiseStub = `#!/bin/sh
 data_dir="\${MISE_DATA_DIR:-\${XDG_DATA_HOME:-\${HOME}/.local/share}/mise}"
@@ -111,40 +128,26 @@ describe("setup check keeps mise read-only", () => {
             : {}),
         };
 
-        const watchedDirs = [
-          home,
-          stateHome,
-          cacheHome,
-          dataHome,
-          customMiseData,
-        ];
-        const before = watchedDirs.map((dir) => ({
-          dir,
-          snapshot: captureFingerprint(dir),
-        }));
-
-        const checked = runSetupCliInDir(
-          setupRepoRoot,
-          ["check", "--profile", "shell", "--json"],
-          env,
-        );
-
-        expect(checked.parsed).toMatchObject({
-          result: {
-            data: {
-              mise: {
-                status: "in-place",
-                exitCode: 0,
+        assertDirsUnchanged(
+          [home, stateHome, cacheHome, dataHome, customMiseData],
+          () => {
+            const checked = runSetupCliInDir(
+              setupRepoRoot,
+              ["check", "--profile", "shell", "--json"],
+              env,
+            );
+            expect(checked.parsed).toMatchObject({
+              result: {
+                data: {
+                  mise: {
+                    status: "in-place",
+                    exitCode: 0,
+                  },
+                },
               },
-            },
+            });
           },
-        });
-        for (const entry of before) {
-          expect(
-            compareFingerprints(entry.snapshot, captureFingerprint(entry.dir))
-              .equal,
-          ).toBe(true);
-        }
+        );
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -183,40 +186,38 @@ describe("setup check keeps mise read-only", () => {
           hostMiseCache,
           hostMiseShims,
           binDir,
-          join(home, "code", "agent-home"),
-          join(home, "code", "wiki-personal"),
         ]) {
           mkdirSync(dir, { recursive: true });
         }
-        writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
-        writeFileSync(
-          join(home, "code", "wiki-personal", "startup.md"),
-          "# ok\n",
-        );
+        seedPointerTargets(home);
         writeFileSync(join(binDir, "mise"), writingMiseStub);
         chmodSync(join(binDir, "mise"), 0o755);
 
+        const layoutOverrides: Readonly<
+          Record<(typeof layouts)[number], Readonly<Record<string, string>>>
+        > = {
+          "home-only": {},
+          "xdg-data-home": { XDG_DATA_HOME: dataHome },
+          "mise-data-dir": {
+            XDG_DATA_HOME: dataHome,
+            MISE_DATA_DIR: hostMiseData,
+          },
+          "mise-installs-and-host-overrides": {
+            XDG_DATA_HOME: dataHome,
+            MISE_DATA_DIR: hostMiseData,
+            MISE_INSTALLS_DIR: hostMiseInstalls,
+            MISE_STATE_DIR: hostMiseState,
+            MISE_CACHE_DIR: hostMiseCache,
+            MISE_SHIMS_DIR: hostMiseShims,
+          },
+        };
         const env: Record<string, string> = {
           HOME: home,
           XDG_STATE_HOME: stateHome,
           XDG_CACHE_HOME: cacheHome,
           PATH: `${binDir}:/usr/bin:/bin`,
+          ...layoutOverrides[layout],
         };
-        if (layout !== "home-only") {
-          env.XDG_DATA_HOME = dataHome;
-        }
-        if (
-          layout === "mise-data-dir" ||
-          layout === "mise-installs-and-host-overrides"
-        ) {
-          env.MISE_DATA_DIR = hostMiseData;
-        }
-        if (layout === "mise-installs-and-host-overrides") {
-          env.MISE_INSTALLS_DIR = hostMiseInstalls;
-          env.MISE_STATE_DIR = hostMiseState;
-          env.MISE_CACHE_DIR = hostMiseCache;
-          env.MISE_SHIMS_DIR = hostMiseShims;
-        }
 
         const installed = runSetupCliInDir(
           setupRepoRoot,
@@ -225,63 +226,55 @@ describe("setup check keeps mise read-only", () => {
         );
         expect(installed.exitCode).toBe(0);
 
-        const watchedDirs = [
-          home,
-          stateHome,
-          cacheHome,
-          dataHome,
-          hostMiseData,
-          hostMiseInstalls,
-          hostMiseState,
-          hostMiseCache,
-          hostMiseShims,
-        ];
-        const beforeFingerprints = watchedDirs.map((dir) => ({
-          dir,
-          snapshot: captureFingerprint(dir),
-        }));
-
-        const checked = runSetupCliInDir(
-          setupRepoRoot,
-          ["check", "--profile", "shell", "--json"],
-          env,
-        );
-        expect(checked.exitCode).toBe(0);
-        expect(checked.parsed).toMatchObject({
-          result: {
-            causeCode: "SUCCESS_UNCHANGED",
-            data: {
-              mise: { status: "in-place", exitCode: 0 },
-              agentClis: [
-                {
-                  tool: "aqua:anthropics/claude-code",
-                  expectedVersion: "2.1.332",
-                  installedVersion: "2.1.332",
-                  status: "in-place",
+        assertDirsUnchanged(
+          [
+            home,
+            stateHome,
+            cacheHome,
+            dataHome,
+            hostMiseData,
+            hostMiseInstalls,
+            hostMiseState,
+            hostMiseCache,
+            hostMiseShims,
+          ],
+          () => {
+            const checked = runSetupCliInDir(
+              setupRepoRoot,
+              ["check", "--profile", "shell", "--json"],
+              env,
+            );
+            expect(checked.exitCode).toBe(0);
+            expect(checked.parsed).toMatchObject({
+              result: {
+                causeCode: "SUCCESS_UNCHANGED",
+                data: {
+                  mise: { status: "in-place", exitCode: 0 },
+                  agentClis: [
+                    {
+                      tool: "aqua:anthropics/claude-code",
+                      expectedVersion: "2.1.332",
+                      installedVersion: "2.1.332",
+                      status: "in-place",
+                    },
+                    {
+                      tool: "aqua:openai/codex",
+                      expectedVersion: "0.172.0",
+                      installedVersion: "0.172.0",
+                      status: "in-place",
+                    },
+                    {
+                      tool: "aqua:google-antigravity/antigravity-cli",
+                      expectedVersion: "1.5.17",
+                      installedVersion: "1.5.17",
+                      status: "in-place",
+                    },
+                  ],
                 },
-                {
-                  tool: "aqua:openai/codex",
-                  expectedVersion: "0.172.0",
-                  installedVersion: "0.172.0",
-                  status: "in-place",
-                },
-                {
-                  tool: "aqua:google-antigravity/antigravity-cli",
-                  expectedVersion: "1.5.17",
-                  installedVersion: "1.5.17",
-                  status: "in-place",
-                },
-              ],
-            },
+              },
+            });
           },
-        });
-
-        for (const entry of beforeFingerprints) {
-          expect(
-            compareFingerprints(entry.snapshot, captureFingerprint(entry.dir))
-              .equal,
-          ).toBe(true);
-        }
+        );
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

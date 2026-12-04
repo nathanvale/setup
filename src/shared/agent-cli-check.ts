@@ -5,6 +5,7 @@ import {
   type AgentCliToolSpec,
   agentCliLinkPath,
   agentClisConfigPath,
+  agentClisInstallsDir,
   agentClisMiseEnv,
   agentCliTools,
   type PinnedToolEntry,
@@ -201,7 +202,7 @@ export async function inspectAgentClis(params: {
   }
 
   const misePath = params.misePath;
-  const installsDir = join(params.home, ".local", "share", "mise", "installs");
+  const installsDir = agentClisInstallsDir(params.home);
   return withMiseScratchEnv(
     { prefix: "setup-agent-clis-check-", installsDir },
     async (scratchEnv) => {

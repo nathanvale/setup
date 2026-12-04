@@ -140,6 +140,10 @@ export function validateAgentCliStatePaths(
   return { ok: true };
 }
 
+export function agentClisInstallsDir(home: string): string {
+  return join(home, ".local", "share", "mise", "installs");
+}
+
 export function agentClisMiseEnv(
   home: string,
   extra?: Readonly<Record<string, string>>,
@@ -148,7 +152,7 @@ export function agentClisMiseEnv(
   return {
     MISE_GLOBAL_CONFIG_FILE: agentClisConfigPath(home),
     MISE_DATA_DIR: dataDir,
-    MISE_INSTALLS_DIR: join(dataDir, "installs"),
+    MISE_INSTALLS_DIR: agentClisInstallsDir(home),
     MISE_SHIMS_DIR: join(dataDir, "shims"),
     ...extra,
   };

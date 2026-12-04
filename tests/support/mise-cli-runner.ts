@@ -25,13 +25,17 @@ export function runSetupCliInDir(
   readonly stderr: string;
   readonly parsed: unknown;
 } {
+  const spawnEnv: Record<string, string | undefined> = {
+    ...withoutMiseEnv(process.env),
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+    ...env,
+  };
+  if (!Object.hasOwn(env, "XDG_DATA_HOME")) {
+    delete spawnEnv.XDG_DATA_HOME;
+  }
   const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
     cwd,
-    env: {
-      ...withoutMiseEnv(process.env),
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
+    env: spawnEnv,
     stdout: "pipe",
     stderr: "pipe",
     timeout: 20_000,

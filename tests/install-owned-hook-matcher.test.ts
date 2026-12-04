@@ -5,6 +5,7 @@ import { runSetupCli } from "./support/install-fixture.ts";
 import {
   countHookCommand,
   makeOwnedKeyFixtureEnv,
+  ownedCodexFallowGateCommand,
   readJsonObject,
   runWithoutMutation,
 } from "./support/owned-key-fixture.ts";
@@ -124,7 +125,10 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
               {
                 destination: "~/.codex/hooks.json",
                 status: "different",
-                driftedHooks: [`PreToolUse: ${ownedGitSafetyCommand}`],
+                driftedHooks: [
+                  `PreToolUse: ${ownedGitSafetyCommand}`,
+                  `PreToolUse: ${ownedCodexFallowGateCommand}`,
+                ],
               },
               {
                 destination: "~/.gemini/config/hooks.json",
@@ -229,7 +233,10 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;
     for (const spec of loaded.specs) {
-      const preTool = spec.hooks.find((hook) => hook.event === "PreToolUse");
+      const preTool = spec.hooks.find(
+        (hook) =>
+          hook.event === "PreToolUse" && hook.command === ownedGitSafetyCommand,
+      );
       expect(preTool?.command).toBe(ownedGitSafetyCommand);
       expect(preTool?.replaces).toContain(previousBareBunGitSafetyCommand);
     }

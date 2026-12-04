@@ -91,7 +91,162 @@ esac
 exit 0
 `;
 
+function seedLocalAsdfPluginFixture(params: {
+  readonly home: string;
+  readonly installsDir: string;
+  readonly pluginsDir: string;
+  readonly pin: string;
+}): void {
+  const configDir = join(params.home, ".config", "mise");
+  const pluginBinDir = join(params.pluginsDir, "asdf-myplug", "bin");
+  const toolBinDir = join(params.installsDir, "asdf-myplug", "1.0.0", "bin");
+  mkdirSync(configDir, { recursive: true });
+  mkdirSync(pluginBinDir, { recursive: true });
+  mkdirSync(join(params.installsDir, "bun", "1.4.5"), { recursive: true });
+  mkdirSync(toolBinDir, { recursive: true });
+
+  writeFileSync(
+    join(configDir, "config.toml"),
+    `[tools]\n"asdf:myplug" = "${params.pin}"\n`,
+  );
+  writeFileSync(
+    join(pluginBinDir, "list-all"),
+    "#!/bin/sh\nprintf '1.0.0\\n'\n",
+  );
+  writeFileSync(join(pluginBinDir, "download"), "#!/bin/sh\nexit 0\n");
+  writeFileSync(join(pluginBinDir, "install"), "#!/bin/sh\nexit 0\n");
+  writeFileSync(join(toolBinDir, "myplug"), "#!/bin/sh\nexit 0\n");
+
+  chmodSync(join(pluginBinDir, "list-all"), 0o755);
+  chmodSync(join(pluginBinDir, "download"), 0o755);
+  chmodSync(join(pluginBinDir, "install"), 0o755);
+  chmodSync(join(toolBinDir, "myplug"), 0o755);
+}
+
 describe("setup check keeps mise read-only", () => {
+  test("check with real mise finds a fuzzy-pinned local asdf plugin tool across host layouts without writing to data, state, or plugins", () => {
+    const realMise = Bun.which("mise");
+    if (realMise === null) {
+      return;
+    }
+    const cases = [
+      { layout: "home-default", pin: "1" },
+      { layout: "xdg-data-home", pin: "1" },
+      { layout: "xdg-data-home", pin: "1.0" },
+      { layout: "xdg-data-home", pin: "latest" },
+      { layout: "mise-data-dir", pin: "1" },
+      { layout: "mise-plugins-dir", pin: "1" },
+    ] as const;
+
+    for (const entry of cases) {
+      const root = testFolder(`real-mise-plugin-${entry.layout}-${entry.pin}-`);
+      try {
+        const home = join(root, "home");
+        const stateHome = join(root, "state");
+        const cacheHome = join(root, "cache");
+        const dataHome = join(root, "data");
+        const hostMiseData = join(root, "host-mise-data");
+        const hostMiseInstalls = join(root, "host-mise-installs");
+        const hostMisePlugins = join(root, "host-mise-plugins");
+        for (const dir of [
+          home,
+          stateHome,
+          cacheHome,
+          dataHome,
+          hostMiseData,
+          hostMiseInstalls,
+          hostMisePlugins,
+        ]) {
+          mkdirSync(dir, { recursive: true });
+        }
+
+        const layoutConfig: Record<
+          (typeof cases)[number]["layout"],
+          {
+            readonly installsDir: string;
+            readonly pluginsDir: string;
+            readonly envOverrides: Readonly<Record<string, string>>;
+          }
+        > = {
+          "home-default": {
+            installsDir: join(home, ".local", "share", "mise", "installs"),
+            pluginsDir: join(home, ".local", "share", "mise", "plugins"),
+            envOverrides: {},
+          },
+          "xdg-data-home": {
+            installsDir: join(dataHome, "mise", "installs"),
+            pluginsDir: join(dataHome, "mise", "plugins"),
+            envOverrides: { XDG_DATA_HOME: dataHome },
+          },
+          "mise-data-dir": {
+            installsDir: join(hostMiseData, "installs"),
+            pluginsDir: join(hostMiseData, "plugins"),
+            envOverrides: {
+              XDG_DATA_HOME: dataHome,
+              MISE_DATA_DIR: hostMiseData,
+            },
+          },
+          "mise-plugins-dir": {
+            installsDir: hostMiseInstalls,
+            pluginsDir: hostMisePlugins,
+            envOverrides: {
+              XDG_DATA_HOME: dataHome,
+              MISE_DATA_DIR: hostMiseData,
+              MISE_INSTALLS_DIR: hostMiseInstalls,
+              MISE_PLUGINS_DIR: hostMisePlugins,
+            },
+          },
+        };
+        const selected = layoutConfig[entry.layout];
+        seedLocalAsdfPluginFixture({
+          home,
+          installsDir: selected.installsDir,
+          pluginsDir: selected.pluginsDir,
+          pin: entry.pin,
+        });
+
+        const env: Record<string, string> = {
+          HOME: home,
+          XDG_STATE_HOME: stateHome,
+          XDG_CACHE_HOME: cacheHome,
+          PATH: `${dirname(realMise)}:/usr/bin:/bin`,
+          ...selected.envOverrides,
+        };
+
+        assertDirsUnchanged(
+          [
+            home,
+            stateHome,
+            cacheHome,
+            dataHome,
+            hostMiseData,
+            hostMiseInstalls,
+            hostMisePlugins,
+          ],
+          () => {
+            const checked = runSetupCliInDir(
+              setupRepoRoot,
+              ["check", "--profile", "shell", "--json"],
+              env,
+            );
+            expect(checked.parsed).toMatchObject({
+              result: {
+                data: {
+                  mise: {
+                    status: "in-place",
+                    exitCode: 0,
+                  },
+                },
+              },
+            });
+          },
+        );
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+  });
+
   test("check with real mise finds installed tools without writing to HOME, XDG, or MISE_DATA_DIR", () => {
     const realMise = Bun.which("mise");
     if (realMise === null) {

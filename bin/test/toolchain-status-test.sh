@@ -43,7 +43,7 @@ assert_contains() { grep -Fq -- "$2" <<<"$1" || fail "$3 (missing [$2])"; pass "
 cat >"$ORACLE" <<'EOF'
 # tool|version|selected_owner|qualification|fixture_observed_owner
 node|26.9.0|mise|source_declared|mise
-bun|1.4.4|mise|source_declared|mise
+bun|1.4.5|mise|source_declared|mise
 python|3.11.9|mise|source_declared|mise
 greptile|3.8.0|mise|source_declared|mise
 qmd|2.9.0|mise|source_declared|mise

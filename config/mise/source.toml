@@ -1,7 +1,7 @@
 # Personal defaults. This tracked source is inert until `toolchain update --apply`.
 [tools]
 node = "26.9.0"
-bun = "1.4.4"
+bun = "1.4.5"
 python = "3.11.9"
 "npm:greptile" = "3.8.0"
 "npm:@tobilu/qmd" = "2.9.0"

@@ -9,7 +9,7 @@
 # `source_declared` means configuration exists but clean-machine qualification
 # has not happened. It never proves exact reconstruction.
 node|26.9.0|mise|source_declared|-
-bun|1.4.4|mise|source_declared|-
+bun|1.4.5|mise|source_declared|-
 python|3.11.9|mise|source_declared|-
 greptile|3.8.0|mise|source_declared|-
 qmd|2.9.0|mise|source_declared|-

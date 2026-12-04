@@ -259,7 +259,7 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
         "mise",
         "installs",
         "bun",
-        "1.4.4",
+        "1.4.5",
         "bin",
       );
       mkdirSync(miseBunBinDir, { recursive: true });

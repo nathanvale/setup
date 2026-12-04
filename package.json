@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "scripts": {
     "start": "bun run src/cli.ts",
     "check": "bun run check:bundles && bun run lint && bun run format:check && bun run typecheck && bun run test && bun run --silent quality:fallow",
@@ -27,7 +27,7 @@
     "@biomejs/biome": "2.6.7",
     "@changesets/cli": "3.0.3",
     "@changesets/read": "1.0.1",
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.4.5",
     "fallow": "3.43.2",
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "@typescript/native": "npm:typescript@7.1.0-beta",

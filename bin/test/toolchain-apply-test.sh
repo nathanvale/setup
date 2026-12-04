@@ -63,7 +63,7 @@ assert_process_group_gone() {
 # Column 11: independently wrong npm control for Node 26.9.1.
 cat >"$ORACLE" <<'EOF'
 node|26.9.0|26.9.1|26.9.2|26.9.3|26.9.4|26.9.5|26.9.6|26.9.7|26.9.0|26.9.1
-bun|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.4|1.4.3|1.4.4
+bun|1.4.5|1.4.5|1.4.5|1.4.5|1.4.5|1.4.5|1.4.5|1.4.5|1.4.3|1.4.5
 python|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9|3.11.9
 greptile|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0|3.8.0
 qmd|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0|2.9.0
@@ -665,8 +665,8 @@ export MISE_TEST_ORACLE_COLUMN=2
 # the current revision before publishing the updated pin.
 rollback_dir="$TEST_ROOT/rollback-baseline-revision"
 mkdir "$rollback_dir"
-sed 's/bun = "1.4.4"/bun = "1.4.3"/' "$state/revisions/$revision/config.toml" >"$rollback_dir/config.toml"
-sed 's/bun|1.4.4|/bun|1.4.3|/' "$state/revisions/$revision/manifest.tsv" >"$rollback_dir/manifest.tsv"
+sed 's/bun = "1.4.5"/bun = "1.4.3"/' "$state/revisions/$revision/config.toml" >"$rollback_dir/config.toml"
+sed 's/bun|1.4.5|/bun|1.4.3|/' "$state/revisions/$revision/manifest.tsv" >"$rollback_dir/manifest.tsv"
 cp "$LOCK_ORACLE" "$rollback_dir/mise.lock"
 rollback_id="$(seal_fixture_revision "$rollback_dir")"
 register_oracle_column "$rollback_id" 10
@@ -674,7 +674,7 @@ export MISE_TEST_ORACLE_COLUMN=10
 rollback_recovery="$(run_cli recover --revision "$rollback_id" --json)"
 assert_equals '0' "$(sed -n '1p' <<<"$rollback_recovery")" 'verified Bun 1.4.3 rollback baseline recovers under the lock predicate'
 assert_equals "revisions/$rollback_id" "$(readlink "$state/current")" 'Bun 1.4.3 baseline recovery selects the sealed revision'
-# Staging stays on column 2 (Bun 1.4.4); only the registered sealed 1.4.3
+# Staging stays on column 2 (Bun 1.4.5); only the registered sealed 1.4.3
 # config path answers from column 10, so the current revision still verifies.
 export MISE_TEST_ORACLE_COLUMN=2
 : >"$LEDGER"
@@ -682,7 +682,7 @@ export MISE_TEST_ORACLE_COLUMN=2
 rollback_apply="$(run_cli update --apply --json)"
 assert_equals 'node bun python greptile qmd' "$(awk -F '|' -v config="$state/revisions/$rollback_id/config.toml" '$5 == "lock --global" { exit } $3 == config && $5 ~ /^exec -- / { sub(/^exec -- /, "", $5); sub(/ --version$/, "", $5); probes = probes (probes ? " " : "") $5 } END { print probes }' "$MISE_CONTEXT_LEDGER")" 'verified Bun 1.4.3 current revision verifies every managed tool before applying forward'
 assert_equals '0' "$(sed -n '1p' <<<"$rollback_apply")" 'apply forward from the verified Bun 1.4.3 baseline succeeds'
-assert_equals "revisions/$revision" "$(readlink "$state/current")" 'apply forward returns to the published 1.4.4 revision'
+assert_equals "revisions/$revision" "$(readlink "$state/current")" 'apply forward returns to the published 1.4.5 revision'
 
 # Fresh apply with no prior revision to seed from must accept lockfile_version 3
 # and a full Mise 2026.11.13 lockfile_version 4 lock (including all platforms,

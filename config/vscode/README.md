@@ -289,7 +289,7 @@ cat ~/code/setup/config/Code/User/settings.json | grep autoApprove
 
 **Local Documentation:**
 
-- [CODE_SHOTGUNS.md](./CODE_SHOTGUNS.md) - Comprehensive guide to Shotgun CLI (spec-driven development tool) and Shotgun Surgery (anti-pattern to avoid). Essential reading for AI-powered development workflows.
+- CODE_SHOTGUNS.md - Comprehensive guide to Shotgun CLI (spec-driven development tool) and Shotgun Surgery (anti-pattern to avoid). Essential reading for AI-powered development workflows.
 
 ## References
 

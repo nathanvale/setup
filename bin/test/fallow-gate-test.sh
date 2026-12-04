@@ -310,12 +310,13 @@ STUB
 }
 
 assert_one_notice() {
-  local err="$1" name="$2" lines
+  local err="$1" expected="$2" name="$3" lines actual
   lines="$(wc -l <"$err" | tr -d ' ')"
-  if [ "$lines" = 1 ] && grep -Fq 'fallow-gate:' "$err"; then
+  actual="$(cat "$err")"
+  if [ "$lines" = 1 ] && [ "$actual" = "$expected" ]; then
     pass "$name"
   else
-    fail "$name" "expected 1 fallow-gate notice on stderr, got $lines lines: $(head -c 600 "$err")"
+    fail "$name" "expected 1 line '$expected', got $lines lines: $(head -c 600 "$err")"
   fi
 }
 
@@ -335,26 +336,27 @@ assert_stub_args() {
 }
 
 # (k) Commit in a repository with quality:fallow:gate at exit 0 is allowed,
-# and the stub receives --staged in the audit root.
+# and the stub receives no arguments in the audit root.
 make_repo_gate_fixture "$TEST_DIR/k" 0
 status="$(run_hook "$TEST_DIR/k/repo" "$TEST_DIR/k/tmp" "git commit -m feat")"
 assert_status 0 "$status" "repo gate exit 0 on commit allows" "$TEST_DIR/k/tmp.err"
-assert_stub_args "$TEST_DIR/k/stub.log" "--staged" "$(CDPATH='' cd "$TEST_DIR/k/repo" && pwd -P)" "repo gate on commit receives --staged in audit root"
+assert_stub_args "$TEST_DIR/k/stub.log" "" "$(CDPATH='' cd "$TEST_DIR/k/repo" && pwd -P)" "repo gate on commit receives no arguments in audit root"
 assert_clean "$TEST_DIR/k/repo" "$TEST_DIR/k/tmp" "repo gate commit leaves no temporary worktree or files"
 
 # (l) Push in a repository with quality:fallow:gate at exit 0 is allowed,
-# and the stub receives no --staged.
+# and the stub receives no arguments in the audit root.
 make_repo_gate_fixture "$TEST_DIR/l" 0
 status="$(run_hook "$TEST_DIR/l/repo" "$TEST_DIR/l/tmp" "git push")"
 assert_status 0 "$status" "repo gate exit 0 on push allows" "$TEST_DIR/l/tmp.err"
-assert_stub_args "$TEST_DIR/l/stub.log" "" "$(CDPATH='' cd "$TEST_DIR/l/repo" && pwd -P)" "repo gate on push receives no --staged"
+assert_stub_args "$TEST_DIR/l/stub.log" "" "$(CDPATH='' cd "$TEST_DIR/l/repo" && pwd -P)" "repo gate on push receives no arguments in audit root"
 assert_clean "$TEST_DIR/l/repo" "$TEST_DIR/l/tmp" "repo gate push leaves no temporary worktree or files"
 
 # (m) Repository gate at exit 1 blocks with exit 2 and forwards gate output to stderr.
 make_repo_gate_fixture "$TEST_DIR/m" 1
 status="$(run_hook "$TEST_DIR/m/repo" "$TEST_DIR/m/tmp" "git commit -m feat")"
 assert_status 2 "$status" "repo gate exit 1 blocks with exit 2" "$TEST_DIR/m/tmp.err"
-if grep -Fq 'repo-gate-stub: exit=1 args=--staged' "$TEST_DIR/m/tmp.err"; then
+assert_stub_args "$TEST_DIR/m/stub.log" "" "$(CDPATH='' cd "$TEST_DIR/m/repo" && pwd -P)" "repo gate exit 1 receives no arguments in audit root"
+if grep -Fxq 'repo-gate-stub: exit=1 args=' "$TEST_DIR/m/tmp.err"; then
   pass "repo gate exit 1 passes stub output to stderr"
 else
   fail "repo gate exit 1 passes stub output to stderr" "stderr: $(head -c 600 "$TEST_DIR/m/tmp.err")"
@@ -365,14 +367,14 @@ assert_clean "$TEST_DIR/m/repo" "$TEST_DIR/m/tmp" "repo gate exit 1 leaves no te
 make_repo_gate_fixture "$TEST_DIR/n" 3
 status="$(run_hook "$TEST_DIR/n/repo" "$TEST_DIR/n/tmp" "git commit -m feat")"
 assert_status 0 "$status" "repo gate exit 3 fails open with exit 0" "$TEST_DIR/n/tmp.err"
-assert_one_notice "$TEST_DIR/n/tmp.err" "repo gate exit 3 emits one stderr notice"
+assert_one_notice "$TEST_DIR/n/tmp.err" "fallow-gate: repository gate exited 3 (repo-gate-stub: exit=3 args=), skipping." "repo gate exit 3 emits exact stderr notice"
 assert_clean "$TEST_DIR/n/repo" "$TEST_DIR/n/tmp" "repo gate exit 3 leaves no temporary worktree or files"
 
 # (o) Missing bun fails open with one stderr notice.
 make_repo_gate_fixture "$TEST_DIR/o" 1
 status="$(run_hook "$TEST_DIR/o/repo" "$TEST_DIR/o/tmp" "git commit -m feat" "$NO_BUN_PATH")"
 assert_status 0 "$status" "missing bun fails open with exit 0" "$TEST_DIR/o/tmp.err"
-assert_one_notice "$TEST_DIR/o/tmp.err" "missing bun emits one stderr notice"
+assert_one_notice "$TEST_DIR/o/tmp.err" "fallow-gate: bun not on PATH, skipping repository gate." "missing bun emits exact stderr notice"
 assert_clean "$TEST_DIR/o/repo" "$TEST_DIR/o/tmp" "missing bun leaves no temporary worktree or files"
 
 # (p) Unreadable or invalid package.json fails open with one stderr notice.
@@ -380,7 +382,7 @@ make_repo_gate_fixture "$TEST_DIR/p-json" 1
 printf '{invalid json\n' >"$TEST_DIR/p-json/repo/package.json"
 status="$(run_hook "$TEST_DIR/p-json/repo" "$TEST_DIR/p-json/tmp" "git commit -m feat")"
 assert_status 0 "$status" "invalid package.json fails open with exit 0" "$TEST_DIR/p-json/tmp.err"
-assert_one_notice "$TEST_DIR/p-json/tmp.err" "invalid package.json emits one stderr notice"
+assert_one_notice "$TEST_DIR/p-json/tmp.err" "fallow-gate: could not parse package.json, skipping." "invalid package.json emits exact stderr notice"
 
 make_repo_gate_fixture "$TEST_DIR/p-perm" 1
 chmod 000 "$TEST_DIR/p-perm/repo/package.json"
@@ -388,45 +390,54 @@ if [ ! -r "$TEST_DIR/p-perm/repo/package.json" ]; then
   status="$(run_hook "$TEST_DIR/p-perm/repo" "$TEST_DIR/p-perm/tmp" "git commit -m feat")"
   chmod 644 "$TEST_DIR/p-perm/repo/package.json"
   assert_status 0 "$status" "unreadable package.json fails open with exit 0" "$TEST_DIR/p-perm/tmp.err"
-  assert_one_notice "$TEST_DIR/p-perm/tmp.err" "unreadable package.json emits one stderr notice"
+  assert_one_notice "$TEST_DIR/p-perm/tmp.err" "fallow-gate: package.json is unreadable, skipping." "unreadable package.json emits exact stderr notice"
 else
   chmod 644 "$TEST_DIR/p-perm/repo/package.json"
 fi
 
 # (q) Class test: routing through the repository gate holds across every
 # command form the hook accepts (git commit, git -C <dir> commit,
-# git -c k=v commit, cd <dir> && git commit, and git push).
+# git -c k=v commit, cd <dir> && git commit, git push, git commit -am x,
+# git commit -m x && git push, and bash -c 'git commit -m x').
 make_fixture "$TEST_DIR/class-other"
-for form in commit dash_c config_c cd_commit push; do
+for form in commit dash_c config_c cd_commit push commit_am commit_and_push bash_c_commit; do
   for stub_exit in 0 1 3; do
     case_dir="$TEST_DIR/class-${form}-${stub_exit}"
     make_repo_gate_fixture "$case_dir" "$stub_exit"
     repo_dir="$(CDPATH='' cd "$case_dir/repo" && pwd -P)"
+    expected_args=""
     case "$form" in
       commit)
         cwd_dir="$repo_dir"
         cmd="git commit -m test"
-        expected_args="--staged"
         ;;
       dash_c)
         cwd_dir="$TEST_DIR/class-other/repo"
         cmd="git -C $repo_dir commit -m test"
-        expected_args="--staged"
         ;;
       config_c)
         cwd_dir="$repo_dir"
         cmd="git -c user.name=other commit -m test"
-        expected_args="--staged"
         ;;
       cd_commit)
         cwd_dir="$TEST_DIR/class-other/repo"
         cmd="cd $repo_dir && git commit -m test"
-        expected_args="--staged"
         ;;
       push)
         cwd_dir="$repo_dir"
         cmd="git push"
-        expected_args=""
+        ;;
+      commit_am)
+        cwd_dir="$repo_dir"
+        cmd="git commit -am x"
+        ;;
+      commit_and_push)
+        cwd_dir="$repo_dir"
+        cmd="git commit -m x && git push"
+        ;;
+      bash_c_commit)
+        cwd_dir="$repo_dir"
+        cmd="bash -c 'git commit -m x'"
         ;;
     esac
     case "$stub_exit" in
@@ -438,15 +449,49 @@ for form in commit dash_c config_c cd_commit push; do
     assert_status "$expected_status" "$status" "class[$form, exit=$stub_exit] exits $expected_status" "$case_dir/tmp.err"
     assert_stub_args "$case_dir/stub.log" "$expected_args" "$repo_dir" "class[$form, exit=$stub_exit] invokes stub with expected args in audit root"
     if [ "$stub_exit" = 1 ]; then
-      if grep -Fq "repo-gate-stub: exit=1 args=$expected_args" "$case_dir/tmp.err"; then
+      if grep -Fxq "repo-gate-stub: exit=1 args=$expected_args" "$case_dir/tmp.err"; then
         pass "class[$form, exit=1] forwards stub output to stderr"
       else
         fail "class[$form, exit=1] forwards stub output to stderr" "stderr: $(head -c 600 "$case_dir/tmp.err")"
       fi
     elif [ "$stub_exit" = 3 ]; then
-      assert_one_notice "$case_dir/tmp.err" "class[$form, exit=3] emits one stderr notice"
+      assert_one_notice "$case_dir/tmp.err" "fallow-gate: repository gate exited 3 (repo-gate-stub: exit=3 args=), skipping." "class[$form, exit=3] emits exact stderr notice"
     fi
   done
+done
+
+# (r) Command that stages and commits in one call (git add src/new.ts && git
+# commit -m x) must invoke the repository gate with no arguments; a stub that
+# exits 1 on any argument proves no --staged flag is passed and the stub's own
+# exit code decides.
+for stub_exit in 0 1; do
+  case_dir="$TEST_DIR/r-${stub_exit}"
+  make_fixture "$case_dir"
+  cat >"$case_dir/repo/stub-gate.sh" <<STUB
+#!/usr/bin/env bash
+printf 'cwd=%s\nargs=%s\n' "\$(pwd -P)" "\$*" >"$case_dir/stub.log"
+if [ "\$#" -ne 0 ]; then
+  echo "repo-gate-stub: unexpected args=\$*" >&2
+  exit 1
+fi
+echo "repo-gate-stub: exit=$stub_exit args=" >&2
+exit "$stub_exit"
+STUB
+  chmod +x "$case_dir/repo/stub-gate.sh"
+  printf '{ "name": "fixture", "private": true, "type": "module", "main": "src/index.ts", "scripts": { "quality:fallow:gate": "bash ./stub-gate.sh" } }\n' >"$case_dir/repo/package.json"
+  fixture_git "$case_dir/repo" add package.json stub-gate.sh
+  fixture_git "$case_dir/repo" commit -q -m "add arg-rejecting repository fallow gate"
+  printf 'export const added = 1;\n' >"$case_dir/repo/src/new.ts"
+  repo_dir="$(CDPATH='' cd "$case_dir/repo" && pwd -P)"
+  status="$(run_hook "$repo_dir" "$case_dir/tmp" "git add src/new.ts && git commit -m x")"
+  if [ "$stub_exit" = 0 ]; then
+    expected_status=0
+  else
+    expected_status=2
+  fi
+  assert_status "$expected_status" "$status" "add-and-commit with arg-rejecting stub (exit=$stub_exit) exits $expected_status" "$case_dir/tmp.err"
+  assert_stub_args "$case_dir/stub.log" "" "$repo_dir" "add-and-commit with arg-rejecting stub (exit=$stub_exit) receives no arguments in audit root"
+  assert_clean "$repo_dir" "$case_dir/tmp" "add-and-commit (exit=$stub_exit) leaves no temporary worktree or files"
 done
 
 echo "passed: $PASSED, failed: $FAILED"

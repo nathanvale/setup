@@ -8,8 +8,8 @@ set -euo pipefail
 # returns verdict fail. Both harnesses send the PreToolUse payload on stdin and
 # treat exit 2 as a block.
 # When an audit root's package.json defines scripts["quality:fallow:gate"],
-# delegates to `bun run --silent quality:fallow:gate` (with `--staged` for
-# commits) instead of running fallow audit directly.
+# delegates to `bun run --silent quality:fallow:gate` instead of running
+# fallow audit directly.
 # Runtime errors fail open with a single stderr notice so skips stay visible.
 # Set FALLOW_GATE_DEBUG=1 to also log when a command is skipped because it is
 # not classified as a git commit or push.
@@ -43,8 +43,6 @@ CMD="$(jq -r '.tool_input.command // empty' <<<"$INPUT")"
 # be wrong. A candidate only adds an audit: the session tree is audited too,
 # unless gate_allowlisted_target below proves the target.
 GIT_WRITE_CANDIDATES=()
-GIT_WRITE_HAS_COMMIT=0
-GIT_WRITE_HAS_PUSH=0
 
 gate_unquote() {
   local word="$1"
@@ -64,8 +62,6 @@ gate_join() {
 is_git_write_command() {
   local cmd="$1" segment cd_dir="" dir value found=1
   GIT_WRITE_CANDIDATES=()
-  GIT_WRITE_HAS_COMMIT=0
-  GIT_WRITE_HAS_PUSH=0
   # Control operators separate simple commands; each becomes its own line.
   # shellcheck disable=SC2020 # Each operator character becomes a new line.
   while IFS= read -r segment; do
@@ -98,15 +94,8 @@ is_git_write_command() {
       while [ "$#" -gt 0 ]; do
         value="${2:-}"
         case "$1" in
-          commit)
+          commit | push)
             found=0
-            GIT_WRITE_HAS_COMMIT=1
-            [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
-            break
-            ;;
-          push)
-            found=0
-            GIT_WRITE_HAS_PUSH=1
             [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
             break
             ;;
@@ -181,11 +170,6 @@ gate_loose_write() {
       [ "$seen_git" -eq 1 ] && [ "${word:0:1}" = '$' ] && return 0
       [ "$seen_git" -ne 0 ] && seen_git=2
       if [ "$seen_git" -eq 2 ] && { [ "$word" = commit ] || [ "$word" = push ]; }; then
-        if [ "$word" = commit ]; then
-          GIT_WRITE_HAS_COMMIT=1
-        else
-          GIT_WRITE_HAS_PUSH=1
-        fi
         return 0
       fi
     done
@@ -590,7 +574,6 @@ run_fallow() {
 # the built-in fallow audit unchanged.
 run_repo_gate() {
   local gate_state gate_status first_line
-  local -a gate_args=(run --silent quality:fallow:gate)
   if [ ! -e ./package.json ] && [ ! -L ./package.json ]; then
     return 1
   fi
@@ -609,11 +592,6 @@ run_repo_gate() {
     echo "fallow-gate: bun not on PATH, skipping repository gate." >&2
     return 0
   fi
-  if [ "$STRICT_SUBCOMMAND" = "push" ] || { [ "$GIT_WRITE_HAS_PUSH" -eq 1 ] && [ "$GIT_WRITE_HAS_COMMIT" -eq 0 ]; }; then
-    :
-  else
-    gate_args+=(--staged)
-  fi
   if ! REPO_GATE_OUT="$(mktemp)"; then
     echo "fallow-gate: could not create temporary file for repository gate, skipping." >&2
     return 0
@@ -626,7 +604,7 @@ run_repo_gate() {
   trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  if bun "${gate_args[@]}" >"$REPO_GATE_OUT" 2>&1; then
+  if bun run --silent quality:fallow:gate >"$REPO_GATE_OUT" 2>&1; then
     gate_status=0
   else
     gate_status=$?

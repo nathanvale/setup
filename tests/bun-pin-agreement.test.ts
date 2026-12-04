@@ -5,13 +5,16 @@ import { join } from "node:path";
 const repoRoot = join(import.meta.dir, "..");
 const exactSemverPattern = /^\d+\.\d+\.\d+$/;
 
-type PinSource =
-  | "config/mise/source.toml"
-  | "config/toolchain/versions.tsv"
-  | "mise.toml"
-  | "package.json#packageManager"
-  | "package.json#devDependencies.@types/bun"
-  | ".github/workflows/ci.yml#bun-version";
+const allPinSources = [
+  "config/mise/source.toml",
+  "config/toolchain/versions.tsv",
+  "mise.toml",
+  "package.json#packageManager",
+  "package.json#devDependencies.@types/bun",
+  ".github/workflows/ci.yml#bun-version",
+] as const;
+
+type PinSource = (typeof allPinSources)[number];
 
 type PinFiles = {
   readonly miseSourceToml: string;
@@ -357,15 +360,6 @@ function perturbSinglePin(options: {
   }
 }
 
-const allPinSources: readonly PinSource[] = [
-  "config/mise/source.toml",
-  "config/toolchain/versions.tsv",
-  "mise.toml",
-  "package.json#packageManager",
-  "package.json#devDependencies.@types/bun",
-  ".github/workflows/ci.yml#bun-version",
-];
-
 describe("declared Bun pin agreement", () => {
   test("all six declared Bun pins in the repository agree on one exact version", () => {
     const result = checkBunPinAgreement(readRepoPinFiles());
@@ -374,7 +368,9 @@ describe("declared Bun pin agreement", () => {
     if (!result.ok) {
       throw new Error(result.problems.join("\n"));
     }
-    expect(result.observations.length).toBe(6);
+    expect(
+      result.observations.map((observation) => observation.source),
+    ).toEqual([...allPinSources]);
     expect(result.version).toMatch(exactSemverPattern);
     for (const observation of result.observations) {
       expect(observation.result).toEqual({

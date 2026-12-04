@@ -13,47 +13,10 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { runSetupCliInDir, setupRepoRoot } from "./support/mise-cli-runner.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
-const cliPath = join(repoRoot, "src/cli.ts");
-
-function runCliInDir(
-  cwd: string,
-  argv: readonly string[],
-  env: Readonly<Record<string, string>>,
-): {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly parsed: unknown;
-} {
-  const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
-    cwd,
-    env: {
-      ...process.env,
-      BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-      ...env,
-    },
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 20_000,
-  });
-  const stdout = child.stdout.toString();
-  const stderr = child.stderr.toString();
-  let parsed: unknown = null;
-  if (stdout.trim().startsWith("{")) {
-    parsed = JSON.parse(stdout);
-  }
-  return {
-    exitCode: child.exitCode,
-    stdout,
-    stderr,
-    parsed,
-  };
-}
 
 describe("mise check, config binding, and dangling links", () => {
   test("check leaves HOME and XDG state/cache/data untouched when real mise runs", () => {
@@ -85,7 +48,11 @@ describe("mise check, config binding, and dangling links", () => {
       const beforeCache = captureFingerprint(cacheHome);
       const beforeData = captureFingerprint(dataHome);
 
-      runCliInDir(repoRoot, ["check", "--profile", "shell", "--json"], env);
+      runSetupCliInDir(
+        setupRepoRoot,
+        ["check", "--profile", "shell", "--json"],
+        env,
+      );
 
       expect(
         compareFingerprints(beforeHome, captureFingerprint(home)).equal,
@@ -176,15 +143,15 @@ exit 0
         PATH: `${binDir}:/usr/bin:/bin`,
       };
 
-      const installed = runCliInDir(
-        repoRoot,
+      const installed = runSetupCliInDir(
+        setupRepoRoot,
         ["install", "--profile", "shell", "--json"],
         env,
       );
       expect(installed.exitCode).toBe(0);
 
-      const checked = runCliInDir(
-        repoRoot,
+      const checked = runSetupCliInDir(
+        setupRepoRoot,
         ["check", "--profile", "shell", "--json"],
         env,
       );
@@ -277,14 +244,14 @@ exit 0
         PATH: `${binDir}:/usr/bin:/bin`,
       };
 
-      const installed = runCliInDir(
+      const installed = runSetupCliInDir(
         otherProject,
         ["install", "--profile", "shell", "--json"],
         env,
       );
       expect(installed.exitCode).toBe(0);
 
-      const checked = runCliInDir(
+      const checked = runSetupCliInDir(
         otherProject,
         ["check", "--profile", "shell", "--json"],
         env,
@@ -293,12 +260,12 @@ exit 0
 
       const lines = readFileSync(logFile, "utf8").trim().split("\n");
       expect(lines.length).toBe(11);
-      expect(lines[0]).toContain(`-C ${repoRoot} install`);
+      expect(lines[0]).toContain(`-C ${setupRepoRoot} install`);
       expect(lines[1]).toContain("lock --global");
       expect(lines[2]).toContain(
         "install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
       );
-      expect(lines[6]).toContain(`-C ${repoRoot} ls --json`);
+      expect(lines[6]).toContain(`-C ${setupRepoRoot} ls --json`);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

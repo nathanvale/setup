@@ -5,6 +5,7 @@ import {
   type AgentCliToolSpec,
   agentCliLinkPath,
   agentClisConfigPath,
+  agentClisInstallsDir,
   agentClisMiseEnv,
   agentCliTools,
   type PinnedToolEntry,
@@ -12,9 +13,9 @@ import {
   readExistingRegularFile,
   resolveBinaryInInstallDir,
   validatePinnedAgentCliTools,
-  withMiseScratchEnv,
 } from "./agent-clis.ts";
 import { inspectLinkStatus } from "./filesystem.ts";
+import { withMiseScratchEnv } from "./mise-env.ts";
 import { findLinkedPathInHome } from "./pointers.ts";
 import type { PathValidator } from "./programs.ts";
 import { runInspectProgram } from "./programs.ts";
@@ -201,34 +202,39 @@ export async function inspectAgentClis(params: {
   }
 
   const misePath = params.misePath;
-  return withMiseScratchEnv("setup-agent-clis-check-", async (scratchEnv) => {
-    const miseEnv = agentClisMiseEnv(params.home, scratchEnv);
-    const validatedMise = params.validatePath(misePath);
-    const listResult = await runInspectProgram(
-      params.programs,
-      validatedMise,
-      ["ls", "--json"],
-      miseEnv,
-      params.validatePath,
-    );
-    const parsedList =
-      listResult.exitCode === 0 ? parseMiseListJson(listResult.stdout) : null;
-
-    const results: AgentCliCheckResult[] = [];
-    for (const entry of pins.entries) {
-      results.push(
-        await inspectSingleAgentCli({
-          programs: params.programs,
-          home: params.home,
-          validatedMise,
-          miseEnv,
-          validatePath: params.validatePath,
-          parsedList,
-          configRaw,
-          entry,
-        }),
+  const installsDir = agentClisInstallsDir(params.home);
+  const pluginsDir = join(params.home, ".local", "share", "mise", "plugins");
+  return withMiseScratchEnv(
+    { prefix: "setup-agent-clis-check-", installsDir, pluginsDir },
+    async (scratchEnv) => {
+      const miseEnv = agentClisMiseEnv(params.home, scratchEnv);
+      const validatedMise = params.validatePath(misePath);
+      const listResult = await runInspectProgram(
+        params.programs,
+        validatedMise,
+        ["ls", "--json"],
+        miseEnv,
+        params.validatePath,
       );
-    }
-    return results;
-  });
+      const parsedList =
+        listResult.exitCode === 0 ? parseMiseListJson(listResult.stdout) : null;
+
+      const results: AgentCliCheckResult[] = [];
+      for (const entry of pins.entries) {
+        results.push(
+          await inspectSingleAgentCli({
+            programs: params.programs,
+            home: params.home,
+            validatedMise,
+            miseEnv,
+            validatePath: params.validatePath,
+            parsedList,
+            configRaw,
+            entry,
+          }),
+        );
+      }
+      return results;
+    },
+  );
 }

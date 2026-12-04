@@ -4,7 +4,10 @@ import {
   type AgentCliCheckResult,
   inspectAgentClis,
 } from "../shared/agent-cli-check.ts";
-import { withMiseScratchEnv } from "../shared/agent-clis.ts";
+import {
+  resolveMiseInstallsDir,
+  withMiseScratchEnv,
+} from "../shared/mise-env.ts";
 import {
   type AppRepoCheckResult,
   inspectAppRepos,
@@ -129,6 +132,8 @@ async function checkBrewForProfile(params: {
 async function checkRepoMise(params: {
   readonly misePath: string | null;
   readonly repoRoot: string;
+  readonly home: string;
+  readonly xdgDataHome?: string;
   readonly programs: ProgramsCapability;
   readonly validatePath: PathValidator;
 }): Promise<CheckToolResult> {
@@ -136,16 +141,25 @@ async function checkRepoMise(params: {
     return { status: "missing", exitCode: null };
   }
   const misePath = params.misePath;
-  return withMiseScratchEnv("setup-mise-check-", async (scratchEnv) => {
-    const ran = await runInspectProgram(
-      params.programs,
-      params.validatePath(misePath),
-      ["-C", params.repoRoot, "ls", "--json"],
-      scratchEnv,
-      params.validatePath,
-    );
-    return evaluateMiseListOutput(ran.exitCode, ran.stdout);
+  const installsDir = resolveMiseInstallsDir({
+    home: params.home,
+    ...(params.xdgDataHome === undefined
+      ? {}
+      : { xdgDataHome: params.xdgDataHome }),
   });
+  return withMiseScratchEnv(
+    { prefix: "setup-mise-check-", installsDir },
+    async (scratchEnv) => {
+      const ran = await runInspectProgram(
+        params.programs,
+        params.validatePath(misePath),
+        ["-C", params.repoRoot, "ls", "--json"],
+        scratchEnv,
+        params.validatePath,
+      );
+      return evaluateMiseListOutput(ran.exitCode, ran.stdout);
+    },
+  );
 }
 
 function formatCheckDriftMessage(params: {
@@ -284,6 +298,10 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const miseCheck = await checkRepoMise({
         misePath,
         repoRoot: options.repoRoot,
+        home: options.home,
+        ...(options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome }),
         programs: context.programs,
         validatePath: options.validatePath,
       });

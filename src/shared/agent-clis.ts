@@ -1,13 +1,5 @@
-import {
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { chmod, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProgramsCapability, RecordedEffect } from "agent-cli-kernel";
 import type { BackupCandidate } from "./backup.ts";
@@ -160,25 +152,6 @@ export function agentClisMiseEnv(
     MISE_SHIMS_DIR: join(dataDir, "shims"),
     ...extra,
   };
-}
-
-export async function withMiseScratchEnv<T>(
-  prefix: string,
-  run: (scratchEnv: Readonly<Record<string, string>>) => Promise<T>,
-): Promise<T> {
-  const miseScratch = mkdtempSync(join(tmpdir(), prefix));
-  const miseStateDir = join(miseScratch, "state");
-  const miseCacheDir = join(miseScratch, "cache");
-  mkdirSync(miseStateDir, { recursive: true });
-  mkdirSync(miseCacheDir, { recursive: true });
-  try {
-    return await run({
-      MISE_STATE_DIR: miseStateDir,
-      MISE_CACHE_DIR: miseCacheDir,
-    });
-  } finally {
-    rmSync(miseScratch, { recursive: true, force: true });
-  }
 }
 
 function renderAgentClisConfig(entries: readonly PinnedToolEntry[]): string {

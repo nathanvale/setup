@@ -7,6 +7,9 @@ set -euo pipefail
 # Blocks Claude Code and Codex git commit and git push when fallow audit
 # returns verdict fail. Both harnesses send the PreToolUse payload on stdin and
 # treat exit 2 as a block.
+# When an audit root's package.json defines scripts["quality:fallow:gate"],
+# delegates to `bun run --silent quality:fallow:gate` (with `--staged` for
+# commits) instead of running fallow audit directly.
 # Runtime errors fail open with a single stderr notice so skips stay visible.
 # Set FALLOW_GATE_DEBUG=1 to also log when a command is skipped because it is
 # not classified as a git commit or push.
@@ -40,6 +43,8 @@ CMD="$(jq -r '.tool_input.command // empty' <<<"$INPUT")"
 # be wrong. A candidate only adds an audit: the session tree is audited too,
 # unless gate_allowlisted_target below proves the target.
 GIT_WRITE_CANDIDATES=()
+GIT_WRITE_HAS_COMMIT=0
+GIT_WRITE_HAS_PUSH=0
 
 gate_unquote() {
   local word="$1"
@@ -59,6 +64,8 @@ gate_join() {
 is_git_write_command() {
   local cmd="$1" segment cd_dir="" dir value found=1
   GIT_WRITE_CANDIDATES=()
+  GIT_WRITE_HAS_COMMIT=0
+  GIT_WRITE_HAS_PUSH=0
   # Control operators separate simple commands; each becomes its own line.
   # shellcheck disable=SC2020 # Each operator character becomes a new line.
   while IFS= read -r segment; do
@@ -91,8 +98,15 @@ is_git_write_command() {
       while [ "$#" -gt 0 ]; do
         value="${2:-}"
         case "$1" in
-          commit | push)
+          commit)
             found=0
+            GIT_WRITE_HAS_COMMIT=1
+            [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
+            break
+            ;;
+          push)
+            found=0
+            GIT_WRITE_HAS_PUSH=1
             [ -n "$dir" ] && GIT_WRITE_CANDIDATES+=("$dir")
             break
             ;;
@@ -167,6 +181,11 @@ gate_loose_write() {
       [ "$seen_git" -eq 1 ] && [ "${word:0:1}" = '$' ] && return 0
       [ "$seen_git" -ne 0 ] && seen_git=2
       if [ "$seen_git" -eq 2 ] && { [ "$word" = commit ] || [ "$word" = push ]; }; then
+        if [ "$word" = commit ]; then
+          GIT_WRITE_HAS_COMMIT=1
+        else
+          GIT_WRITE_HAS_PUSH=1
+        fi
         return 0
       fi
     done
@@ -563,6 +582,71 @@ run_fallow() {
   IS_ERROR="$(jq -r '.error // false' <"$TMP_JSON" 2>/dev/null || echo false)"
 }
 
+# Defers to the audit root's own quality:fallow:gate script when package.json
+# defines one. Exit 0 allows, exit 1 blocks (exit 2 with the gate's output on
+# stderr), and any other exit, a missing bun, or an unreadable or invalid
+# package.json fails open with one stderr notice, matching the hook's runtime
+# error rule. Returns 1 when no repository gate is declared so the caller runs
+# the built-in fallow audit unchanged.
+run_repo_gate() {
+  local gate_state gate_status first_line
+  local -a gate_args=(run --silent quality:fallow:gate)
+  if [ ! -e ./package.json ] && [ ! -L ./package.json ]; then
+    return 1
+  fi
+  if [ ! -f ./package.json ] || [ ! -r ./package.json ]; then
+    echo "fallow-gate: package.json is unreadable, skipping." >&2
+    return 0
+  fi
+  if ! gate_state="$(jq -r 'if type == "object" and (.scripts | type == "object") and (.scripts["quality:fallow:gate"] | type == "string" and length > 0) then "present" else "absent" end' ./package.json 2>/dev/null)"; then
+    echo "fallow-gate: could not parse package.json, skipping." >&2
+    return 0
+  fi
+  if [ "$gate_state" != "present" ]; then
+    return 1
+  fi
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "fallow-gate: bun not on PATH, skipping repository gate." >&2
+    return 0
+  fi
+  if [ "$STRICT_SUBCOMMAND" = "push" ] || { [ "$GIT_WRITE_HAS_PUSH" -eq 1 ] && [ "$GIT_WRITE_HAS_COMMIT" -eq 0 ]; }; then
+    :
+  else
+    gate_args+=(--staged)
+  fi
+  if ! REPO_GATE_OUT="$(mktemp)"; then
+    echo "fallow-gate: could not create temporary file for repository gate, skipping." >&2
+    return 0
+  fi
+  # shellcheck disable=SC2329 # Called by the EXIT trap.
+  cleanup_repo_gate() {
+    rm -f "$REPO_GATE_OUT"
+  }
+  trap cleanup_repo_gate EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if bun "${gate_args[@]}" >"$REPO_GATE_OUT" 2>&1; then
+    gate_status=0
+  else
+    gate_status=$?
+  fi
+  if [ "$gate_status" -eq 0 ]; then
+    return 0
+  fi
+  if [ "$gate_status" -eq 1 ]; then
+    cat "$REPO_GATE_OUT" >&2
+    exit 2
+  fi
+  first_line="$(sed -n '1p' "$REPO_GATE_OUT" 2>/dev/null || true)"
+  if [ -n "$first_line" ]; then
+    echo "fallow-gate: repository gate exited $gate_status ($first_line), skipping." >&2
+  else
+    echo "fallow-gate: repository gate exited $gate_status, skipping." >&2
+  fi
+  return 0
+}
+
 run_audit() {
   # A real installed Git hook keeps its caller's PATH and does not add
   # node_modules/.bin, so a project-local install is invisible to `command -v`.
@@ -728,7 +812,9 @@ for AUDIT_ROOT in "${AUDIT_ROOTS[@]}"; do
     if [ -n "$AUDIT_ROOT" ] && ! cd "$AUDIT_ROOT" 2>/dev/null; then
       echo "fallow-gate: cannot enter $AUDIT_ROOT, auditing $(pwd) instead." >&2
     fi
-    run_audit
+    if ! run_repo_gate; then
+      run_audit
+    fi
   )
   AUDIT_STATUS=$?
   set -e

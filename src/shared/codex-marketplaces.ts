@@ -4,7 +4,9 @@ import {
   applyOldCheckoutCodexMarketplaceGate,
   type CodexMarketplaceCheckResult,
   type CodexMarketplaceInspectFailure,
+  type CodexMarketplaceInspectStepKind,
   type CodexMarketplaceInstallResult,
+  type CodexMarketplaceStepKind,
   type CodexMarketplacesStepOutcome,
   codexMarketplaceGateRepair,
   failedMarketplaceOutcome,
@@ -52,18 +54,14 @@ type CodexMarketplaceInspectResult =
     };
 
 export const settledCodexMarketplacesOutcome: CodexMarketplacesStepOutcome = {
+  status: "settled",
   confirmed: true,
-  failedMarketplace: null,
-  failedExitCode: null,
-  failedStderr: "",
-  timedOutMarketplace: null,
-  outputTruncated: false,
-  nameMismatch: null,
-  envOverrideUnavailable: false,
 };
 
 const addFailureRepair =
   "Repair: fix the reported Codex, network or GitHub authentication error, then run setup install.";
+const pluginListFailureRepair =
+  "Repair: run codex plugin list --json -m personal to inspect the Codex error, fix Codex, then run setup install.";
 const removeFailureRepair =
   "Repair: inspect the Codex error or run codex plugin marketplace remove personal, then run setup install.";
 const missingEnvRepair = "Repair: put env on PATH, then run setup install.";
@@ -106,14 +104,11 @@ async function addSingleCodexMarketplace<Effect extends string>(params: {
   );
   if (!addCommand.ok) {
     return {
+      status: "env-unavailable",
       confirmed: true,
-      failedMarketplace: spec.name,
-      failedExitCode: null,
-      failedStderr: addCommand.reason,
-      timedOutMarketplace: null,
-      outputTruncated: false,
-      nameMismatch: null,
-      envOverrideUnavailable: true,
+      stepKind: "declared-add",
+      target: spec.name,
+      reason: addCommand.reason,
     };
   }
   const added = await runDomainProgram(
@@ -126,6 +121,7 @@ async function addSingleCodexMarketplace<Effect extends string>(params: {
     params.timeoutMilliseconds,
   );
   const addFailure = failedMarketplaceOutcome(
+    "declared-add",
     spec.name,
     added,
     params.signal.aborted,
@@ -134,30 +130,24 @@ async function addSingleCodexMarketplace<Effect extends string>(params: {
   const parsedAdd = parseCodexMarketplaceAddOutput(added.stdout);
   if (parsedAdd === null) {
     return {
+      status: "failed",
       confirmed: true,
-      failedMarketplace: spec.name,
-      failedExitCode: added.exitCode,
-      failedStderr: "codex plugin marketplace add --json returned invalid JSON",
-      timedOutMarketplace: null,
+      stepKind: "declared-add",
+      target: spec.name,
+      exitCode: added.exitCode,
+      stderr: "codex plugin marketplace add --json returned invalid JSON",
+      timedOut: false,
       outputTruncated: false,
-      nameMismatch: null,
-      envOverrideUnavailable: false,
     };
   }
   if (parsedAdd.marketplaceName !== spec.name) {
     return {
+      status: "name-mismatch",
       confirmed: true,
-      failedMarketplace: spec.name,
-      failedExitCode: added.exitCode,
-      failedStderr: "",
-      timedOutMarketplace: null,
-      outputTruncated: false,
-      nameMismatch: {
-        declaredName: spec.name,
-        registeredName: parsedAdd.marketplaceName,
-        source: spec.source,
-      },
-      envOverrideUnavailable: false,
+      stepKind: "declared-add",
+      declaredName: spec.name,
+      registeredName: parsedAdd.marketplaceName,
+      source: spec.source,
     };
   }
   return null;
@@ -193,13 +183,16 @@ export async function applyCodexMarketplacesStep<
   }
 
   const codexExecutable = params.validatePath(codexPath);
-  const listedRun = await runInspectProgram(params.programs, codexExecutable, [
-    "plugin",
-    "marketplace",
-    "list",
-    "--json",
-  ]);
+  const listedRun = await runInspectProgram(
+    params.programs,
+    codexExecutable,
+    ["plugin", "marketplace", "list", "--json"],
+    undefined,
+    undefined,
+    params.timeoutMilliseconds,
+  );
   const listFailure = failedMarketplaceOutcome(
+    "marketplace-list",
     "list",
     listedRun,
     params.signal.aborted,
@@ -209,15 +202,15 @@ export async function applyCodexMarketplacesStep<
   const listed = parseCodexMarketplaceOutput(listedRun.stdout);
   if (listed === null) {
     return {
+      status: "failed",
       confirmed: true,
-      failedMarketplace: "list",
-      failedExitCode: listedRun.exitCode,
-      failedStderr:
+      stepKind: "marketplace-list",
+      target: "list",
+      exitCode: listedRun.exitCode,
+      stderr:
         "codex plugin marketplace list --json returned invalid JSON or duplicate marketplace names",
-      timedOutMarketplace: null,
+      timedOut: false,
       outputTruncated: false,
-      nameMismatch: null,
-      envOverrideUnavailable: false,
     };
   }
 
@@ -268,7 +261,7 @@ export async function applyCodexMarketplacesStep<
 export function codexMarketplacesStopped(
   outcome: CodexMarketplacesStepOutcome,
 ): boolean {
-  return !outcome.confirmed || outcome.failedMarketplace !== null;
+  return !outcome.confirmed || outcome.status !== "settled";
 }
 
 export async function inspectCodexMarketplaces(params: {
@@ -302,7 +295,11 @@ export async function inspectCodexMarketplaces(params: {
     "list",
     "--json",
   ]);
-  const runFailure = inspectProgramFailure(ran, commandLabel);
+  const runFailure = inspectProgramFailure(
+    "marketplace-list",
+    ran,
+    commandLabel,
+  );
   if (runFailure !== null) {
     return { ok: false, failure: runFailure };
   }
@@ -311,6 +308,7 @@ export async function inspectCodexMarketplaces(params: {
     return {
       ok: false,
       failure: {
+        stepKind: "marketplace-list",
         kind: "invalid-output",
         exitCode: ran.exitCode,
         stderr: ran.stderr.trim(),
@@ -360,47 +358,84 @@ function formatExitDetail(exitCode: number | null): string {
   return exitCode === null ? "no exit code" : `exit ${String(exitCode)}`;
 }
 
+function repairForStepKind(
+  stepKind: CodexMarketplaceStepKind,
+  outputTruncated: boolean,
+): string {
+  switch (stepKind) {
+    case "plugin-list":
+      return pluginListFailureRepair;
+    case "marketplace-remove":
+      return outputTruncated ? truncatedFailureRepair : removeFailureRepair;
+    case "declared-add":
+    case "marketplace-list":
+      return outputTruncated ? truncatedFailureRepair : addFailureRepair;
+    default: {
+      const unhandled: never = stepKind;
+      return unhandled;
+    }
+  }
+}
+
+function inspectRepairForStepKind(
+  stepKind: CodexMarketplaceInspectStepKind,
+): string {
+  switch (stepKind) {
+    case "marketplace-list":
+      return inspectFailureRepair;
+    case "plugin-list":
+      return pluginListInspectFailureRepair;
+    default: {
+      const unhandled: never = stepKind;
+      return unhandled;
+    }
+  }
+}
+
 export function formatCodexMarketplacesFailure(
   profile: Profile,
   outcome: CodexMarketplacesStepOutcome,
 ): string | null {
-  if (outcome.failedMarketplace === null) return null;
-  if (outcome.nameMismatch !== null) {
-    const { declaredName, registeredName, source } = outcome.nameMismatch;
-    return `Install step codex-marketplaces failed for ${profile} (declared ${declaredName} for ${source}, but Codex registered ${registeredName}). Repair: set the name in config/codex-marketplaces.json to ${registeredName}, or run codex plugin marketplace remove ${registeredName}, then setup install.`;
+  switch (outcome.status) {
+    case "settled":
+      return null;
+    case "name-mismatch": {
+      const { declaredName, registeredName, source } = outcome;
+      return `Install step codex-marketplaces failed for ${profile} (declared ${declaredName} for ${source}, but Codex registered ${registeredName}). Repair: set the name in config/codex-marketplaces.json to ${registeredName}, or run codex plugin marketplace remove ${registeredName}, then setup install.`;
+    }
+    case "env-unavailable":
+      return `Install step codex-marketplaces failed for ${profile} (${outcome.target}: ${outcome.reason}). ${missingEnvRepair}`;
+    case "failed": {
+      const repair = repairForStepKind(
+        outcome.stepKind,
+        outcome.outputTruncated,
+      );
+      if (outcome.outputTruncated) {
+        return `Install step codex-marketplaces failed for ${profile} (${outcome.target}: output truncated, ${formatExitDetail(outcome.exitCode)}).${formatStderrSuffix(outcome.stderr)} ${repair}`;
+      }
+      return `Install step codex-marketplaces failed for ${profile} (${outcome.target}: ${formatExitDetail(outcome.exitCode)}).${formatStderrSuffix(outcome.stderr)} ${repair}`;
+    }
+    default: {
+      const unhandled: never = outcome;
+      return unhandled;
+    }
   }
-  if (outcome.envOverrideUnavailable) {
-    return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: ${outcome.failedStderr}). ${missingEnvRepair}`;
-  }
-  if (outcome.outputTruncated) {
-    return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: output truncated, ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)} ${truncatedFailureRepair}`;
-  }
-  const repair =
-    outcome.failedMarketplace === "personal"
-      ? removeFailureRepair
-      : addFailureRepair;
-  return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)} ${repair}`;
 }
 
 export function formatCodexMarketplacesTimeout(
   profile: Profile,
   outcome: CodexMarketplacesStepOutcome,
 ): string | null {
-  if (outcome.timedOutMarketplace === null) return null;
-  const repair =
-    outcome.timedOutMarketplace === "personal"
-      ? removeFailureRepair
-      : addFailureRepair;
-  return `Install step codex-marketplaces timed out for ${profile} (${outcome.timedOutMarketplace}: ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)} ${repair}`;
+  if (outcome.status !== "failed" || !outcome.timedOut) return null;
+  const repair = repairForStepKind(outcome.stepKind, false);
+  return `Install step codex-marketplaces timed out for ${profile} (${outcome.target}: ${formatExitDetail(outcome.exitCode)}).${formatStderrSuffix(outcome.stderr)} ${repair}`;
 }
 
 export function formatCodexMarketplacesInspectFailure(
   profile: Profile,
   failure: CodexMarketplaceInspectFailure,
 ): string {
-  const repair = failure.reason.startsWith("codex plugin list")
-    ? pluginListInspectFailureRepair
-    : inspectFailureRepair;
+  const repair = inspectRepairForStepKind(failure.stepKind);
   return `Setup check could not inspect Codex marketplaces for ${profile} (${failure.reason}; ${formatExitDetail(failure.exitCode)}).${formatStderrSuffix(failure.stderr)} ${repair}`;
 }
 

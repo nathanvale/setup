@@ -121,7 +121,10 @@ export function unconfirmedInstallMessage(
       ? null
       : formatCodexMarketplacesTimeout(profile, codexMarketplaces);
   if (codexMarketplacesTimeout !== null) return codexMarketplacesTimeout;
-  if (codexMarketplaces?.outputTruncated === true) {
+  if (
+    codexMarketplaces?.status === "failed" &&
+    codexMarketplaces.outputTruncated
+  ) {
     const truncatedMessage = formatCodexMarketplacesFailure(
       profile,
       codexMarketplaces,

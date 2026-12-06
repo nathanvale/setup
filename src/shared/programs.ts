@@ -125,6 +125,7 @@ export function runInspectProgram(
   args: readonly string[],
   envOverrides?: EnvOverrides,
   validatePath?: PathValidator,
+  timeoutMilliseconds: number = defaultTimeoutMilliseconds,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
     executable,
@@ -138,7 +139,7 @@ export function runInspectProgram(
   return programs.inspect({
     executable: resolved.executable,
     args: resolved.args,
-    timeoutMilliseconds: defaultTimeoutMilliseconds,
+    timeoutMilliseconds,
     outputLimitBytes: defaultOutputLimitBytes,
     shutdownMilliseconds: defaultShutdownMilliseconds,
   });

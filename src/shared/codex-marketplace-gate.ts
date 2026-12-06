@@ -41,22 +41,42 @@ export type CodexMarketplaceInstallResult = {
   readonly retireBlockedBy?: readonly string[];
 };
 
-type CodexMarketplaceNameMismatch = {
-  readonly declaredName: string;
-  readonly registeredName: string;
-  readonly source: string;
-};
+export type CodexMarketplaceStepKind =
+  | "marketplace-list"
+  | "declared-add"
+  | "plugin-list"
+  | "marketplace-remove";
 
-export type CodexMarketplacesStepOutcome = {
-  readonly confirmed: boolean;
-  readonly failedMarketplace: string | null;
-  readonly failedExitCode: number | null;
-  readonly failedStderr: string;
-  readonly timedOutMarketplace: string | null;
-  readonly outputTruncated: boolean;
-  readonly nameMismatch: CodexMarketplaceNameMismatch | null;
-  readonly envOverrideUnavailable: boolean;
-};
+export type CodexMarketplacesStepOutcome =
+  | {
+      readonly status: "settled";
+      readonly confirmed: true;
+    }
+  | {
+      readonly status: "failed";
+      readonly confirmed: boolean;
+      readonly stepKind: CodexMarketplaceStepKind;
+      readonly target: string;
+      readonly exitCode: number | null;
+      readonly stderr: string;
+      readonly timedOut: boolean;
+      readonly outputTruncated: boolean;
+    }
+  | {
+      readonly status: "name-mismatch";
+      readonly confirmed: true;
+      readonly stepKind: "declared-add";
+      readonly declaredName: string;
+      readonly registeredName: string;
+      readonly source: string;
+    }
+  | {
+      readonly status: "env-unavailable";
+      readonly confirmed: true;
+      readonly stepKind: "declared-add";
+      readonly target: string;
+      readonly reason: string;
+    };
 
 type CodexMarketplaceCheckStatus =
   | "in-place"
@@ -74,7 +94,12 @@ export type CodexMarketplaceCheckResult = {
   readonly retireBlockedBy?: readonly string[];
 };
 
+export type CodexMarketplaceInspectStepKind =
+  | "marketplace-list"
+  | "plugin-list";
+
 export type CodexMarketplaceInspectFailure = {
+  readonly stepKind: CodexMarketplaceInspectStepKind;
   readonly kind:
     | "truncated"
     | "unconfirmed"
@@ -90,38 +115,40 @@ export const codexMarketplaceGateRepair =
   "Move or disable the named plugins, then run setup install";
 
 export function failedMarketplaceOutcome(
-  name: string,
+  stepKind: CodexMarketplaceStepKind,
+  target: string,
   ran: ProgramResult,
   aborted: boolean,
 ): CodexMarketplacesStepOutcome | null {
   const confirmed = isConfirmedProgramResult(ran, aborted);
   if (confirmed && ran.exitCode === 0 && !ran.outputTruncated) return null;
   return {
+    status: "failed",
     confirmed,
-    failedMarketplace: name,
-    failedExitCode: ran.exitCode,
-    failedStderr: ran.stderr.trim(),
-    timedOutMarketplace: programTimedOut(ran) ? name : null,
+    stepKind,
+    target,
+    exitCode: ran.exitCode,
+    stderr: ran.stderr.trim(),
+    timedOut: programTimedOut(ran),
     outputTruncated: ran.outputTruncated,
-    nameMismatch: null,
-    envOverrideUnavailable: false,
   };
 }
 
 function codexStepErrorOutcome(
-  failedMarketplace: string,
-  failedExitCode: number | null,
-  failedStderr: string,
+  stepKind: CodexMarketplaceStepKind,
+  target: string,
+  exitCode: number | null,
+  stderr: string,
 ): CodexMarketplacesStepOutcome {
   return {
+    status: "failed",
     confirmed: true,
-    failedMarketplace,
-    failedExitCode,
-    failedStderr,
-    timedOutMarketplace: null,
+    stepKind,
+    target,
+    exitCode,
+    stderr,
+    timedOut: false,
     outputTruncated: false,
-    nameMismatch: null,
-    envOverrideUnavailable: false,
   };
 }
 
@@ -189,8 +216,12 @@ export async function applyOldCheckoutCodexMarketplaceGate<
     params.programs,
     params.codexExecutable,
     ["plugin", "list", "--json", "-m", dotfilesPersonalMarketplaceName],
+    undefined,
+    undefined,
+    params.timeoutMilliseconds,
   );
   const pluginListFailure = failedMarketplaceOutcome(
+    "plugin-list",
     dotfilesPersonalMarketplaceName,
     pluginListRun,
     params.signal.aborted,
@@ -200,6 +231,7 @@ export async function applyOldCheckoutCodexMarketplaceGate<
   const enabledPlugins = parseCodexPluginOutput(pluginListRun.stdout);
   if (enabledPlugins === null) {
     return codexStepErrorOutcome(
+      "plugin-list",
       dotfilesPersonalMarketplaceName,
       pluginListRun.exitCode,
       "codex plugin list --json -m personal returned invalid JSON or duplicate plugin names",
@@ -232,6 +264,7 @@ export async function applyOldCheckoutCodexMarketplaceGate<
     params.timeoutMilliseconds,
   );
   const removeFailure = failedMarketplaceOutcome(
+    "marketplace-remove",
     dotfilesPersonalMarketplaceName,
     removed,
     params.signal.aborted,
@@ -244,6 +277,7 @@ export async function applyOldCheckoutCodexMarketplaceGate<
     parsedRemove.marketplaceName !== dotfilesPersonalMarketplaceName
   ) {
     return codexStepErrorOutcome(
+      "marketplace-remove",
       dotfilesPersonalMarketplaceName,
       removed.exitCode,
       "codex plugin marketplace remove --json returned invalid JSON",
@@ -259,11 +293,13 @@ export async function applyOldCheckoutCodexMarketplaceGate<
 }
 
 export function inspectProgramFailure(
+  stepKind: CodexMarketplaceInspectStepKind,
   ran: ProgramResult,
   commandLabel: string,
 ): CodexMarketplaceInspectFailure | null {
   if (ran.outputTruncated) {
     return {
+      stepKind,
       kind: "truncated",
       exitCode: ran.exitCode,
       stderr: ran.stderr.trim(),
@@ -272,6 +308,7 @@ export function inspectProgramFailure(
   }
   if (!isConfirmedProgramResult(ran, false)) {
     return {
+      stepKind,
       kind: "unconfirmed",
       exitCode: ran.exitCode,
       stderr: ran.stderr.trim(),
@@ -280,6 +317,7 @@ export function inspectProgramFailure(
   }
   if (ran.exitCode !== 0) {
     return {
+      stepKind,
       kind: "exit-nonzero",
       exitCode: ran.exitCode,
       stderr: ran.stderr.trim(),
@@ -315,7 +353,7 @@ export async function inspectOldCheckoutCodexMarketplaceGate(params: {
     "-m",
     dotfilesPersonalMarketplaceName,
   ]);
-  const runFailure = inspectProgramFailure(ran, commandLabel);
+  const runFailure = inspectProgramFailure("plugin-list", ran, commandLabel);
   if (runFailure !== null) {
     return { ok: false, failure: runFailure };
   }
@@ -324,6 +362,7 @@ export async function inspectOldCheckoutCodexMarketplaceGate(params: {
     return {
       ok: false,
       failure: {
+        stepKind: "plugin-list",
         kind: "invalid-output",
         exitCode: ran.exitCode,
         stderr: ran.stderr.trim(),

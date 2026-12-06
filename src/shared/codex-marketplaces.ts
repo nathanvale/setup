@@ -326,7 +326,7 @@ export async function inspectCodexMarketplaces(params: {
         status: "missing",
       };
     }
-    const actualSource = listed.get(spec.name) ?? null;
+    const actualSource = listed.get(spec.name)?.source ?? null;
     return {
       name: spec.name,
       expectedSource: spec.source,
@@ -405,6 +405,8 @@ export function formatCodexMarketplacesFailure(
     }
     case "env-unavailable":
       return `Install step codex-marketplaces failed for ${profile} (${outcome.target}: ${outcome.reason}). ${missingEnvRepair}`;
+    case "path-unresolvable":
+      return `Install step codex-marketplaces failed for ${profile} (${outcome.target}: could not resolve ${outcome.targetPath}: ${outcome.reason}). Repair: fix access to ${outcome.targetPath}, then run setup install.`;
     case "failed": {
       const repair = repairForStepKind(
         outcome.stepKind,
@@ -435,6 +437,9 @@ export function formatCodexMarketplacesInspectFailure(
   profile: Profile,
   failure: CodexMarketplaceInspectFailure,
 ): string {
+  if (failure.kind === "path-unresolvable") {
+    return `Setup check could not inspect Codex marketplaces for ${profile} (could not resolve ${failure.targetPath}: ${failure.reason}). Repair: fix access to ${failure.targetPath}, then run setup check again.`;
+  }
   const repair = inspectRepairForStepKind(failure.stepKind);
   return `Setup check could not inspect Codex marketplaces for ${profile} (${failure.reason}; ${formatExitDetail(failure.exitCode)}).${formatStderrSuffix(failure.stderr)} ${repair}`;
 }

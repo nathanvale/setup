@@ -208,12 +208,22 @@ describe("Codex marketplace drift repair and stricter parsing", () => {
     });
     const parsedValid = parseCodexMarketplaceOutput(validPayload);
     expect(parsedValid).not.toBeNull();
-    expect(parsedValid?.get("absent-source-obj")).toBeNull();
-    expect(parsedValid?.get("null-fields")).toBeNull();
-    expect(parsedValid?.get("absent-fields")).toBeNull();
-    expect(parsedValid?.get("string-fields")).toBe(
-      "https://github.com/mattpocock/skills.git",
-    );
+    expect(parsedValid?.get("absent-source-obj")).toEqual({
+      sourceType: null,
+      source: null,
+    });
+    expect(parsedValid?.get("null-fields")).toEqual({
+      sourceType: null,
+      source: null,
+    });
+    expect(parsedValid?.get("absent-fields")).toEqual({
+      sourceType: null,
+      source: null,
+    });
+    expect(parsedValid?.get("string-fields")).toEqual({
+      sourceType: "git",
+      source: "https://github.com/mattpocock/skills.git",
+    });
 
     const malformedCases: readonly {
       readonly label: string;

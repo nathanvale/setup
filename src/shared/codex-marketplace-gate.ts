@@ -14,6 +14,7 @@ import type {
   RecordedEffect,
 } from "agent-cli-kernel";
 import {
+  type CodexMarketplaceEntry,
   parseCodexMarketplaceGateOutput,
   parseCodexPluginOutput,
 } from "./codex-marketplace-parse.ts";
@@ -76,6 +77,13 @@ export type CodexMarketplacesStepOutcome =
       readonly stepKind: "declared-add";
       readonly target: string;
       readonly reason: string;
+    }
+  | {
+      readonly status: "path-unresolvable";
+      readonly confirmed: true;
+      readonly target: string;
+      readonly targetPath: string;
+      readonly reason: string;
     };
 
 type CodexMarketplaceCheckStatus =
@@ -98,17 +106,24 @@ export type CodexMarketplaceInspectStepKind =
   | "marketplace-list"
   | "plugin-list";
 
-export type CodexMarketplaceInspectFailure = {
-  readonly stepKind: CodexMarketplaceInspectStepKind;
-  readonly kind:
-    | "truncated"
-    | "unconfirmed"
-    | "exit-nonzero"
-    | "invalid-output";
-  readonly exitCode: number | null;
-  readonly stderr: string;
-  readonly reason: string;
-};
+export type CodexMarketplaceInspectFailure =
+  | {
+      readonly stepKind: CodexMarketplaceInspectStepKind;
+      readonly kind:
+        | "truncated"
+        | "unconfirmed"
+        | "exit-nonzero"
+        | "invalid-output";
+      readonly exitCode: number | null;
+      readonly stderr: string;
+      readonly reason: string;
+    }
+  | {
+      readonly stepKind: "path-resolve";
+      readonly kind: "path-unresolvable";
+      readonly targetPath: string;
+      readonly reason: string;
+    };
 
 const dotfilesPersonalMarketplaceName = "personal";
 export const codexMarketplaceGateRepair =
@@ -152,50 +167,101 @@ function codexStepErrorOutcome(
   };
 }
 
-function resolvePathThroughExistingAncestor(targetPath: string): string {
+type ResolvedPathResult =
+  | { readonly ok: true; readonly resolvedPath: string }
+  | {
+      readonly ok: false;
+      readonly targetPath: string;
+      readonly reason: string;
+    };
+
+type CodexMarketplaceSourceCheck =
+  | { readonly status: "outside" }
+  | { readonly status: "inside"; readonly source: string }
+  | {
+      readonly status: "unresolvable";
+      readonly targetPath: string;
+      readonly reason: string;
+    };
+
+function resolvePathThroughExistingAncestor(
+  targetPath: string,
+): ResolvedPathResult {
   let current = resolve(targetPath);
   const trailingSegments: string[] = [];
   for (;;) {
     try {
       const realCurrent = realpathSync(current);
-      return trailingSegments.length === 0
-        ? realCurrent
-        : join(realCurrent, ...trailingSegments.reverse());
+      return {
+        ok: true,
+        resolvedPath:
+          trailingSegments.length === 0
+            ? realCurrent
+            : join(realCurrent, ...trailingSegments.reverse()),
+      };
     } catch (error) {
-      if (!isMissingError(error)) return resolve(targetPath);
+      const detail = error instanceof Error ? error.message : String(error);
+      if (!isMissingError(error)) {
+        return { ok: false, targetPath: current, reason: detail };
+      }
       const parent = dirname(current);
-      if (parent === current) return resolve(targetPath);
+      if (parent === current) {
+        return { ok: false, targetPath: current, reason: detail };
+      }
       trailingSegments.push(basename(current));
       current = parent;
     }
   }
 }
 
-function isCodexMarketplaceSourceInsideDotfiles(
-  source: string | null,
+function classifyCodexMarketplaceSource(
+  entry: CodexMarketplaceEntry | undefined,
   home: string,
-): boolean {
-  if (source === null || source.trim().length === 0) return false;
-  const candidate = source.startsWith("~/")
-    ? join(home, source.slice(2))
-    : source;
-  if (!isAbsolute(candidate)) return false;
+): CodexMarketplaceSourceCheck {
+  if (
+    entry === undefined ||
+    entry.sourceType !== "local" ||
+    entry.source === null ||
+    entry.source.trim().length === 0
+  ) {
+    return { status: "outside" };
+  }
+  const candidate = entry.source.startsWith("~/")
+    ? join(home, entry.source.slice(2))
+    : entry.source;
+  if (!isAbsolute(candidate)) return { status: "outside" };
   const realDotfilesRoot = resolvePathThroughExistingAncestor(
     join(home, "code", "dotfiles"),
   );
+  if (!realDotfilesRoot.ok) {
+    return {
+      status: "unresolvable",
+      targetPath: realDotfilesRoot.targetPath,
+      reason: realDotfilesRoot.reason,
+    };
+  }
   const realSource = resolvePathThroughExistingAncestor(candidate);
-  const rel = relative(realDotfilesRoot, realSource);
-  return (
+  if (!realSource.ok) {
+    return {
+      status: "unresolvable",
+      targetPath: realSource.targetPath,
+      reason: realSource.reason,
+    };
+  }
+  const rel = relative(realDotfilesRoot.resolvedPath, realSource.resolvedPath);
+  const inside =
     rel === "" ||
-    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-  );
+    (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+  return inside
+    ? { status: "inside", source: entry.source }
+    : { status: "outside" };
 }
 
 export async function applyOldCheckoutCodexMarketplaceGate<
   Effect extends string,
 >(params: {
   readonly home: string;
-  readonly listed: ReadonlyMap<string, string | null>;
+  readonly listed: ReadonlyMap<string, CodexMarketplaceEntry>;
   readonly codexExecutable: ExecutablePath;
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
@@ -203,14 +269,23 @@ export async function applyOldCheckoutCodexMarketplaceGate<
   readonly results: CodexMarketplaceInstallResult[];
   readonly timeoutMilliseconds?: number;
 }): Promise<CodexMarketplacesStepOutcome | null> {
-  const personalSource =
-    params.listed.get(dotfilesPersonalMarketplaceName) ?? null;
-  if (
-    personalSource === null ||
-    !isCodexMarketplaceSourceInsideDotfiles(personalSource, params.home)
-  ) {
+  const sourceCheck = classifyCodexMarketplaceSource(
+    params.listed.get(dotfilesPersonalMarketplaceName),
+    params.home,
+  );
+  if (sourceCheck.status === "outside") {
     return null;
   }
+  if (sourceCheck.status === "unresolvable") {
+    return {
+      status: "path-unresolvable",
+      confirmed: true,
+      target: dotfilesPersonalMarketplaceName,
+      targetPath: sourceCheck.targetPath,
+      reason: sourceCheck.reason,
+    };
+  }
+  const personalSource = sourceCheck.source;
 
   const pluginListRun = await runInspectProgram(
     params.programs,
@@ -329,21 +404,32 @@ export function inspectProgramFailure(
 
 export async function inspectOldCheckoutCodexMarketplaceGate(params: {
   readonly home: string;
-  readonly listed: ReadonlyMap<string, string | null>;
+  readonly listed: ReadonlyMap<string, CodexMarketplaceEntry>;
   readonly codexExecutable: ExecutablePath;
   readonly programs: ProgramsCapability;
 }): Promise<
   | { readonly ok: true; readonly entry: CodexMarketplaceCheckResult | null }
   | { readonly ok: false; readonly failure: CodexMarketplaceInspectFailure }
 > {
-  const personalSource =
-    params.listed.get(dotfilesPersonalMarketplaceName) ?? null;
-  if (
-    personalSource === null ||
-    !isCodexMarketplaceSourceInsideDotfiles(personalSource, params.home)
-  ) {
+  const sourceCheck = classifyCodexMarketplaceSource(
+    params.listed.get(dotfilesPersonalMarketplaceName),
+    params.home,
+  );
+  if (sourceCheck.status === "outside") {
     return { ok: true, entry: null };
   }
+  if (sourceCheck.status === "unresolvable") {
+    return {
+      ok: false,
+      failure: {
+        stepKind: "path-resolve",
+        kind: "path-unresolvable",
+        targetPath: sourceCheck.targetPath,
+        reason: sourceCheck.reason,
+      },
+    };
+  }
+  const personalSource = sourceCheck.source;
 
   const commandLabel = "codex plugin list --json -m personal";
   const ran = await runInspectProgram(params.programs, params.codexExecutable, [

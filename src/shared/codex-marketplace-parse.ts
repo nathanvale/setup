@@ -6,6 +6,11 @@ export type CodexMarketplaceSpec = {
   readonly source: string;
 };
 
+export type CodexMarketplaceEntry = {
+  readonly sourceType: string | null;
+  readonly source: string | null;
+};
+
 type CodexMarketplaceLoadResult =
   | { readonly ok: true; readonly specs: readonly CodexMarketplaceSpec[] }
   | {
@@ -136,28 +141,38 @@ function readTrimmedNonEmptyString(entry: object, key: string): string | null {
   return value;
 }
 
-function parseListedSource(entry: object): string | null | undefined {
+function parseListedSource(entry: object): CodexMarketplaceEntry | undefined {
   const rawSource: unknown = Reflect.get(entry, "marketplaceSource");
-  if (rawSource === undefined || rawSource === null) return null;
+  if (rawSource === undefined || rawSource === null) {
+    return { sourceType: null, source: null };
+  }
   if (typeof rawSource !== "object" || Array.isArray(rawSource)) {
     return undefined;
   }
-  const sourceType: unknown = Reflect.get(rawSource, "sourceType");
-  if (
-    sourceType !== undefined &&
-    sourceType !== null &&
-    typeof sourceType !== "string"
-  ) {
+  const rawSourceType: unknown = Reflect.get(rawSource, "sourceType");
+  let sourceType: string | null;
+  if (rawSourceType === undefined || rawSourceType === null) {
+    sourceType = null;
+  } else if (typeof rawSourceType === "string") {
+    sourceType = rawSourceType;
+  } else {
     return undefined;
   }
-  const source: unknown = Reflect.get(rawSource, "source");
-  if (source === undefined || source === null) return null;
-  return typeof source === "string" ? source : undefined;
+  const rawSourceValue: unknown = Reflect.get(rawSource, "source");
+  let source: string | null;
+  if (rawSourceValue === undefined || rawSourceValue === null) {
+    source = null;
+  } else if (typeof rawSourceValue === "string") {
+    source = rawSourceValue;
+  } else {
+    return undefined;
+  }
+  return { sourceType, source };
 }
 
 function parseListedMarketplaceEntry(
   item: unknown,
-): { readonly name: string; readonly source: string | null } | null {
+): { readonly name: string; readonly listed: CodexMarketplaceEntry } | null {
   if (typeof item !== "object" || item === null || Array.isArray(item)) {
     return null;
   }
@@ -167,25 +182,25 @@ function parseListedMarketplaceEntry(
   if (typeof root !== "string" || root.trim().length === 0) {
     return null;
   }
-  const source = parseListedSource(item);
-  if (source === undefined) return null;
-  return { name, source };
+  const listed = parseListedSource(item);
+  if (listed === undefined) return null;
+  return { name, listed };
 }
 
 export function parseCodexMarketplaceOutput(
   stdout: string,
-): ReadonlyMap<string, string | null> | null {
+): ReadonlyMap<string, CodexMarketplaceEntry> | null {
   const parsed = parseJsonObject(stdout);
   if (parsed === null) return null;
   const entries: unknown = Reflect.get(parsed, "marketplaces");
   if (!Array.isArray(entries)) return null;
-  const listed = new Map<string, string | null>();
+  const listed = new Map<string, CodexMarketplaceEntry>();
   for (const item of entries) {
     const parsedEntry = parseListedMarketplaceEntry(item);
     if (parsedEntry === null || listed.has(parsedEntry.name)) {
       return null;
     }
-    listed.set(parsedEntry.name, parsedEntry.source);
+    listed.set(parsedEntry.name, parsedEntry.listed);
   }
   return listed;
 }

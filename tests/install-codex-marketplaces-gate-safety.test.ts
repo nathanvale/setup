@@ -89,6 +89,7 @@ function assertFailClosedUnresolvable(params: {
   readonly logFile: string;
   readonly env: Readonly<Record<string, string>>;
   readonly expectedPath: string;
+  readonly unreadableHome?: boolean;
 }) {
   const installed = runInstallDesktop(params.env);
   expect(installed.exitCode).toBe(3);
@@ -100,7 +101,10 @@ function assertFailClosedUnresolvable(params: {
     "codex plugin marketplace list --json",
   ]);
 
-  const checked = runCheckDesktop(params.home, params.stateHome, params.env);
+  const checked =
+    params.unreadableHome === true
+      ? runSetupCli(["check", "--profile", "desktop", "--json"], params.env)
+      : runCheckDesktop(params.home, params.stateHome, params.env);
   expect(checked.exitCode).toBe(3);
   expect(checked.parsed).toMatchObject({
     result: {
@@ -137,9 +141,11 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
     chmodSync(lockedParent, 0o000);
     try {
       const { logFile, env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: listWithPersonalEntry(
-          { sourceType: "local", source: lockedPlugins },
-          lockedPlugins,
+        rawListStdout: JSON.stringify(
+          listWithPersonalEntry(
+            { sourceType: "local", source: lockedPlugins },
+            lockedPlugins,
+          ),
         ),
         pluginListPayload: buildPersonalPluginListPayload(lockedPlugins, []),
       });
@@ -149,6 +155,7 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
         logFile,
         env,
         expectedPath: lockedPlugins,
+        unreadableHome: true,
       });
     } finally {
       chmodSync(lockedParent, 0o700);
@@ -166,9 +173,8 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
       symlinkSync(loopA, loopB);
 
       const { logFile, env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: listWithPersonalEntry(
-          { sourceType: "local", source: loopA },
-          loopA,
+        rawListStdout: JSON.stringify(
+          listWithPersonalEntry({ sourceType: "local", source: loopA }, loopA),
         ),
         pluginListPayload: buildPersonalPluginListPayload(loopA, []),
       });
@@ -200,9 +206,11 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
       symlinkSync(dotfilesRoot, dotfilesLoop);
 
       const { logFile, env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: listWithPersonalEntry(
-          { sourceType: "local", source: otherPlugins },
-          otherPlugins,
+        rawListStdout: JSON.stringify(
+          listWithPersonalEntry(
+            { sourceType: "local", source: otherPlugins },
+            otherPlugins,
+          ),
         ),
         pluginListPayload: buildPersonalPluginListPayload(otherPlugins, []),
       });
@@ -230,9 +238,11 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
       );
 
       const { logFile, env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: listWithPersonalEntry(
-          { sourceType: "local", source: missingPlugins },
-          missingPlugins,
+        rawListStdout: JSON.stringify(
+          listWithPersonalEntry(
+            { sourceType: "local", source: missingPlugins },
+            missingPlugins,
+          ),
         ),
         pluginListPayload: buildPersonalPluginListPayload(missingPlugins, []),
       });
@@ -305,9 +315,8 @@ describe("Codex dotfiles personal marketplace gate safety", () => {
       try {
         const { home, stateHome, pluginsDir } = setupHomeWithLedger(root);
         const { logFile, env } = makeMarketplaceFixtureEnv(root, {
-          listPayload: listWithPersonalEntry(
-            testCase.buildSource(pluginsDir),
-            pluginsDir,
+          rawListStdout: JSON.stringify(
+            listWithPersonalEntry(testCase.buildSource(pluginsDir), pluginsDir),
           ),
           pluginListPayload: buildPersonalPluginListPayload(pluginsDir, []),
         });

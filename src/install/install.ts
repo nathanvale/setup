@@ -7,21 +7,21 @@ import {
   resolveAgentCliBackupCandidates,
 } from "../shared/agent-clis.ts";
 import {
-  type AppRepoInstallResult,
-  type AppReposStepOutcome,
   appReposConfirmed,
   appReposStopped,
   applyAppReposStep,
-  settledAppReposOutcome,
 } from "../shared/app-repos.ts";
 import {
   allBackupRowsDone,
   applyBackupRun,
   type BackupProgressHook,
-  type BackupRunResult,
   hasUnfinishedBackupRun,
 } from "../shared/backup.ts";
 import { nothingChanged } from "../shared/causes.ts";
+import {
+  applyCodexMarketplacesStep,
+  codexMarketplacesStopped,
+} from "../shared/codex-marketplaces.ts";
 import {
   inspectProfileState,
   loadProfilePlan,
@@ -30,8 +30,6 @@ import {
 import {
   allInstructionReposSettled,
   applyInstructionReposStep,
-  type InstructionRepoInstallResult,
-  type InstructionReposStepOutcome,
 } from "../shared/instruction-repos.ts";
 import { allOwnedKeysInPlace } from "../shared/owned-keys.ts";
 import { allPointersInPlace } from "../shared/pointers.ts";
@@ -40,29 +38,26 @@ import {
   allSeedsPresent,
   type SeedBeforePublishHook,
 } from "../shared/seeds.ts";
+import {
+  buildInstallSuccessPayload,
+  createInstallStepState,
+  toolFailureMessage,
+  unconfirmedInstallMessage,
+} from "./install-result.ts";
 import { runInstallPreflight } from "./preflight.ts";
-import type {
-  OwnedKeyInstallResult,
-  PointerInstallResult,
-  SeedInstallResult,
-} from "./rules.ts";
 import { backupOption, profileOption } from "./rules.ts";
 import { installStations } from "./stations.ts";
-import type { InstallItemResult, ToolsStepOutcome } from "./steps.ts";
 import {
   allLinksInPlace,
   applyLinksStep,
   applyOwnedKeysStep,
   applyPointersStep,
   applySeedsStep,
-  buildInstallSuccessPayload,
   findSupersededIncompleteTools,
   formatSupersededToolsWarning,
   nonRanCause,
   runToolsStep,
   toolFailed,
-  toolFailureMessage,
-  unconfirmedInstallMessage,
 } from "./steps.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
@@ -76,6 +71,7 @@ type InstallCommandOptions = {
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly toolsTimeoutMilliseconds?: number;
+  readonly codexMarketplaceTimeoutMilliseconds?: number;
   readonly onBeforeSeedPublish?: SeedBeforePublishHook;
   readonly onBackupProgress?: BackupProgressHook;
 };
@@ -98,6 +94,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     effects: [
       "app-repos.apply",
       "backup.apply",
+      "codex-marketplaces.apply",
       "install.tools",
       "instruction-repos.apply",
       "links.apply",
@@ -112,6 +109,10 @@ export function createInstallCommand(options: InstallCommandOptions) {
     stations: installStations(options.repoRoot),
     run: async (input, context) => {
       const backup = input["--backup"] === true;
+      const xdgDataHomeOption =
+        options.xdgDataHome === undefined
+          ? {}
+          : { xdgDataHome: options.xdgDataHome };
       const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
         loadProfilePlan(options, input["--profile"]);
 
@@ -124,9 +125,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         activeLinks,
         activeSeeds,
         seedErrors,
-        ...(options.xdgDataHome === undefined
-          ? {}
-          : { xdgDataHome: options.xdgDataHome }),
+        ...xdgDataHomeOption,
       });
       if (!preflight.ok) {
         if (
@@ -167,32 +166,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
         brewPath,
         misePath,
       } = preflight;
-      let tools: ToolsStepOutcome = {
-        confirmed: false,
-        brewExitCode: null,
-        miseExitCode: null,
-        timedOutTool: null,
-        brewLogPath: null,
-        brewLogError: null,
-        failedBrewEntries: [],
-        agentCliLinks: [],
-      };
-      let backupResult: BackupRunResult | null = null;
-      let backupConfirmed = false;
-      const appliedItems: InstallItemResult[] = [];
-      const appliedSeeds: SeedInstallResult[] = [];
-      const appliedPointers: PointerInstallResult[] = [];
-      const appliedOwnedKeys: OwnedKeyInstallResult[] = [];
-      const appliedInstructionRepos: InstructionRepoInstallResult[] = [];
-      const appliedAppRepos: AppRepoInstallResult[] = [];
-      let appReposOutcome: AppReposStepOutcome = settledAppReposOutcome;
-      let instructionReposOutcome: InstructionReposStepOutcome = {
-        confirmed: true,
-        failedRepo: null,
-        failedExitCode: null,
-        failedRepair: null,
-        timedOutRepo: null,
-      };
+      const stepState = createInstallStepState();
 
       const outcome = await options.state.transaction(
         context.state,
@@ -203,7 +177,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
           supersedeUnresolved: true,
         },
         async (transaction) => {
-          tools = await transaction.record(
+          stepState.tools = await transaction.record(
             "install.tools",
             (recorded) =>
               runToolsStep({
@@ -227,19 +201,19 @@ export function createInstallCommand(options: InstallCommandOptions) {
               }),
             (result) => Promise.resolve(result.confirmed),
           );
-          if (!tools.confirmed || toolFailed(tools)) return;
+          if (!stepState.tools.confirmed || toolFailed(stepState.tools)) return;
 
           const resolvedBackupCandidates = backup
             ? [
                 ...backupCandidates,
                 ...resolveAgentCliBackupCandidates(
                   agentCliBackupCandidates,
-                  tools.agentCliLinks,
+                  stepState.tools.agentCliLinks,
                 ),
               ]
             : [];
 
-          backupResult = await transaction.record(
+          stepState.backupResult = await transaction.record(
             "backup.apply",
             () =>
               (backup && resolvedBackupCandidates.length > 0) ||
@@ -247,21 +221,19 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 ? applyBackupRun({
                     candidates: resolvedBackupCandidates,
                     home: options.home,
-                    ...(options.xdgDataHome === undefined
-                      ? {}
-                      : { xdgDataHome: options.xdgDataHome }),
+                    ...xdgDataHomeOption,
                     ...(options.onBackupProgress === undefined
                       ? {}
                       : { onBackupProgress: options.onBackupProgress }),
                   })
                 : Promise.resolve(null),
             (result) => {
-              backupConfirmed =
+              stepState.backupConfirmed =
                 result === null || allBackupRowsDone(result.ledgerPath);
-              return Promise.resolve(backupConfirmed);
+              return Promise.resolve(stepState.backupConfirmed);
             },
           );
-          if (!backupConfirmed) return;
+          if (!stepState.backupConfirmed) return;
 
           await transaction.record(
             "missing-seeds.apply",
@@ -270,10 +242,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 activeSeeds,
                 home: options.home,
                 repoRoot: options.repoRoot,
-                appliedSeeds,
-                ...(options.xdgDataHome === undefined
-                  ? {}
-                  : { xdgDataHome: options.xdgDataHome }),
+                appliedSeeds: stepState.appliedSeeds,
+                ...xdgDataHomeOption,
                 ...(options.onBeforeSeedPublish === undefined
                   ? {}
                   : { onBeforeSeedPublish: options.onBeforeSeedPublish }),
@@ -291,14 +261,14 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 activeLinks,
                 options.home,
                 options.repoRoot,
-                appliedItems,
+                stepState.appliedItems,
               );
-              await applyAgentCliLinks(tools.agentCliLinks);
+              await applyAgentCliLinks(stepState.tools.agentCliLinks);
             },
             () =>
               Promise.resolve(
                 allLinksInPlace(activeLinks, options.home, options.repoRoot) &&
-                  allAgentCliLinksInPlace(tools.agentCliLinks),
+                  allAgentCliLinksInPlace(stepState.tools.agentCliLinks),
               ),
           );
 
@@ -309,7 +279,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 activePointers,
                 options.home,
                 options.repoRoot,
-                appliedPointers,
+                stepState.appliedPointers,
               ),
             () =>
               Promise.resolve(
@@ -324,12 +294,39 @@ export function createInstallCommand(options: InstallCommandOptions) {
           await transaction.record(
             "preferences.owned-keys",
             () =>
-              applyOwnedKeysStep(ownedKeySpecs, options.home, appliedOwnedKeys),
+              applyOwnedKeysStep(
+                ownedKeySpecs,
+                options.home,
+                stepState.appliedOwnedKeys,
+              ),
             () =>
               Promise.resolve(allOwnedKeysInPlace(ownedKeySpecs, options.home)),
           );
 
-          instructionReposOutcome = await transaction.record(
+          stepState.codexMarketplacesOutcome = await transaction.record(
+            "codex-marketplaces.apply",
+            (recorded) =>
+              applyCodexMarketplacesStep({
+                repoRoot: options.repoRoot,
+                programs: context.programs,
+                recorded,
+                validatePath: options.validatePath,
+                signal: context.signal,
+                results: stepState.appliedCodexMarketplaces,
+                ...(options.codexMarketplaceTimeoutMilliseconds === undefined
+                  ? {}
+                  : {
+                      timeoutMilliseconds:
+                        options.codexMarketplaceTimeoutMilliseconds,
+                    }),
+              }),
+            (result) => Promise.resolve(result.confirmed),
+          );
+          if (codexMarketplacesStopped(stepState.codexMarketplacesOutcome)) {
+            return;
+          }
+
+          stepState.instructionReposOutcome = await transaction.record(
             "instruction-repos.apply",
             (recorded) =>
               applyInstructionReposStep({
@@ -338,25 +335,25 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 home: options.home,
                 validatePath: options.validatePath,
                 signal: context.signal,
-                results: appliedInstructionRepos,
+                results: stepState.appliedInstructionRepos,
               }),
             (result) =>
               Promise.resolve(
                 result.confirmed &&
                   allInstructionReposSettled(
-                    appliedInstructionRepos,
+                    stepState.appliedInstructionRepos,
                     options.home,
                   ),
               ),
           );
           if (
-            !instructionReposOutcome.confirmed ||
-            instructionReposOutcome.failedRepo !== null
+            !stepState.instructionReposOutcome.confirmed ||
+            stepState.instructionReposOutcome.failedRepo !== null
           ) {
             return;
           }
 
-          appReposOutcome = await transaction.record(
+          stepState.appReposOutcome = await transaction.record(
             "app-repos.apply",
             (recorded) =>
               applyAppReposStep({
@@ -366,12 +363,16 @@ export function createInstallCommand(options: InstallCommandOptions) {
                 home: options.home,
                 validatePath: options.validatePath,
                 signal: context.signal,
-                results: appliedAppRepos,
+                results: stepState.appliedAppRepos,
               }),
             (result) =>
-              appReposConfirmed(result, appliedAppRepos, options.home),
+              appReposConfirmed(
+                result,
+                stepState.appliedAppRepos,
+                options.home,
+              ),
           );
-          if (appReposStopped(appReposOutcome)) return;
+          if (appReposStopped(stepState.appReposOutcome)) return;
 
           await transaction.record(
             "profile.write",
@@ -422,9 +423,10 @@ export function createInstallCommand(options: InstallCommandOptions) {
           {
             message: toolFailureMessage(
               profile,
-              tools,
-              instructionReposOutcome,
-              appReposOutcome,
+              stepState.tools,
+              stepState.instructionReposOutcome,
+              stepState.appReposOutcome,
+              stepState.codexMarketplacesOutcome,
             ),
             data: null,
             transaction: outcome.proof,
@@ -441,9 +443,10 @@ export function createInstallCommand(options: InstallCommandOptions) {
           {
             message: unconfirmedInstallMessage(
               profile,
-              tools,
-              instructionReposOutcome,
-              appReposOutcome,
+              stepState.tools,
+              stepState.instructionReposOutcome,
+              stepState.appReposOutcome,
+              stepState.codexMarketplacesOutcome,
             ),
             data: null,
             transaction: outcome.proof,
@@ -457,15 +460,8 @@ export function createInstallCommand(options: InstallCommandOptions) {
       );
       const { baseMessage, data } = buildInstallSuccessPayload({
         profile,
-        tools,
         misePath,
-        backup: backupResult,
-        appliedItems,
-        appliedSeeds,
-        appliedPointers,
-        appliedOwnedKeys,
-        appliedInstructionRepos,
-        appliedAppRepos,
+        stepState,
       });
       if (interruptedToolsIds.length > 0) {
         return context.result(

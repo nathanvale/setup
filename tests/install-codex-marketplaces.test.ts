@@ -7,6 +7,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { runInProcess } from "agent-cli-kernel";
+import { setupCli } from "../src/commands.ts";
 import {
   expectedDeclaredCodexMarketplaces,
   type FakeCodexOptions,
@@ -29,6 +31,8 @@ import {
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
+
+const repoRoot = join(import.meta.dir, "..");
 
 function makeMarketplaceFixtureEnv(
   root: string,
@@ -81,7 +85,7 @@ function buildListWithStates(
 }
 
 describe("Claude vendored marketplace and plugin owned keys (AC-1)", () => {
-  test("install adds nathanvale-vendored marketplace and enabled plugin, preserves autoUpdate, and second install changes no byte", () => {
+  test("install adds nathanvale-vendored marketplace and enabled plugin with only source owned, and second install changes no byte", () => {
     const root = testFolder("setup-71-ac1-");
     try {
       const { home, env } = makeMarketplaceFixtureEnv(root, null);
@@ -118,13 +122,13 @@ describe("Claude vendored marketplace and plugin owned keys (AC-1)", () => {
         merged,
         "extraKnownMarketplaces",
       );
-      expect(marketplaces).toMatchObject({
-        "nathanvale-vendored": {
-          source: {
-            source: "github",
-            repo: "nathanvale/skills-vendored",
-          },
-          autoUpdate: true,
+      if (typeof marketplaces !== "object" || marketplaces === null) {
+        throw new Error("Expected extraKnownMarketplaces object.");
+      }
+      expect(Reflect.get(marketplaces, "nathanvale-vendored")).toEqual({
+        source: {
+          source: "github",
+          repo: "nathanvale/skills-vendored",
         },
       });
       const enabledPlugins: unknown = Reflect.get(merged, "enabledPlugins");
@@ -365,12 +369,59 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
           outcome: "failed",
         },
       });
-      const result: unknown = Reflect.get(Object(installed.parsed), "result");
-      const message: unknown = Reflect.get(Object(result), "message");
+      const message: unknown = Reflect.get(Object(installed.parsed), "message");
       expect(typeof message).toBe("string");
       expect(String(message)).toContain("42");
       expect(String(message)).toContain("permission denied adding marketplace");
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("timed-out marketplace add reports timeout and stderr and sets install result to failed", async () => {
+    const root = testFolder("setup-71-add-timeout-");
+    const previousPath = process.env.PATH;
+    try {
+      const partialList = {
+        marketplaces: recordedCodexMarketplacePayload.marketplaces.filter(
+          (entry) => entry.name !== "nathanvale-vendored",
+        ),
+      };
+      const { home, stateHome, env } = makeMarketplaceFixtureEnv(root, {
+        listPayload: partialList,
+        sleepAddSeconds: 2,
+        sleepAddStderr: "network stalled adding marketplace",
+      });
+      process.env.PATH = env.PATH;
+
+      const { contract, setup } = setupCli({
+        repoRoot,
+        home,
+        stateRoot: join(stateHome, "setup"),
+        platform: "darwin",
+        codexMarketplaceTimeoutMilliseconds: 200,
+      });
+      const run = runInProcess(contract, setup);
+      const timedOut = await run(["install", "--profile", "desktop", "--json"]);
+      expect(timedOut).toMatchObject({
+        kind: "envelope",
+        exitCode: 3,
+        envelope: {
+          result: {
+            causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
+            outcome: "failed",
+          },
+        },
+      });
+      if (timedOut.kind !== "envelope") {
+        throw new Error(`Unexpected result kind: ${timedOut.kind}`);
+      }
+      expect(timedOut.envelope.message).toContain("timed out");
+      expect(timedOut.envelope.message).toContain(
+        "network stalled adding marketplace",
+      );
+    } finally {
+      process.env.PATH = previousPath;
       rmSync(root, { recursive: true, force: true });
     }
   });

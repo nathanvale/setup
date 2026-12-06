@@ -10,6 +10,10 @@ import {
   inspectAppRepos,
 } from "../shared/app-repos.ts";
 import { causes } from "../shared/causes.ts";
+import {
+  type CodexMarketplaceCheckResult,
+  inspectCodexMarketplaces,
+} from "../shared/codex-marketplaces.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
@@ -159,6 +163,18 @@ async function checkRepoMise(params: {
   );
 }
 
+function formatDriftedCodexMarketplaces(
+  codexMarketplaces: readonly CodexMarketplaceCheckResult[],
+): string {
+  const drifted = codexMarketplaces.filter(
+    (item) => item.status !== "in-place" && item.status !== "skipped",
+  );
+  if (drifted.length === 0) return "";
+  return ` Drifted Codex marketplace(s): ${drifted
+    .map((item) => `${item.name} (${item.status})`)
+    .join(", ")}.`;
+}
+
 function formatCheckDriftMessage(params: {
   readonly profile: Profile;
   readonly items: readonly CheckItemResult[];
@@ -167,6 +183,7 @@ function formatCheckDriftMessage(params: {
   readonly ownedKeys: readonly OwnedKeyCheckResult[];
   readonly agentClis: readonly AgentCliCheckResult[];
   readonly appRepos: readonly AppRepoCheckResult[];
+  readonly codexMarketplaces: readonly CodexMarketplaceCheckResult[];
 }): string {
   const driftedLinks = params.items.filter(
     (item) => item.status !== "in-place",
@@ -205,7 +222,10 @@ function formatCheckDriftMessage(params: {
     missingAppRepoCommands.length === 0
       ? ""
       : ` Missing app repository command(s): ${missingAppRepoCommands.join(", ")}.`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}`;
+  const driftedMarketplacesSuffix = formatDriftedCodexMarketplaces(
+    params.codexMarketplaces,
+  );
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}`;
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {
@@ -248,6 +268,21 @@ export function createCheckCommand(options: CheckCommandOptions) {
           },
         },
         independentObservable: "setup.check:drift",
+      }),
+      station(causes, {
+        ...stationWords,
+        commandIdentity: "setup.check",
+        causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
+        trigger:
+          "One or more declared Codex marketplaces are missing or have a different source.",
+        repairAction: "Run setup install",
+        guidance: {
+          next: {
+            kind: "instruction",
+            text: "Run setup install",
+          },
+        },
+        independentObservable: "setup.check:codex-marketplace-drift",
       }),
       station(causes, {
         ...stationWords,
@@ -323,7 +358,12 @@ export function createCheckCommand(options: CheckCommandOptions) {
       });
       const profileState = inspectProfileState(options.home, profile);
       const appRepos = inspectAppRepos(profile, options.home);
-      const ok =
+      const codexMarketplaces = await inspectCodexMarketplaces({
+        repoRoot: options.repoRoot,
+        programs: context.programs,
+        validatePath: options.validatePath,
+      });
+      const otherChecksOk =
         (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
         miseCheck.status === "in-place" &&
         agentClis.every((item) => item.status === "in-place") &&
@@ -333,6 +373,10 @@ export function createCheckCommand(options: CheckCommandOptions) {
         ownedKeys.every((item) => item.status === "in-place") &&
         appRepos.every((item) => item.status === "in-place") &&
         profileState.status === "in-place";
+      const codexMarketplacesOk = codexMarketplaces.every(
+        (item) => item.status === "in-place" || item.status === "skipped",
+      );
+      const ok = otherChecksOk && codexMarketplacesOk;
 
       const data = {
         profile,
@@ -346,6 +390,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         pointers,
         ownedKeys,
         appRepos,
+        codexMarketplaces,
       };
 
       if (ok) {
@@ -356,6 +401,20 @@ export function createCheckCommand(options: CheckCommandOptions) {
           },
           {
             message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
+            data,
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      if (!codexMarketplacesOk && otherChecksOk) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
+          },
+          {
+            message: `Setup check found Codex marketplace drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)}`,
             data,
             effects: nothingChanged,
           },
@@ -376,6 +435,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             ownedKeys,
             agentClis,
             appRepos,
+            codexMarketplaces,
           }),
           data,
           effects: nothingChanged,

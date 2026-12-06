@@ -5,6 +5,7 @@ import {
   instructionOverrideRepair,
   piSettingsRepair,
   piSkillPathRepair,
+  piSkillPathResolveRepair,
 } from "../shared/instruction-overrides.ts";
 import { formatSupersededToolsNextText } from "./steps.ts";
 
@@ -379,7 +380,7 @@ export function checkStations() {
       commandIdentity: "setup.check",
       causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH",
       trigger:
-        "One or more Pi settings.json skills entries resolve inside ~/code/dotfiles/ or cannot be resolved.",
+        "One or more Pi settings.json skills entries resolve inside ~/code/dotfiles/.",
       repairAction: piSkillPathRepair,
       guidance: {
         next: {
@@ -388,6 +389,21 @@ export function checkStations() {
         },
       },
       independentObservable: "setup.check:pi-skill-path",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE",
+      trigger:
+        "One or more Pi settings.json skills entries could not be resolved (such as a symlink loop or permission error).",
+      repairAction: piSkillPathResolveRepair,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: piSkillPathResolveRepair,
+        },
+      },
+      independentObservable: "setup.check:pi-skill-path-unresolvable",
     }),
     station(causes, {
       ...stationWords,

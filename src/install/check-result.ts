@@ -7,11 +7,13 @@ import {
 } from "../shared/codex-marketplaces.ts";
 import {
   formatInstructionOverridesFinding,
+  formatPiSkillPathResolveFinding,
   formatPiSkillPathsFinding,
   type InstructionOverrideCheckResult,
   instructionOverrideRepair,
   type PiSkillPathCheckResult,
   piSkillPathRepair,
+  piSkillPathResolveRepair,
 } from "../shared/instruction-overrides.ts";
 import type {
   CheckItemResult,
@@ -99,13 +101,21 @@ function formatCheckDriftMessage(params: {
   const piSkillPathsSuffix = formatPiSkillPathsFinding(params.piSkillPaths);
   const piSkillPathsRepairSuffix =
     piSkillPathsSuffix.length === 0 ? "" : ` Repair: ${piSkillPathRepair}.`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}`;
+  const unresolvablePiSkillPathsSuffix = formatPiSkillPathResolveFinding(
+    params.piSkillPaths,
+  );
+  const unresolvablePiSkillPathsRepairSuffix =
+    unresolvablePiSkillPathsSuffix.length === 0
+      ? ""
+      : ` Repair: ${piSkillPathResolveRepair}`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}${unresolvablePiSkillPathsSuffix}${unresolvablePiSkillPathsRepairSuffix}`;
 }
 
 type CheckOutcomeCauseCode =
   | "SUCCESS_UNCHANGED"
   | "DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE"
   | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH"
+  | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE"
   | "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT"
   | "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT"
   | "DOMAIN_SETUP_CHECK_DRIFT";
@@ -150,7 +160,8 @@ type FailedCheckDomain =
   | "base"
   | "codexMarketplaces"
   | "instructionOverrides"
-  | "piSkillPaths";
+  | "piSkillPaths"
+  | "piSkillPathsUnresolvable";
 
 function collectFailedDomains(
   params: CheckOutcomeParams,
@@ -167,8 +178,11 @@ function collectFailedDomains(
   if (!params.instructionOverrides.every((item) => item.status === "absent")) {
     failed.push("instructionOverrides");
   }
-  if (!params.piSkillPaths.every((item) => item.status === "in-place")) {
+  if (params.piSkillPaths.some((item) => item.status === "in-dotfiles")) {
     failed.push("piSkillPaths");
+  }
+  if (params.piSkillPaths.some((item) => item.status === "unresolvable")) {
+    failed.push("piSkillPathsUnresolvable");
   }
   return failed;
 }
@@ -215,6 +229,13 @@ export function evaluateCheckOutcome(params: CheckOutcomeParams): CheckOutcome {
         ok: false,
         causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH",
         message: `Setup check found Pi skill path(s) inside dotfiles for ${params.profile}.${formatPiSkillPathsFinding(params.piSkillPaths)} Repair: ${piSkillPathRepair}.`,
+      };
+    }
+    if (only === "piSkillPathsUnresolvable") {
+      return {
+        ok: false,
+        causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE",
+        message: `Setup check could not resolve Pi skill path(s) for ${params.profile}.${formatPiSkillPathResolveFinding(params.piSkillPaths)} Repair: ${piSkillPathResolveRepair}`,
       };
     }
     if (only === "codexMarketplaces") {

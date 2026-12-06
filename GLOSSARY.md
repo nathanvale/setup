@@ -26,7 +26,7 @@ The first migration step (`setup migration plan|apply|revert config-split`). It 
 
 **Drift**:
 
-A mismatch reported by `setup check` when an installed link, seed, instruction pointer, owned key, agent CLI, app repository, declared Codex marketplace, instruction override, or Pi skill path inside `~/code/dotfiles/` is missing or differs from the repository's declaration. Each drift kind carries its own cause code (`DOMAIN_SETUP_CHECK_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT`, `DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE`, `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE`) and repair text so the operator knows which action reconciles it.
+A mismatch reported by `setup check` when an installed link, seed, instruction pointer, owned key, agent CLI, app repository, declared Codex marketplace, instruction override, or Pi skill path inside `~/code/dotfiles/` is missing or differs from the repository's declaration. Each drift kind carries its own cause code (`DOMAIN_SETUP_CHECK_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT`, `DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE`, `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, `DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE`, `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE`) and repair text so the operator knows which action reconciles it.
 
 ## Fallow gate
 
@@ -112,7 +112,7 @@ A single JSON Pointer path declared in an `owned-key/*.json` file whose exact va
 
 **Pi skill path**:
 
-An entry in `~/.pi/agent/settings.json` under the `skills` string array. Relative entries resolve from `~/.pi/agent` and `~` expands against `$HOME`. `setup check` resolves each entry by real path and reports any entry inside `~/code/dotfiles/` under `piSkillPaths` with cause code `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, or fails closed with `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE` when `~/.pi/agent/settings.json` is unreadable or malformed. Setup owns no Pi `skills` key and only reports.
+An entry in `~/.pi/agent/settings.json` under the `skills` string array. Relative entries resolve from `~/.pi/agent` and `~` expands against `$HOME`. `setup check` resolves each entry by real path and reports any entry inside `~/code/dotfiles/` under `piSkillPaths` with cause code `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, reports any unresolvable entry (such as a symlink loop or permission error) with status `unresolvable` and cause code `DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE`, or fails closed with `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE` when `~/.pi/agent/settings.json` is unreadable or malformed. Setup owns no Pi `skills` key and only reports.
 
 ## Profile
 

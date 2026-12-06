@@ -2,7 +2,11 @@ import { lstatSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { expandHomePath } from "../install/rules.ts";
 import { isPathInsideRoots } from "../migration/rules.ts";
-import { isMissingError, resolvePathSafely } from "./filesystem.ts";
+import {
+  isMissingError,
+  resolvePathSafely,
+  resolvePathWithReason,
+} from "./filesystem.ts";
 import { isPlainObject } from "./owned-key-doc.ts";
 
 type InstructionOverrideStatus = "absent" | "present" | "unreadable";
@@ -13,13 +17,23 @@ export type InstructionOverrideCheckResult = {
   readonly status: InstructionOverrideStatus;
 };
 
-type PiSkillPathStatus = "in-place" | "in-dotfiles" | "unresolvable";
-
-export type PiSkillPathCheckResult = {
-  readonly entry: string;
-  readonly resolvedPath: string | null;
-  readonly status: PiSkillPathStatus;
-};
+export type PiSkillPathCheckResult =
+  | {
+      readonly entry: string;
+      readonly resolvedPath: string;
+      readonly status: "in-place";
+    }
+  | {
+      readonly entry: string;
+      readonly resolvedPath: string;
+      readonly status: "in-dotfiles";
+    }
+  | {
+      readonly entry: string;
+      readonly resolvedPath: null;
+      readonly status: "unresolvable";
+      readonly reason: string;
+    };
 
 type PiSettingsInspectFailure = {
   readonly kind: "unreadable" | "invalid-json" | "invalid-shape";
@@ -41,6 +55,9 @@ export const instructionOverrideRepair = "Remove or rename the override file";
 
 export const piSkillPathRepair =
   "Edit the entry in ~/.pi/agent/settings.json (or with Pi's /settings)";
+
+export const piSkillPathResolveRepair =
+  "Fix or remove the entry in ~/.pi/agent/settings.json, then run setup check again.";
 
 export const piSettingsRepair =
   "Fix or restore ~/.pi/agent/settings.json so it is readable JSON with a string[] skills field, then run setup check again.";
@@ -240,14 +257,19 @@ function classifyPiSkillEntry(
   const candidate = isAbsolute(expanded)
     ? expanded
     : resolve(piAgentDir, expanded);
-  const resolvedPath = resolvePathSafely(candidate);
-  if (resolvedPath === null) {
-    return { entry, resolvedPath: null, status: "unresolvable" };
+  const resolved = resolvePathWithReason(candidate);
+  if (!resolved.ok) {
+    return {
+      entry,
+      resolvedPath: null,
+      status: "unresolvable",
+      reason: resolved.reason,
+    };
   }
   return {
     entry,
-    resolvedPath,
-    status: isPathInsideRoots(resolvedPath, dotfilesRoots)
+    resolvedPath: resolved.resolvedPath,
+    status: isPathInsideRoots(resolved.resolvedPath, dotfilesRoots)
       ? "in-dotfiles"
       : "in-place",
   };
@@ -289,14 +311,22 @@ export function formatInstructionOverridesFinding(
 export function formatPiSkillPathsFinding(
   skillPaths: readonly PiSkillPathCheckResult[],
 ): string {
-  const offending = skillPaths.filter((item) => item.status !== "in-place");
+  const offending = skillPaths.filter((item) => item.status === "in-dotfiles");
   if (offending.length === 0) return "";
   return ` Pi skill path(s) inside dotfiles: ${offending
-    .map((item) =>
-      item.resolvedPath === null
-        ? `${item.entry} (${item.status})`
-        : `${item.entry} -> ${item.resolvedPath}`,
-    )
+    .map((item) => `${item.entry} -> ${item.resolvedPath}`)
+    .join(", ")}.`;
+}
+
+export function formatPiSkillPathResolveFinding(
+  skillPaths: readonly PiSkillPathCheckResult[],
+): string {
+  const unresolvable = skillPaths.filter(
+    (item) => item.status === "unresolvable",
+  );
+  if (unresolvable.length === 0) return "";
+  return ` Pi skill path(s) could not be resolved: ${unresolvable
+    .map((item) => `${item.entry} (${item.reason})`)
     .join(", ")}.`;
 }
 

@@ -239,32 +239,54 @@ function pushPathComponents(stack: string[], pathValue: string): void {
   }
 }
 
+type ResolvePathResult =
+  | { readonly ok: true; readonly resolvedPath: string }
+  | { readonly ok: false; readonly reason: string };
+
+type StepPathResult =
+  | { readonly ok: true; readonly hops: number }
+  | { readonly ok: false; readonly reason: string };
+
+function describeResolveError(error: unknown): string {
+  const code: unknown = Reflect.get(Object(error), "code");
+  if (code === "ELOOP") return "symlink loop";
+  if (code === "EACCES" || code === "EPERM") return "permission denied";
+  if (typeof code === "string" && code.length > 0) {
+    return `filesystem error (${code})`;
+  }
+  return "filesystem error";
+}
+
 function stepPathComponent(
   part: string,
   resolvedParts: string[],
   pending: string[],
   hops: number,
-): number | null {
+): StepPathResult {
   const candidate = `/${[...resolvedParts, part].join("/")}`;
   try {
     const stat = lstatSync(candidate);
     if (!stat.isSymbolicLink()) {
       resolvedParts.push(part);
-      return hops;
+      return { ok: true, hops };
     }
-    if (hops >= maxSymlinkHops) return null;
+    if (hops >= maxSymlinkHops) {
+      return { ok: false, reason: "symlink loop" };
+    }
     const target = readlinkSync(candidate);
     if (target.startsWith("/")) resolvedParts.length = 0;
     pushPathComponents(pending, target);
-    return hops + 1;
+    return { ok: true, hops: hops + 1 };
   } catch (error) {
-    if (!isMissingError(error)) return null;
+    if (!isMissingError(error)) {
+      return { ok: false, reason: describeResolveError(error) };
+    }
     resolvedParts.push(part);
-    return hops;
+    return { ok: true, hops };
   }
 }
 
-export function resolvePathSafely(fullPath: string): string | null {
+export function resolvePathWithReason(fullPath: string): ResolvePathResult {
   const absoluteStart = isAbsolute(fullPath) ? fullPath : resolve(fullPath);
   const resolvedParts: string[] = [];
   const pending: string[] = [];
@@ -278,10 +300,15 @@ export function resolvePathSafely(fullPath: string): string | null {
       resolvedParts.pop();
       continue;
     }
-    const nextHops = stepPathComponent(part, resolvedParts, pending, hops);
-    if (nextHops === null) return null;
-    hops = nextHops;
+    const step = stepPathComponent(part, resolvedParts, pending, hops);
+    if (!step.ok) return step;
+    hops = step.hops;
   }
 
-  return `/${resolvedParts.join("/")}`;
+  return { ok: true, resolvedPath: `/${resolvedParts.join("/")}` };
+}
+
+export function resolvePathSafely(fullPath: string): string | null {
+  const result = resolvePathWithReason(fullPath);
+  return result.ok ? result.resolvedPath : null;
 }

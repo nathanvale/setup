@@ -123,7 +123,10 @@ describe("real codex marketplace probe (AC-8)", () => {
 
       const listed = parseCodexMarketplaceOutput(listRun.stdout.toString());
       expect(listed).not.toBeNull();
-      expect(listed?.get(probeMarketplaceName)).toBe(marketplaceDir);
+      expect(listed?.get(probeMarketplaceName)).toEqual({
+        sourceType: "local",
+        source: marketplaceDir,
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

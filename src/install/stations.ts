@@ -1,6 +1,13 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
-import { causes, handoffGuidance, stationWords } from "../shared/causes.ts";
+import {
+  causes,
+  handoffGuidance,
+  instructionGuidance,
+  stationWords,
+} from "../shared/causes.ts";
+import { codexHookTrustRepair } from "../shared/codex-hook-trust.ts";
+import { codexMarketplaceGateRepair } from "../shared/codex-marketplaces.ts";
 import {
   instructionOverrideRepair,
   piSettingsRepair,
@@ -9,6 +16,8 @@ import {
 } from "../shared/instruction-overrides.ts";
 import { formatSupersededToolsNextText } from "./steps.ts";
 
+const codexHookTrustUnreadableRepair =
+  "Repair or restore ~/.codex/config.toml so it is a readable regular TOML file, then run setup check again.";
 const unresolvedRepair =
   "Run setup status to inspect unfinished setup operations, check the affected tools and files by hand, then run setup install again.";
 
@@ -302,6 +311,21 @@ export function checkStations() {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.check",
+      causeCode: "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED",
+      trigger:
+        "All checks passed, but the dotfiles personal Codex marketplace is still held by enabled plugins.",
+      repairAction: null,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: codexMarketplaceGateRepair,
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-retire-blocked",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
       causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
       trigger: "One or more tools or links are missing, different, or linked.",
       repairAction:
@@ -366,13 +390,8 @@ export function checkStations() {
       causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED",
       trigger:
         "One or more setup-owned Codex hooks are absent, modified, or disabled in ~/.codex/config.toml.",
-      repairAction: "Open codex, run /hooks and review the setup hooks",
-      guidance: {
-        next: {
-          kind: "instruction",
-          text: "Open codex, run /hooks and review the setup hooks",
-        },
-      },
+      repairAction: codexHookTrustRepair,
+      guidance: instructionGuidance(codexHookTrustRepair),
       independentObservable: "setup.check:codex-hook-untrusted",
     }),
     station(causes, {
@@ -380,14 +399,8 @@ export function checkStations() {
       commandIdentity: "setup.check",
       causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_TRUST_UNREADABLE",
       trigger: "~/.codex/config.toml is unreadable, linked, or not valid TOML.",
-      repairAction:
-        "Repair or restore ~/.codex/config.toml so it is a readable regular TOML file, then run setup check again.",
-      guidance: {
-        next: {
-          kind: "instruction",
-          text: "Repair or restore ~/.codex/config.toml so it is a readable regular TOML file, then run setup check again.",
-        },
-      },
+      repairAction: codexHookTrustUnreadableRepair,
+      guidance: instructionGuidance(codexHookTrustUnreadableRepair),
       independentObservable: "setup.check:codex-hook-trust-unreadable",
     }),
     station(causes, {

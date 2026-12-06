@@ -108,6 +108,56 @@ function recordedAddPayload(marketplaceName: string) {
   } as const;
 }
 
+type RecordedCodexPluginListEntry = {
+  readonly pluginId: string;
+  readonly name: string;
+  readonly marketplaceName: string;
+  readonly version: string;
+  readonly installed: boolean;
+  readonly enabled: boolean;
+  readonly source:
+    | { readonly source: "local"; readonly path: string }
+    | { readonly source: "git"; readonly url: string; readonly ref: string };
+  readonly marketplaceSource: {
+    readonly sourceType: string;
+    readonly source: string;
+  };
+  readonly installPolicy: string;
+  readonly authPolicy: string;
+};
+
+type RecordedCodexPluginListPayload = {
+  readonly installed: readonly RecordedCodexPluginListEntry[];
+  readonly available: readonly unknown[];
+};
+
+export function buildPersonalPluginListPayload(
+  marketplacePath: string,
+  entries: readonly { readonly name: string; readonly enabled: boolean }[],
+): RecordedCodexPluginListPayload {
+  return {
+    installed: entries.map((entry) => ({
+      pluginId: `${entry.name}@personal`,
+      name: entry.name,
+      marketplaceName: "personal",
+      version: "0.1.0",
+      installed: true,
+      enabled: entry.enabled,
+      source: {
+        source: "local",
+        path: join(marketplacePath, entry.name),
+      },
+      marketplaceSource: {
+        sourceType: "local",
+        source: marketplacePath,
+      },
+      installPolicy: "AVAILABLE",
+      authPolicy: "ON_INSTALL",
+    })),
+    available: [],
+  };
+}
+
 type FakeCodexOptions = {
   readonly listPayload?: RecordedCodexMarketplacePayload;
   readonly rawListStdout?: string;
@@ -123,6 +173,21 @@ type FakeCodexOptions = {
   readonly addNameOverrides?: Readonly<Record<string, string>>;
   readonly rawAddStdout?: string;
   readonly addEnvLogFile?: string;
+  readonly pluginListPayload?: RecordedCodexPluginListPayload;
+  readonly rawPluginListStdout?: string;
+  readonly pluginListExitCode?: number;
+  readonly pluginListStderr?: string;
+  readonly pluginListPadStderr?: boolean;
+  readonly sleepPluginListSeconds?: number;
+  readonly sleepPluginListStderr?: string;
+  readonly failRemoveName?: string;
+  readonly failRemoveExitCode?: number;
+  readonly failRemoveStderr?: string;
+  readonly removePadStderr?: boolean;
+  readonly sleepRemoveSeconds?: number;
+  readonly sleepRemoveStderr?: string;
+  readonly rawRemoveStdout?: string;
+  readonly removeNameOverride?: string;
 };
 
 function quotePosixShell(value: string): string {
@@ -173,6 +238,75 @@ const emitOverflowStderrLines = `emit_overflow_stderr() {
   done
 }`;
 
+function buildPluginListShellBlock(options: FakeCodexOptions): string {
+  const pluginListStdout =
+    options.rawPluginListStdout ??
+    JSON.stringify(
+      options.pluginListPayload ?? { installed: [], available: [] },
+    );
+  const pluginListExitCode = options.pluginListExitCode ?? 0;
+  const pluginListStderr = options.pluginListStderr ?? "";
+  const pluginListPadStderr = options.pluginListPadStderr === true ? 1 : 0;
+  const sleepPluginListSeconds = options.sleepPluginListSeconds ?? 0;
+  const sleepPluginListStderr = options.sleepPluginListStderr ?? "";
+  return `if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "list" ]; then
+  if [ ${String(sleepPluginListSeconds)} -gt 0 ]; then
+    if [ -n ${quotePosixShell(sleepPluginListStderr)} ]; then
+      printf '%s\\n' ${quotePosixShell(sleepPluginListStderr)} >&2
+    fi
+    sleep ${String(sleepPluginListSeconds)}
+    exit 0
+  fi
+  if [ -n ${quotePosixShell(pluginListStderr)} ]; then
+    printf '%s\\n' ${quotePosixShell(pluginListStderr)} >&2
+  fi
+  if [ ${String(pluginListPadStderr)} -eq 1 ]; then
+    emit_overflow_stderr
+  fi
+  printf '%s\\n' ${quotePosixShell(pluginListStdout)}
+  exit ${String(pluginListExitCode)}
+fi`;
+}
+
+function buildRemoveShellBlock(options: FakeCodexOptions): string {
+  const failRemoveName = options.failRemoveName ?? "";
+  const failRemoveExitCode = options.failRemoveExitCode ?? 1;
+  const failRemoveStderr = options.failRemoveStderr ?? "";
+  const removePadStderr = options.removePadStderr === true ? 1 : 0;
+  const sleepRemoveSeconds = options.sleepRemoveSeconds ?? 0;
+  const sleepRemoveStderr = options.sleepRemoveStderr ?? "";
+  const removeNameOverride = options.removeNameOverride ?? "";
+  const removeStdoutSnippet =
+    options.rawRemoveStdout !== undefined
+      ? `  printf '%s\\n' ${quotePosixShell(options.rawRemoveStdout)}`
+      : `  reported_name="$remove_name"
+  if [ -n ${quotePosixShell(removeNameOverride)} ]; then
+    reported_name=${quotePosixShell(removeNameOverride)}
+  fi
+  printf '{"marketplaceName":"%s","installedRoot":null}\\n' "$reported_name"`;
+  return `if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "remove" ]; then
+  remove_name="\${4:-}"
+  if [ ${String(sleepRemoveSeconds)} -gt 0 ]; then
+    if [ -n ${quotePosixShell(sleepRemoveStderr)} ]; then
+      printf '%s\\n' ${quotePosixShell(sleepRemoveStderr)} >&2
+    fi
+    sleep ${String(sleepRemoveSeconds)}
+    exit 0
+  fi
+  if [ -n ${quotePosixShell(failRemoveName)} ] && [ "$remove_name" = ${quotePosixShell(failRemoveName)} ]; then
+    if [ -n ${quotePosixShell(failRemoveStderr)} ]; then
+      printf '%s\\n' ${quotePosixShell(failRemoveStderr)} >&2
+    fi
+    exit ${String(failRemoveExitCode)}
+  fi
+  if [ ${String(removePadStderr)} -eq 1 ]; then
+    emit_overflow_stderr
+  fi
+${removeStdoutSnippet}
+  exit 0
+fi`;
+}
+
 export function writeFakeCodexBinary(
   binDir: string,
   logFile: string,
@@ -204,6 +338,7 @@ export function writeFakeCodexBinary(
   const script = `#!/bin/sh
 printf 'codex %s\\n' "$*" >> ${quotePosixShell(logFile)}
 ${emitOverflowStderrLines}
+${buildPluginListShellBlock(options)}
 if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "list" ]; then
   if [ -n ${quotePosixShell(listStderr)} ]; then
     printf '%s\\n' ${quotePosixShell(listStderr)} >&2
@@ -235,6 +370,7 @@ ${addEnvLogSnippet}  if [ ${String(sleepSeconds)} -gt 0 ]; then
 ${addStdoutSnippet}
   exit 0
 fi
+${buildRemoveShellBlock(options)}
 exit 1
 `;
   const codexPath = join(binDir, "codex");

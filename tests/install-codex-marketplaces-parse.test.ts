@@ -24,19 +24,26 @@ describe("Codex marketplace list --json entry validation", () => {
     );
     expect(parsed).not.toBeNull();
     expect(parsed?.size).toBe(12);
-    expect(parsed?.get("openai-curated")).toBeNull();
-    expect(parsed?.get("nathanvale")).toBe(
-      "git@github.com:nathanvale/skills.git",
-    );
-    expect(parsed?.get("nathanvale-vendored")).toBe(
-      "git@github.com:nathanvale/skills-vendored.git",
-    );
-    expect(parsed?.get("mattpocock")).toBe(
-      "https://github.com/mattpocock/skills.git",
-    );
-    expect(parsed?.get("monash-plugins")).toBe(
-      "git@github.com:nathanvale/monash-plugins.git",
-    );
+    expect(parsed?.get("openai-curated")).toEqual({
+      sourceType: null,
+      source: null,
+    });
+    expect(parsed?.get("nathanvale")).toEqual({
+      sourceType: "git",
+      source: "git@github.com:nathanvale/skills.git",
+    });
+    expect(parsed?.get("nathanvale-vendored")).toEqual({
+      sourceType: "git",
+      source: "git@github.com:nathanvale/skills-vendored.git",
+    });
+    expect(parsed?.get("mattpocock")).toEqual({
+      sourceType: "git",
+      source: "https://github.com/mattpocock/skills.git",
+    });
+    expect(parsed?.get("monash-plugins")).toEqual({
+      sourceType: "git",
+      source: "git@github.com:nathanvale/monash-plugins.git",
+    });
   });
 
   const malformedEntries: readonly {

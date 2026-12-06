@@ -1,19 +1,32 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import type { ProgramRequest, ProgramsCapability } from "agent-cli-kernel";
+import { runInProcess } from "agent-cli-kernel";
 import {
   gitHardening as runnerGitHardening,
   repositoryLocation as runnerRepositoryLocation,
 } from "../scripts/process-runner.ts";
-import { gitProgramEnvOverrides } from "../src/shared/programs.ts";
+import { setupCli } from "../src/commands.ts";
+import {
+  gitProgramEnvOverrides,
+  isConfirmedProgramResult,
+  runInspectProgram,
+} from "../src/shared/programs.ts";
 import {
   makeMarketplaceFixtureEnv,
   recordedCodexMarketplacePayload,
 } from "./support/codex-marketplace-fixture.ts";
-import { readStubCalls, runSetupCli } from "./support/install-fixture.ts";
+import {
+  makeSystemCommandBin,
+  readStubCalls,
+  runSetupCli,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
+
+const repoRoot = join(import.meta.dir, "..");
 
 function envelopeMessage(parsed: unknown): string {
   return String(Reflect.get(Object(parsed), "message"));
@@ -239,5 +252,182 @@ describe("Codex marketplace add registered-name verification and Git environment
       ...runnerGitHardening,
     };
     expect(gitProgramEnvOverrides).toEqual(expected);
+  });
+
+  test("runInspectProgram fails closed without invoking the program when env is absent or validatePath is omitted", async () => {
+    const root = testFolder("setup-71-env-wrapper-guard-");
+    const previousPath = process.env.PATH;
+    try {
+      const { home, stateHome } = makeMarketplaceFixtureEnv(root, {
+        listPayload: recordedCodexMarketplacePayload,
+      });
+      const { contract } = setupCli({
+        repoRoot,
+        home,
+        stateRoot: join(stateHome, "setup"),
+        platform: "darwin",
+      });
+      const validatePath = (value: string) => contract.boundary.path(value);
+      const codexExecutable = validatePath(join(root, "stub-bin", "codex"));
+
+      const invoked: ProgramRequest[] = [];
+      const programs: ProgramsCapability = {
+        inspect: (request) => {
+          invoked.push(request);
+          return Promise.resolve({
+            stdout: "",
+            stderr: "",
+            exitCode: 0,
+            terminationConfirmed: true,
+            outputTruncated: false,
+          });
+        },
+        supplied: () => {
+          throw new Error("unexpected supplied call");
+        },
+        domain: () => {
+          throw new Error("unexpected domain call");
+        },
+      };
+
+      const omittedValidatorResult = await runInspectProgram(
+        programs,
+        codexExecutable,
+        ["plugin", "marketplace", "list", "--json"],
+        gitProgramEnvOverrides,
+      );
+      expect(invoked).toEqual([]);
+      expect(omittedValidatorResult.exitCode).toBeNull();
+      expect(isConfirmedProgramResult(omittedValidatorResult, false)).toBe(
+        false,
+      );
+      expect(omittedValidatorResult.stderr.toLowerCase()).toContain(
+        "environment",
+      );
+
+      process.env.PATH = join(root, "stub-bin");
+      expect(Bun.which("codex", { PATH: process.env.PATH })).not.toBeNull();
+      expect(Bun.which("env", { PATH: process.env.PATH })).toBeNull();
+
+      const missingEnvResult = await runInspectProgram(
+        programs,
+        codexExecutable,
+        ["plugin", "marketplace", "list", "--json"],
+        gitProgramEnvOverrides,
+        validatePath,
+      );
+      expect(invoked).toEqual([]);
+      expect(missingEnvResult.exitCode).toBeNull();
+      expect(isConfirmedProgramResult(missingEnvResult, false)).toBe(false);
+      expect(missingEnvResult.stderr).toContain("env");
+      expect(missingEnvResult.stderr).toContain("PATH");
+    } finally {
+      process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("install fails closed at codex-marketplaces with Repair and stops later steps when PATH holds codex but no env", async () => {
+    const root = testFolder("setup-71-codex-no-env-");
+    const previousPath = process.env.PATH;
+    try {
+      const { home, stateHome, logFile } = makeMarketplaceFixtureEnv(root, {
+        listPayload: listWithout(["nathanvale-vendored", "monash-plugins"]),
+      });
+      const { binDir: systemBinDir } = makeSystemCommandBin(root);
+      const stubBinDir = join(root, "stub-bin");
+      process.env.PATH = `${stubBinDir}:${systemBinDir}`;
+
+      const { contract, setup } = setupCli({
+        repoRoot,
+        home,
+        stateRoot: join(stateHome, "setup"),
+        platform: "darwin",
+        onBeforeSeedPublish: () => {
+          rmSync(join(systemBinDir, "env"), { force: true });
+        },
+      });
+      const run = runInProcess(contract, setup);
+      const installed = await run([
+        "install",
+        "--profile",
+        "desktop",
+        "--json",
+      ]);
+
+      expect(Bun.which("codex", { PATH: process.env.PATH })).not.toBeNull();
+      expect(Bun.which("env", { PATH: process.env.PATH })).toBeNull();
+      expect(installed).toMatchObject({
+        kind: "envelope",
+        exitCode: 3,
+        envelope: {
+          result: {
+            causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
+            outcome: "failed",
+          },
+        },
+      });
+      if (installed.kind !== "envelope") {
+        throw new Error(`Unexpected result kind: ${installed.kind}`);
+      }
+      expect(installed.envelope.message).toContain("nathanvale-vendored");
+      expect(installed.envelope.message).toContain("env");
+      expect(installed.envelope.message).toContain("PATH");
+      expect(installed.envelope.message).toContain(
+        "Repair: put env on PATH, then run setup install.",
+      );
+
+      const calls = readStubCalls(logFile);
+      const codexCalls = calls.filter((line) => line.startsWith("codex "));
+      expect(codexCalls).toEqual(["codex plugin marketplace list --json"]);
+      expect(
+        calls.some((line) => line.startsWith("git ") || line.startsWith("gh ")),
+      ).toBe(false);
+      expect(existsSync(join(home, ".config", "setup", "profile"))).toBe(false);
+    } finally {
+      process.env.PATH = previousPath;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("install fails closed before running brew or codex add when PATH holds codex but no env from the start", () => {
+    const root = testFolder("setup-71-no-env-start-");
+    try {
+      const { home, logFile, env } = makeMarketplaceFixtureEnv(root, {
+        listPayload: listWithout(["nathanvale-vendored"]),
+      });
+      const { binDir: systemBinDir } = makeSystemCommandBin(root, [
+        "basename",
+        "chmod",
+        "dirname",
+        "mkdir",
+        "sleep",
+        "tr",
+      ]);
+      const pathWithoutEnv = `${join(root, "stub-bin")}:${systemBinDir}`;
+      expect(Bun.which("codex", { PATH: pathWithoutEnv })).not.toBeNull();
+      expect(Bun.which("env", { PATH: pathWithoutEnv })).toBeNull();
+
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        { ...env, PATH: pathWithoutEnv },
+      );
+      expect(installed.exitCode).toBe(3);
+      expect(installed.parsed).toMatchObject({
+        result: { outcome: "failed" },
+      });
+
+      const calls = readStubCalls(logFile);
+      expect(calls.some((line) => line.startsWith("brew "))).toBe(false);
+      expect(
+        calls.some((line) => line.startsWith("codex plugin marketplace add ")),
+      ).toBe(false);
+      expect(
+        calls.some((line) => line.startsWith("git ") || line.startsWith("gh ")),
+      ).toBe(false);
+      expect(existsSync(join(home, ".config", "setup", "profile"))).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

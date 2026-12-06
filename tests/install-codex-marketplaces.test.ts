@@ -147,6 +147,76 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
     }
   });
 
+  test("for the shell profile with codex on PATH, install and check make no codex call and report marketplaces as skipped", () => {
+    const root = testFolder("setup-71-shell-skip-");
+    try {
+      const { home, stateHome, logFile, env } = makeMarketplaceFixtureEnv(
+        root,
+        {
+          listPayload: { marketplaces: [] },
+          failAddSource: "git@github.com:nathanvale/skills.git",
+          failAddExitCode: 1,
+          failAddStderr: "Permission denied (publickey).",
+        },
+      );
+
+      const installed = runSetupCli(
+        ["install", "--profile", "shell", "--json"],
+        env,
+      );
+      expect({
+        exitCode: installed.exitCode,
+        stderr: installed.stderr,
+      }).toEqual({ exitCode: 0, stderr: "" });
+      expect(installed.parsed).toMatchObject({
+        result: {
+          data: {
+            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
+              (spec) => ({
+                name: spec.name,
+                source: spec.source,
+                status: "skipped",
+                changed: false,
+              }),
+            ),
+          },
+        },
+      });
+      expect(
+        readStubCalls(logFile).filter((line) => line.startsWith("codex ")),
+      ).toEqual([]);
+
+      const checked = runWithoutMutation(
+        ["check", "--profile", "shell", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(checked.exitCode).toBe(0);
+      expect(checked.parsed).toMatchObject({
+        result: {
+          causeCode: "SUCCESS_UNCHANGED",
+          data: {
+            ok: true,
+            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
+              (spec) => ({
+                name: spec.name,
+                expectedSource: spec.source,
+                actualSource: null,
+                status: "skipped",
+              }),
+            ),
+          },
+        },
+      });
+      expect(
+        readStubCalls(logFile).filter((line) => line.startsWith("codex ")),
+      ).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("failed marketplace add reports exit code and stderr and sets install result to failed", () => {
     const root = testFolder("setup-71-add-fail-");
     try {

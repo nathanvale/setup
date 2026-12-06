@@ -90,14 +90,18 @@ export function collectTempRoots(
 	return [...roots]
 }
 
+function isRelativePathOutside(rel: string): boolean {
+	return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
+}
+
 export function isAtOrUnderRoot(targetPath: string, rootDir: string): boolean {
 	const rel = relative(rootDir, targetPath)
-	return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+	return rel === '' || !isRelativePathOutside(rel)
 }
 
 function isStrictlyUnderRoot(targetPath: string, rootDir: string): boolean {
 	const rel = relative(rootDir, targetPath)
-	return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+	return rel !== '' && !isRelativePathOutside(rel)
 }
 
 export function isSamePathForComparison(

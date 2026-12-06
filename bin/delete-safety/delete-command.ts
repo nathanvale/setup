@@ -202,20 +202,42 @@ function collectPositionalTargets(args: readonly string[]): readonly string[] {
 	return targets
 }
 
+function collectFindExecActionArgs(
+	args: readonly string[],
+	startIndex: number,
+): { readonly actionArgs: readonly string[]; readonly nextIndex: number } {
+	const actionArgs: string[] = []
+	let index = startIndex
+	while (index < args.length) {
+		const token = args[index] ?? ''
+		if (token === ';' || token === '+') break
+		actionArgs.push(token)
+		index++
+	}
+	return { actionArgs, nextIndex: index }
+}
+
 function findDeleteTargets(args: readonly string[]): readonly string[] | null {
 	let isDeleting = false
+	const actionTargets: string[] = []
 	for (let i = 0; i < args.length; i++) {
 		const arg = args[i] ?? ''
 		if (arg === '-delete') {
 			isDeleting = true
-			break
+			continue
 		}
 		if (FIND_EXEC_FLAGS.has(arg)) {
 			const execTarget = normalizeExecutableName(args[i + 1] ?? null)
+			const { actionArgs, nextIndex } = collectFindExecActionArgs(args, i + 2)
 			if (execTarget !== null && DELETE_EXECUTABLES.has(execTarget)) {
 				isDeleting = true
-				break
+				for (const target of collectPositionalTargets(actionArgs)) {
+					if (target !== '{}') {
+						actionTargets.push(target)
+					}
+				}
 			}
+			i = nextIndex
 		}
 	}
 	if (!isDeleting) return null
@@ -232,7 +254,8 @@ function findDeleteTargets(args: readonly string[]): readonly string[] | null {
 		}
 		searchRoots.push(arg)
 	}
-	return searchRoots.length > 0 ? searchRoots : ['.']
+	const roots = searchRoots.length > 0 ? searchRoots : ['.']
+	return [...roots, ...actionTargets]
 }
 
 function checkTargets(

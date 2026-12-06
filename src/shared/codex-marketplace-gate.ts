@@ -258,6 +258,37 @@ export async function applyOldCheckoutCodexMarketplaceGate<
   return null;
 }
 
+export function inspectProgramFailure(
+  ran: ProgramResult,
+  commandLabel: string,
+): CodexMarketplaceInspectFailure | null {
+  if (ran.outputTruncated) {
+    return {
+      kind: "truncated",
+      exitCode: ran.exitCode,
+      stderr: ran.stderr.trim(),
+      reason: `${commandLabel} output was truncated`,
+    };
+  }
+  if (!isConfirmedProgramResult(ran, false)) {
+    return {
+      kind: "unconfirmed",
+      exitCode: ran.exitCode,
+      stderr: ran.stderr.trim(),
+      reason: `${commandLabel} did not finish cleanly`,
+    };
+  }
+  if (ran.exitCode !== 0) {
+    return {
+      kind: "exit-nonzero",
+      exitCode: ran.exitCode,
+      stderr: ran.stderr.trim(),
+      reason: `${commandLabel} failed`,
+    };
+  }
+  return null;
+}
+
 export async function inspectOldCheckoutCodexMarketplaceGate(params: {
   readonly home: string;
   readonly listed: ReadonlyMap<string, string | null>;
@@ -276,6 +307,7 @@ export async function inspectOldCheckoutCodexMarketplaceGate(params: {
     return { ok: true, entry: null };
   }
 
+  const commandLabel = "codex plugin list --json -m personal";
   const ran = await runInspectProgram(params.programs, params.codexExecutable, [
     "plugin",
     "list",
@@ -283,38 +315,9 @@ export async function inspectOldCheckoutCodexMarketplaceGate(params: {
     "-m",
     dotfilesPersonalMarketplaceName,
   ]);
-  if (ran.outputTruncated) {
-    return {
-      ok: false,
-      failure: {
-        kind: "truncated",
-        exitCode: ran.exitCode,
-        stderr: ran.stderr.trim(),
-        reason: "codex plugin list --json -m personal output was truncated",
-      },
-    };
-  }
-  if (!isConfirmedProgramResult(ran, false)) {
-    return {
-      ok: false,
-      failure: {
-        kind: "unconfirmed",
-        exitCode: ran.exitCode,
-        stderr: ran.stderr.trim(),
-        reason: "codex plugin list --json -m personal did not finish cleanly",
-      },
-    };
-  }
-  if (ran.exitCode !== 0) {
-    return {
-      ok: false,
-      failure: {
-        kind: "exit-nonzero",
-        exitCode: ran.exitCode,
-        stderr: ran.stderr.trim(),
-        reason: "codex plugin list --json -m personal failed",
-      },
-    };
+  const runFailure = inspectProgramFailure(ran, commandLabel);
+  if (runFailure !== null) {
+    return { ok: false, failure: runFailure };
   }
   const enabledPlugins = parseCodexPluginOutput(ran.stdout);
   if (enabledPlugins === null) {
@@ -324,8 +327,7 @@ export async function inspectOldCheckoutCodexMarketplaceGate(params: {
         kind: "invalid-output",
         exitCode: ran.exitCode,
         stderr: ran.stderr.trim(),
-        reason:
-          "codex plugin list --json -m personal returned invalid JSON or duplicate plugin names",
+        reason: `${commandLabel} returned invalid JSON or duplicate plugin names`,
       },
     };
   }

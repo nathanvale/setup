@@ -359,6 +359,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const profileState = inspectProfileState(options.home, profile);
       const appRepos = inspectAppRepos(profile, options.home);
       const codexMarketplaces = await inspectCodexMarketplaces({
+        profile,
         repoRoot: options.repoRoot,
         programs: context.programs,
         validatePath: options.validatePath,

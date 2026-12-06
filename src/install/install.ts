@@ -307,6 +307,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             "codex-marketplaces.apply",
             (recorded) =>
               applyCodexMarketplacesStep({
+                profile,
                 repoRoot: options.repoRoot,
                 programs: context.programs,
                 recorded,

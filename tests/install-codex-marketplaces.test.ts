@@ -18,6 +18,24 @@ setDefaultTimeout(30_000);
 
 const repoRoot = join(import.meta.dir, "..");
 
+const skippedInstallMarketplaces = expectedDeclaredCodexMarketplaces.map(
+  (spec) => ({
+    name: spec.name,
+    source: spec.source,
+    status: "skipped",
+    changed: false,
+  }),
+);
+
+const skippedCheckMarketplaces = expectedDeclaredCodexMarketplaces.map(
+  (spec) => ({
+    name: spec.name,
+    expectedSource: spec.source,
+    actualSource: null,
+    status: "skipped",
+  }),
+);
+
 describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
   test("install adds each declared unlisted marketplace once after tools, skips listed names, and never writes config.toml", () => {
     const root = testFolder("setup-71-ac2-");
@@ -106,16 +124,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       }).toEqual({ exitCode: 0, stderr: "" });
       expect(installed.parsed).toMatchObject({
         result: {
-          data: {
-            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
-              (spec) => ({
-                name: spec.name,
-                source: spec.source,
-                status: "skipped",
-                changed: false,
-              }),
-            ),
-          },
+          data: { codexMarketplaces: skippedInstallMarketplaces },
         },
       });
 
@@ -129,17 +138,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       expect(checked.parsed).toMatchObject({
         result: {
           causeCode: "SUCCESS_UNCHANGED",
-          data: {
-            ok: true,
-            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
-              (spec) => ({
-                name: spec.name,
-                expectedSource: spec.source,
-                actualSource: null,
-                status: "skipped",
-              }),
-            ),
-          },
+          data: { ok: true, codexMarketplaces: skippedCheckMarketplaces },
         },
       });
     } finally {
@@ -170,16 +169,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       }).toEqual({ exitCode: 0, stderr: "" });
       expect(installed.parsed).toMatchObject({
         result: {
-          data: {
-            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
-              (spec) => ({
-                name: spec.name,
-                source: spec.source,
-                status: "skipped",
-                changed: false,
-              }),
-            ),
-          },
+          data: { codexMarketplaces: skippedInstallMarketplaces },
         },
       });
       expect(
@@ -196,17 +186,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       expect(checked.parsed).toMatchObject({
         result: {
           causeCode: "SUCCESS_UNCHANGED",
-          data: {
-            ok: true,
-            codexMarketplaces: expectedDeclaredCodexMarketplaces.map(
-              (spec) => ({
-                name: spec.name,
-                expectedSource: spec.source,
-                actualSource: null,
-                status: "skipped",
-              }),
-            ),
-          },
+          data: { ok: true, codexMarketplaces: skippedCheckMarketplaces },
         },
       });
       expect(

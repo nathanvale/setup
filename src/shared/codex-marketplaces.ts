@@ -166,9 +166,24 @@ function failedMarketplaceOutcome(
   };
 }
 
+function codexMarketplacesEnabledForProfile(profile: Profile): boolean {
+  switch (profile) {
+    case "desktop":
+    case "server":
+      return true;
+    case "shell":
+      return false;
+    default: {
+      const unhandled: never = profile;
+      return unhandled;
+    }
+  }
+}
+
 export async function applyCodexMarketplacesStep<
   Effect extends string,
 >(params: {
+  readonly profile: Profile;
   readonly repoRoot: string;
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
@@ -178,7 +193,9 @@ export async function applyCodexMarketplacesStep<
   readonly timeoutMilliseconds?: number;
 }): Promise<CodexMarketplacesStepOutcome> {
   const specs = loadCodexMarketplaceSpecs(params.repoRoot);
-  const codexPath = resolveExecutable("codex");
+  const codexPath = codexMarketplacesEnabledForProfile(params.profile)
+    ? resolveExecutable("codex")
+    : null;
   if (codexPath === null) {
     for (const spec of specs) {
       params.results.push({
@@ -259,12 +276,15 @@ export function codexMarketplacesStopped(
 }
 
 export async function inspectCodexMarketplaces(params: {
+  readonly profile: Profile;
   readonly repoRoot: string;
   readonly programs: ProgramsCapability;
   readonly validatePath: PathValidator;
 }): Promise<readonly CodexMarketplaceCheckResult[]> {
   const specs = loadCodexMarketplaceSpecs(params.repoRoot);
-  const codexPath = resolveExecutable("codex");
+  const codexPath = codexMarketplacesEnabledForProfile(params.profile)
+    ? resolveExecutable("codex")
+    : null;
   if (codexPath === null) {
     return specs.map((spec) => ({
       name: spec.name,

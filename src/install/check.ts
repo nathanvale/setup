@@ -1,5 +1,5 @@
 import type { commonCauses, ProgramsCapability } from "agent-cli-kernel";
-import { command, station } from "agent-cli-kernel";
+import { command } from "agent-cli-kernel";
 import {
   type AgentCliCheckResult,
   inspectAgentClis,
@@ -9,10 +9,14 @@ import {
   type AppRepoCheckResult,
   inspectAppRepos,
 } from "../shared/app-repos.ts";
-import { causes } from "../shared/causes.ts";
+import { nothingChanged } from "../shared/causes.ts";
 import {
   type CodexMarketplaceCheckResult,
+  formatCodexMarketplaceManifestError,
+  formatCodexMarketplacesInspectFailure,
+  formatCodexMarketplacesSourceDriftRepair,
   inspectCodexMarketplaces,
+  loadCodexMarketplaceSpecs,
 } from "../shared/codex-marketplaces.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
 import type { PathValidator } from "../shared/programs.ts";
@@ -26,20 +30,8 @@ import type {
   SeedCheckResult,
 } from "./rules.ts";
 import { profileOption } from "./rules.ts";
+import { checkStations } from "./stations.ts";
 import { inspectProfileItems } from "./steps.ts";
-
-const stationWords = {
-  retryDelayPolicy: { kind: "none" },
-  reachability: "required",
-  unreachableRationale: null,
-} as const;
-
-const nothingChanged = {
-  completed: [],
-  remaining: [],
-  uncertain: [],
-  inventoryComplete: true,
-} as const;
 
 type CheckCommandOptions = {
   readonly repoRoot: string;
@@ -243,65 +235,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       additionalOptions: false,
     },
     capabilities: { programs: true },
-    stations: [
-      station(causes, {
-        ...stationWords,
-        commandIdentity: "setup.check",
-        causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
-        trigger: "Every tool and link for the selected profile is in place.",
-        repairAction: null,
-        guidance: { next: { kind: "done" } },
-        independentObservable: "setup.check:in-place",
-      }),
-      station(causes, {
-        ...stationWords,
-        commandIdentity: "setup.check",
-        causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
-        trigger:
-          "One or more tools or links are missing, different, or linked.",
-        repairAction:
-          "Run setup install for this profile to reconcile missing or drifted items.",
-        guidance: {
-          next: {
-            kind: "instruction",
-            text: "Inspect the reported items, then run setup install.",
-          },
-        },
-        independentObservable: "setup.check:drift",
-      }),
-      station(causes, {
-        ...stationWords,
-        commandIdentity: "setup.check",
-        causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
-        trigger:
-          "One or more declared Codex marketplaces are missing or have a different source.",
-        repairAction: "Run setup install",
-        guidance: {
-          next: {
-            kind: "instruction",
-            text: "Run setup install",
-          },
-        },
-        independentObservable: "setup.check:codex-marketplace-drift",
-      }),
-      station(causes, {
-        ...stationWords,
-        commandIdentity: "setup.check",
-        causeCode:
-          "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
-        trigger:
-          "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
-        repairAction:
-          "Fix the invalid destination or source in config/seeds.json, then run setup check again.",
-        guidance: {
-          next: {
-            kind: "instruction",
-            text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup check again.",
-          },
-        },
-        independentObservable: "setup.check:invalid-seeds",
-      }),
-    ],
+    stations: checkStations(),
     run: async (input, context) => {
       const { profile, activeLinks, activeSeeds, seedErrors, brewfilePath } =
         loadProfilePlan(options, input["--profile"]);
@@ -315,6 +249,30 @@ export function createCheckCommand(options: CheckCommandOptions) {
           {
             message: formatSeedValidationMessage(seedErrors),
             data: null,
+            effects: nothingChanged,
+          },
+        );
+      }
+
+      const loadedCodexMarketplaces = loadCodexMarketplaceSpecs(
+        options.repoRoot,
+      );
+      if (!loadedCodexMarketplaces.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID",
+          },
+          {
+            message: formatCodexMarketplaceManifestError(
+              loadedCodexMarketplaces,
+              "check",
+            ),
+            data: {
+              profile,
+              filePath: loadedCodexMarketplaces.filePath,
+              reason: loadedCodexMarketplaces.reason,
+            },
             effects: nothingChanged,
           },
         );
@@ -358,12 +316,43 @@ export function createCheckCommand(options: CheckCommandOptions) {
       });
       const profileState = inspectProfileState(options.home, profile);
       const appRepos = inspectAppRepos(profile, options.home);
-      const codexMarketplaces = await inspectCodexMarketplaces({
+      const codexMarketplacesInspect = await inspectCodexMarketplaces({
         profile,
-        repoRoot: options.repoRoot,
+        specs: loadedCodexMarketplaces.specs,
         programs: context.programs,
         validatePath: options.validatePath,
       });
+      if (!codexMarketplacesInspect.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_UNREADABLE",
+          },
+          {
+            message: formatCodexMarketplacesInspectFailure(
+              profile,
+              codexMarketplacesInspect.failure,
+            ),
+            data: {
+              profile,
+              ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
+              codexMarketplaces: [],
+              codexMarketplacesError: codexMarketplacesInspect.failure,
+            },
+            effects: nothingChanged,
+          },
+        );
+      }
+      const codexMarketplaces = codexMarketplacesInspect.marketplaces;
       const otherChecksOk =
         (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
         miseCheck.status === "in-place" &&
@@ -409,6 +398,22 @@ export function createCheckCommand(options: CheckCommandOptions) {
       }
 
       if (!codexMarketplacesOk && otherChecksOk) {
+        const hasSourceDrift = codexMarketplaces.some(
+          (item) => item.status === "different",
+        );
+        if (hasSourceDrift) {
+          return context.result(
+            {
+              commandIdentity: "setup.check",
+              causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT",
+            },
+            {
+              message: `Setup check found Codex marketplace source drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)} Repair: ${formatCodexMarketplacesSourceDriftRepair(codexMarketplaces)}.`,
+              data,
+              effects: nothingChanged,
+            },
+          );
+        }
         return context.result(
           {
             commandIdentity: "setup.check",

@@ -120,6 +120,13 @@ export function unconfirmedInstallMessage(
       ? null
       : formatCodexMarketplacesTimeout(profile, codexMarketplaces);
   if (codexMarketplacesTimeout !== null) return codexMarketplacesTimeout;
+  if (codexMarketplaces?.outputTruncated === true) {
+    const truncatedMessage = formatCodexMarketplacesFailure(
+      profile,
+      codexMarketplaces,
+    );
+    if (truncatedMessage !== null) return truncatedMessage;
+  }
   const appReposTimeout =
     appRepos === undefined ? null : formatAppReposTimeout(profile, appRepos);
   if (appReposTimeout !== null) return appReposTimeout;

@@ -27,13 +27,15 @@ function makeManifestFixtureRepo(
 ): string {
   const fixtureRepo = join(root, "fixture-repo");
   mkdirSync(join(fixtureRepo, "config"), { recursive: true });
-  for (const name of [
-    "links.json",
-    "seeds.json",
-    "brew",
-    "mise",
-    "superwhisper",
-  ]) {
+  writeFileSync(
+    join(fixtureRepo, "config", "links.json"),
+    JSON.stringify({ version: 1, links: [] }),
+  );
+  writeFileSync(
+    join(fixtureRepo, "config", "seeds.json"),
+    JSON.stringify({ version: 1, seeds: [] }),
+  );
+  for (const name of ["brew", "mise"]) {
     symlinkSync(
       join(repoRoot, "config", name),
       join(fixtureRepo, "config", name),

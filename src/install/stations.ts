@@ -98,6 +98,22 @@ export function installStations(repoRoot: string) {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.install",
+      causeCode: "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID",
+      trigger:
+        "config/codex-marketplaces.json is missing, unreadable, invalid JSON, or has invalid or duplicate entries.",
+      repairAction:
+        "Fix config/codex-marketplaces.json, then run setup install again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Fix config/codex-marketplaces.json, then run setup install again.",
+        },
+      },
+      independentObservable: "setup.install:codex-marketplace-invalid",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.install",
       causeCode: "DOMAIN_SETUP_HARNESS_LINKED",
       trigger:
         "A harness destination or one of its ancestors between HOME and it is a symlink.",
@@ -262,6 +278,114 @@ export function installStations(repoRoot: string) {
         "An install effect started and was not confirmed.",
       ),
       independentObservable: "setup.install:unconfirmed",
+    }),
+  ];
+}
+
+export function checkStations() {
+  return [
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+      trigger: "Every tool and link for the selected profile is in place.",
+      repairAction: null,
+      guidance: { next: { kind: "done" } },
+      independentObservable: "setup.check:in-place",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
+      trigger: "One or more tools or links are missing, different, or linked.",
+      repairAction:
+        "Run setup install for this profile to reconcile missing or drifted items.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Inspect the reported items, then run setup install.",
+        },
+      },
+      independentObservable: "setup.check:drift",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
+      trigger: "One or more declared Codex marketplaces are missing.",
+      repairAction: "Run setup install",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Run setup install",
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-drift",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT",
+      trigger:
+        "One or more declared Codex marketplaces are listed with a different source.",
+      repairAction:
+        "Run codex plugin marketplace remove <name>, then setup install",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Run codex plugin marketplace remove <name>, then setup install",
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-source-drift",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_UNREADABLE",
+      trigger:
+        "Running codex plugin marketplace list --json failed, truncated its output, or returned invalid or duplicate JSON.",
+      repairAction:
+        "Run codex plugin marketplace list --json to inspect the Codex error, fix Codex, then run setup check again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Run codex plugin marketplace list --json to inspect the Codex error, fix Codex, then run setup check again.",
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-unreadable",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID",
+      trigger:
+        "config/codex-marketplaces.json is missing, unreadable, invalid JSON, or has invalid or duplicate entries.",
+      repairAction:
+        "Fix config/codex-marketplaces.json, then run setup check again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Fix config/codex-marketplaces.json, then run setup check again.",
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-invalid",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode:
+        "DOMAIN_PRECONDITION_UNMET" satisfies keyof typeof commonCauses,
+      trigger:
+        "A seed entry in config/seeds.json has a destination outside HOME, a source outside the repository, or a missing or invalid source.",
+      repairAction:
+        "Fix the invalid destination or source in config/seeds.json, then run setup check again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Fix config/seeds.json so every destination is inside HOME and every source exists inside the repository, then run setup check again.",
+        },
+      },
+      independentObservable: "setup.check:invalid-seeds",
     }),
   ];
 }

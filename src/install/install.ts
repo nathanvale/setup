@@ -161,6 +161,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
       const {
         activePointers,
         ownedKeySpecs,
+        codexMarketplaceSpecs,
         backupCandidates,
         agentCliBackupCandidates,
         brewPath,
@@ -308,7 +309,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (recorded) =>
               applyCodexMarketplacesStep({
                 profile,
-                repoRoot: options.repoRoot,
+                specs: codexMarketplaceSpecs,
                 programs: context.programs,
                 recorded,
                 validatePath: options.validatePath,

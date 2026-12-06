@@ -1,12 +1,13 @@
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeOwnedKeyFixtureEnv } from "./owned-key-fixture.ts";
 
 type DeclaredCodexMarketplace = {
   readonly name: string;
   readonly source: string;
 };
 
-export type RecordedCodexMarketplaceEntry = {
+type RecordedCodexMarketplaceEntry = {
   readonly name: string;
   readonly root: string;
   readonly marketplaceSource?: {
@@ -15,7 +16,7 @@ export type RecordedCodexMarketplaceEntry = {
   };
 };
 
-export type RecordedCodexMarketplacePayload = {
+type RecordedCodexMarketplacePayload = {
   readonly marketplaces: readonly RecordedCodexMarketplaceEntry[];
 };
 
@@ -104,7 +105,7 @@ const recordedCodexMarketplaceAddOutput = {
   alreadyAdded: false,
 } as const;
 
-export type FakeCodexOptions = {
+type FakeCodexOptions = {
   readonly listPayload?: RecordedCodexMarketplacePayload;
   readonly failAddSource?: string;
   readonly failAddExitCode?: number;
@@ -161,4 +162,55 @@ exit 1
   const codexPath = join(binDir, "codex");
   writeFileSync(codexPath, script);
   chmodSync(codexPath, 0o755);
+}
+
+type MarketplaceFixtureEnv = {
+  readonly home: string;
+  readonly stateHome: string;
+  readonly logFile: string;
+  readonly env: {
+    readonly HOME: string;
+    readonly XDG_STATE_HOME: string;
+    readonly PATH: string;
+  };
+};
+
+export function makeMarketplaceFixtureEnv(
+  root: string,
+  codexOptions?: FakeCodexOptions | null,
+): MarketplaceFixtureEnv {
+  const fixture = makeOwnedKeyFixtureEnv(root);
+  if (codexOptions !== null) {
+    writeFakeCodexBinary(fixture.binDir, fixture.logFile, codexOptions);
+  }
+  return {
+    home: fixture.home,
+    stateHome: fixture.stateHome,
+    logFile: fixture.logFile,
+    env: fixture.env,
+  };
+}
+
+export function buildListWithStates(
+  home: string,
+  states: readonly ("absent" | "matching" | "drifted")[],
+  extraEntries: readonly RecordedCodexMarketplaceEntry[] = [],
+): RecordedCodexMarketplacePayload {
+  const entries: RecordedCodexMarketplaceEntry[] = [...extraEntries];
+  for (const [index, spec] of expectedDeclaredCodexMarketplaces.entries()) {
+    const state = states[index] ?? "absent";
+    if (state === "absent") continue;
+    entries.push({
+      name: spec.name,
+      root: join(home, ".codex", ".tmp", "marketplaces", spec.name),
+      marketplaceSource: {
+        sourceType: "git",
+        source:
+          state === "matching"
+            ? spec.source
+            : `https://example.invalid/${spec.name}.git`,
+      },
+    });
+  }
+  return { marketplaces: entries };
 }

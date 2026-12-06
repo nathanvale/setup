@@ -123,7 +123,7 @@ function checkSingleRouteFile(
   }
 }
 
-export type RouteCheckOptions = {
+type RouteCheckOptions = {
   readonly requireExisting?: boolean;
 };
 

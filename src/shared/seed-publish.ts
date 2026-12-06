@@ -12,7 +12,7 @@ import {
 import { dirname, join, relative, sep } from "node:path";
 import { findLinkedPathInHome } from "./pointers.ts";
 
-export type SeedBeforePublishEvent = {
+type SeedBeforePublishEvent = {
   readonly destination: string;
   readonly stagingPath: string;
 };
@@ -21,7 +21,7 @@ export type SeedBeforePublishHook = (
   event: SeedBeforePublishEvent,
 ) => void | Promise<void>;
 
-export type SeedPublishOutcome = "published" | "exists";
+type SeedPublishOutcome = "published" | "exists";
 
 const stagingPrefix = ".setup-seed-stage-";
 const stagedPayloadName = "payload";

@@ -12,7 +12,7 @@ import { resolvePathSafely } from "../../src/shared/filesystem.ts";
 
 export { secretPathPattern };
 
-export type FingerprintEntryKind =
+type FingerprintEntryKind =
   | "file"
   | "directory"
   | "symlink"

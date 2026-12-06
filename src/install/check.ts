@@ -37,7 +37,7 @@ const nothingChanged = {
   inventoryComplete: true,
 } as const;
 
-export type CheckCommandOptions = {
+type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly xdgDataHome?: string;

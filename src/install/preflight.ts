@@ -88,7 +88,7 @@ function selectBackupCandidates(
   };
 }
 
-export type MissingTool = "brew" | "mise";
+type MissingTool = "brew" | "mise";
 
 function findMissingTools(
   profile: Profile,
@@ -136,7 +136,7 @@ export function formatMissingToolsRepair(
   return "";
 }
 
-export type InstallPreflightRefusal =
+type InstallPreflightRefusal =
   | {
       readonly ok: false;
       readonly causeCode: "DOMAIN_PRECONDITION_UNMET";
@@ -160,7 +160,7 @@ export type InstallPreflightRefusal =
       readonly data: JsonValue;
     };
 
-export type InstallPreflightReady = {
+type InstallPreflightReady = {
   readonly ok: true;
   readonly activePointers: readonly PointerEntry[];
   readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];

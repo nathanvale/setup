@@ -1,0 +1,152 @@
+{
+  ".zshrc": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 10592
+  },
+  "apps/vscode/nathan-adhd-helper/extension.js": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 7352
+  },
+  "apps/vscode/nathan-adhd-helper/package.json": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 5113
+  },
+  "apps/vscode/nathan-adhd-helper/test/diff-toggle.test.js": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 5253
+  },
+  "bin/README.md": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8027
+  },
+  "bin/dotfiles/toolchain": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 23722
+  },
+  "bin/fallow-gate/fallow-gate.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 9767
+  },
+  "bin/git-safety/git-safety.ts": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 16102
+  },
+  "bin/git-safety/shell-tokenizer.ts": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8532
+  },
+  "bin/system/disk_hygiene.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 7892
+  },
+  "bin/test/disk-hygiene-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8119
+  },
+  "bin/test/fallow-gate-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 7074
+  },
+  "bin/test/husky-toolchain-guard-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 10323
+  },
+  "bin/test/toolchain-apply-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 28463
+  },
+  "bin/test/toolchain-bootstrap-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 7066
+  },
+  "bin/test/toolchain-status-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 11547
+  },
+  "bin/test/with-one-password-token-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 12875
+  },
+  "bin/test/zsh-effective-behavior-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 19381
+  },
+  "bin/test/zsh-startup-silence-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 6066
+  },
+  "bin/test/zsh-work-profile-boundary-test.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8009
+  },
+  "bin/tmux/worktree-ai.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 7712
+  },
+  "bin/tmux/worktree-delete.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8635
+  },
+  "bin/with-one-password-token": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 5107
+  },
+  "config/bat/themes/Night Owl.tmTheme": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8869
+  },
+  "config/husky/toolchain-guard.sh": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 8390
+  },
+  "config/lnav/formats/default/vmw_log.json.sample": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 6573
+  },
+  "config/tode/night-owl.json": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 12622
+  },
+  "misc/iterm2/nathan_vale_profile.json": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 9818
+  },
+  "misc/via/nuphy_air60_v2.layout.json": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 5504
+  },
+  "misc/via/nuphy_air60_v2.layout_1.json": {
+    "lifetime": "temporary",
+    "reason": "over the limit before the template upgrade to 499548a",
+    "tokens": 5499
+  }
+}

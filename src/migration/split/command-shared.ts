@@ -9,7 +9,7 @@ import {
 } from "./gates.ts";
 import { buildConfigSplitPlan, type PlannedConfigSplit } from "./planner.ts";
 
-export type PreparedConfigSplit =
+type PreparedConfigSplit =
   | {
       readonly ok: true;
       readonly gates: ConfigSplitPreflight;
@@ -68,7 +68,7 @@ export function nonCompletedTransactionResult(
   return null;
 }
 
-export type ConfigSplitReadOptions = {
+type ConfigSplitReadOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly validatePath: PathValidator;

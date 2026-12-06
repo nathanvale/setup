@@ -212,7 +212,7 @@ All required packages are listed in installation step 2.
 ### Template
 
 - **Eisvogel v3.2.1** (pandoc LaTeX template)
-- Source: https://github.com/Wandmalfarbe/pandoc-latex-template
+- Source: <https://github.com/Wandmalfarbe/pandoc-latex-template>
 
 ## Why This Solution?
 

@@ -70,7 +70,7 @@ function formatStatusMessage(
 
 export const commands = [standaloneStatus] as const;
 
-export type SetupCliOptions = {
+type SetupCliOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;

@@ -12,7 +12,7 @@ import { resolveExecutable, runInspectProgram } from "../../shared/programs.ts";
 import { findStepLedgerDirs } from "../ledger/store.ts";
 import { isMissingFsError } from "../ledger/types.ts";
 
-export type ConfigSplitGateCause =
+type ConfigSplitGateCause =
   | "DOMAIN_MIGRATION_CONFIG_NOT_LINKED"
   | "DOMAIN_MIGRATION_LEDGER_EXISTS"
   | "DOMAIN_MIGRATION_CROSS_DEVICE"
@@ -35,9 +35,7 @@ export type ConfigSplitPreflight = {
   readonly trackedSet: ReadonlySet<string>;
 };
 
-export type ConfigSplitGateOutcome =
-  | ConfigSplitPreflight
-  | ConfigSplitGateFailure;
+type ConfigSplitGateOutcome = ConfigSplitPreflight | ConfigSplitGateFailure;
 
 function pathExists(fullPath: string): boolean {
   try {

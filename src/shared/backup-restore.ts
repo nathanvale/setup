@@ -17,12 +17,12 @@ import {
 } from "./ledger-io.ts";
 import { findLinkedPathInHome } from "./pointers.ts";
 
-export type BackupRestoreConflict = {
+type BackupRestoreConflict = {
   readonly destination: string;
   readonly reason: string;
 };
 
-export type ValidatedBackupRestoreRow = {
+type ValidatedBackupRestoreRow = {
   readonly rowIndex: number;
   readonly destination: string;
   readonly backupPath: string;
@@ -57,7 +57,7 @@ export type BackupRestoreValidationFailure = {
       };
 };
 
-export type BackupRestoreValidation =
+type BackupRestoreValidation =
   | ValidatedBackupRestore
   | BackupRestoreValidationFailure;
 

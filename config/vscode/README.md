@@ -8,7 +8,7 @@ and task management workflow.
 All VS Code configuration is symlinked from dotfiles, mirroring the standard `.vscode` folder
 structure from Git repositories:
 
-```
+```text
 ~/code/setup/config/vscode/
 ├── settings.json        → ~/Library/Application Support/Code/User/settings.json
 ├── tasks.json           → ~/Library/Application Support/Code/User/tasks.json
@@ -142,7 +142,7 @@ Atomically selects, locks, and starts the next highest-priority task.
 
 **Usage:**
 
-```
+```text
 /next
 ```
 
@@ -164,7 +164,7 @@ Merges a completed PR and performs complete cleanup.
 
 **Usage:**
 
-```
+```text
 /merge              # Merge PR from current worktree
 /merge 123          # Merge PR #123
 /merge T0030        # Merge task T0030
@@ -191,7 +191,7 @@ Merges a completed PR and performs complete cleanup.
 
 ### Complete Task Lifecycle
 
-```
+```text
 /next → Implementation → PR Review → /merge → Repeat
   ↓           ↓              ↓           ↓
 Lock       Worktree      Approval    Cleanup
@@ -238,7 +238,7 @@ local backup in your dotfiles.
 
 ## Directory Structure
 
-```
+```text
 config/vscode/               # Mirrors standard .vscode folder from Git
 ├── settings.json            # VS Code settings (symlinked)
 ├── tasks.json               # VS Code tasks (symlinked)
@@ -276,17 +276,20 @@ cat ~/code/setup/config/Code/User/settings.json | grep autoApprove
 ### Settings not taking effect
 
 1. Verify symlink points to vscode folder:
+
    ```bash
    readlink ~/Library/Application\ Support/Code/User/settings.json
    # Should output: /Users/nathanvale/code/setup/config/vscode/settings.json
    ```
+
 2. Reload VS Code: Cmd+Shift+P → `Developer: Reload Window`
 3. Check for syntax errors in settings.json
 
 ## Related Documentation
 
 **Local Documentation:**
-- [CODE_SHOTGUNS.md](./CODE_SHOTGUNS.md) - Comprehensive guide to Shotgun CLI (spec-driven development tool) and Shotgun Surgery (anti-pattern to avoid). Essential reading for AI-powered development workflows.
+
+- CODE_SHOTGUNS.md - Comprehensive guide to Shotgun CLI (spec-driven development tool) and Shotgun Surgery (anti-pattern to avoid). Essential reading for AI-powered development workflows.
 
 ## References
 
@@ -297,6 +300,7 @@ cat ~/code/setup/config/Code/User/settings.json | grep autoApprove
 - [Stack Overflow: Auto-approve Copilot Commands](https://stackoverflow.com/questions/79720577/)
 
 **External Resources:**
+
 - [Shotgun CLI Official Site](https://shotgun.sh/)
 - [Shotgun CLI GitHub](https://github.com/shotgun-sh/shotgun)
 - [Shotgun Surgery - Wikipedia](https://en.wikipedia.org/wiki/Shotgun_surgery)

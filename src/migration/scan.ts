@@ -33,7 +33,7 @@ const unresolvedRepair =
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
-export type MigrationScanCommandOptions = {
+type MigrationScanCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;

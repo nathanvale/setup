@@ -392,7 +392,7 @@ const rowStateMap = new Map<string, LedgerRowState>(
   ledgerRowStates.map((state) => [state, state]),
 );
 
-export type RawLedgerRowBase = {
+type RawLedgerRowBase = {
   readonly step: string;
   readonly action: string;
   readonly destination: string;

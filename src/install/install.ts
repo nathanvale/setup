@@ -67,7 +67,7 @@ import {
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
-export type InstallCommandOptions = {
+type InstallCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;

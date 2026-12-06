@@ -23,7 +23,7 @@ import {
 
 export type { SeedBeforePublishHook } from "./seed-publish.ts";
 
-export type LinkedSeedDestination = {
+type LinkedSeedDestination = {
   readonly destination: string;
   readonly linkedPath: string;
 };

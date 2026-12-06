@@ -1,4 +1,4 @@
-export type ScanFindingKind =
+type ScanFindingKind =
   | "link"
   | "inventory-link"
   | "mentions"
@@ -21,7 +21,7 @@ export type ScanLogEntry = {
   readonly findings: readonly ScanFinding[];
 };
 
-export type ArchiveGateEvaluation = {
+type ArchiveGateEvaluation = {
   readonly passed: boolean;
   readonly today: string;
   readonly windowDays: readonly string[];

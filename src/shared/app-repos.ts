@@ -17,7 +17,7 @@ import {
   runInspectProgram,
 } from "./programs.ts";
 
-export type AppRepoInstallStatus = "cloned" | "present" | "skipped";
+type AppRepoInstallStatus = "cloned" | "present" | "skipped";
 
 export type AppRepoInstallResult = {
   readonly name: string;
@@ -27,7 +27,7 @@ export type AppRepoInstallResult = {
   readonly repair?: string;
 };
 
-export type AppRepoFailedProgram = "gh repo clone" | "bun install";
+type AppRepoFailedProgram = "gh repo clone" | "bun install";
 
 export type AppReposStepOutcome = {
   readonly confirmed: boolean;

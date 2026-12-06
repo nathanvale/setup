@@ -65,7 +65,7 @@ export function hasDoneLayerCutoverLedger(stateRoot: string): boolean {
   return false;
 }
 
-export type ProfilePlanContext = {
+type ProfilePlanContext = {
   readonly profile: Profile;
   readonly activeLinks: readonly LinkEntry[];
   readonly activeSeeds: readonly SeedEntry[];
@@ -77,7 +77,7 @@ export function brewfilePathForRepo(repoRoot: string): string {
   return resolve(repoRoot, "config", "brew", "Brewfile");
 }
 
-export type ProfilePlanOptions = {
+type ProfilePlanOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly platform: string;
@@ -166,7 +166,7 @@ export async function applyAtomicSymlink(
   };
 }
 
-export type ProfileStateResult = {
+type ProfileStateResult = {
   readonly path: string;
   readonly expected: Profile;
   readonly actual: string | null;

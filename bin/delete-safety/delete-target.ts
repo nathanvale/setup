@@ -4,6 +4,7 @@ import type { LedgerEntry } from './session-ledger'
 import {
 	isAtOrUnderRoot,
 	isInTempRoot,
+	isSameOrUnderForComparison,
 	resolveLocalCanonicalPath,
 	resolveRemoteCanonicalPath,
 } from './temp-root'
@@ -19,6 +20,12 @@ export interface TargetEvalContext {
 	readonly tempRoots: readonly string[]
 	readonly recordedEntries: readonly LedgerEntry[]
 	readonly mktempVars: ReadonlyMap<string, string>
+}
+
+export interface PathExpansionContext {
+	readonly host: string
+	readonly cwd: string | null
+	readonly env: Readonly<Record<string, string | undefined>>
 }
 
 const COMMAND_SUBST_PATTERN = /\$\(|`/
@@ -49,6 +56,42 @@ function matchLeadingVar(
 	const plain = /^\$([A-Za-z_][A-Za-z0-9_]*)(?=$|\/)(.*)$/.exec(rawWord)
 	if (plain?.[1]) return { name: plain[1], suffix: plain[2] ?? '' }
 	return null
+}
+
+function expandKnownLeadingPath(
+	rawWord: string,
+	env: Readonly<Record<string, string | undefined>>,
+): string | null {
+	const home = env.HOME || homedir()
+	const envTmp = env.TMPDIR || tmpdir()
+	const leadingVar = matchLeadingVar(rawWord)
+	if (leadingVar !== null) {
+		if (leadingVar.name === 'HOME') return `${home}${leadingVar.suffix}`
+		if (leadingVar.name === 'TMPDIR') return `${envTmp}${leadingVar.suffix}`
+		return null
+	}
+	if (rawWord === '~') return home
+	if (rawWord.startsWith('~/')) return resolve(home, rawWord.slice(2))
+	if (rawWord.startsWith('$')) return null
+	return rawWord
+}
+
+export function resolveKnownDirectoryPath(
+	rawWord: string,
+	ctx: PathExpansionContext,
+): string | null {
+	if (rawWord.length === 0 || rawWord === '-') return null
+	if (rawWord.startsWith('$(') || rawWord.startsWith('`')) return null
+	const expanded = expandKnownLeadingPath(rawWord, ctx.env)
+	if (expanded === null) return null
+	if (
+		COMMAND_SUBST_PATTERN.test(expanded) ||
+		GLOB_OR_WILDCARD_PATTERN.test(expanded) ||
+		SHELL_VAR_PATTERN.test(expanded)
+	) {
+		return null
+	}
+	return resolveCanonicalForHost(expanded, ctx.host, ctx.cwd)
 }
 
 function evaluateMktempVarTarget(
@@ -100,12 +143,56 @@ function evaluateConcreteTempTarget(
 ): DeleteCheckVerdict {
 	const allowed = ctx.recordedEntries.some(
 		(entry) =>
-			entry.host === ctx.host && isAtOrUnderRoot(resolvedPath, entry.path),
+			entry.host === ctx.host &&
+			isSameOrUnderForComparison(resolvedPath, entry.path),
 	)
 	if (allowed) return { decision: 'allow' }
 	return {
 		decision: 'refuse',
 		cause: `Refused delete of "${rawWord}" inside temp root on ${ctx.host}: this session did not record creating it.`,
+	}
+}
+
+function evaluateDynamicTarget(
+	rawWord: string,
+	expanded: string,
+	ctx: TargetEvalContext,
+): DeleteCheckVerdict {
+	const hasCmdSubst = COMMAND_SUBST_PATTERN.test(expanded)
+	const hasWildcard = GLOB_OR_WILDCARD_PATTERN.test(expanded)
+	const staticPrefix = extractStaticPrefix(expanded)
+	const prefixToResolve = staticPrefix.length > 0 ? staticPrefix : '.'
+	const resolvedPrefix = resolveCanonicalForHost(
+		prefixToResolve,
+		ctx.host,
+		ctx.cwd,
+	)
+	if (resolvedPrefix === null) {
+		return {
+			decision: 'refuse',
+			cause: hasCmdSubst
+				? `Refused delete of "${rawWord}": command substitution in a delete target cannot be verified.`
+				: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
+		}
+	}
+	if (!isInTempRoot(resolvedPrefix, ctx.tempRoots)) {
+		return { decision: 'allow' }
+	}
+	if (hasCmdSubst) {
+		return {
+			decision: 'refuse',
+			cause: `Refused delete of "${rawWord}": command substitution in a delete target cannot be verified.`,
+		}
+	}
+	if (hasWildcard) {
+		return {
+			decision: 'refuse',
+			cause: `Refused delete of "${rawWord}" inside temp root: globs and wildcards are not allowed in temp roots.`,
+		}
+	}
+	return {
+		decision: 'refuse',
+		cause: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
 	}
 }
 
@@ -121,81 +208,28 @@ export function evaluateTargetWord(
 		}
 	}
 
-	const home = ctx.env.HOME || homedir()
-	const envTmp = ctx.env.TMPDIR || tmpdir()
-	let expanded = rawWord
-
 	const leadingVar = matchLeadingVar(rawWord)
 	if (leadingVar !== null) {
 		const mktempHost = ctx.mktempVars.get(leadingVar.name)
 		if (mktempHost !== undefined && mktempHost === ctx.host) {
 			return evaluateMktempVarTarget(rawWord, leadingVar.suffix)
 		}
-		if (leadingVar.name === 'HOME') {
-			expanded = `${home}${leadingVar.suffix}`
-		} else if (leadingVar.name === 'TMPDIR') {
-			expanded = `${envTmp}${leadingVar.suffix}`
-		} else {
-			return {
-				decision: 'refuse',
-				cause: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
-			}
-		}
-	} else if (rawWord === '~') {
-		expanded = home
-	} else if (rawWord.startsWith('~/')) {
-		expanded = resolve(home, rawWord.slice(2))
-	} else if (/^\$/.test(rawWord)) {
+	}
+
+	const expanded = expandKnownLeadingPath(rawWord, ctx.env)
+	if (expanded === null) {
 		return {
 			decision: 'refuse',
 			cause: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
 		}
 	}
 
-	const hasCmdSubst = COMMAND_SUBST_PATTERN.test(expanded)
-	const hasWildcard = GLOB_OR_WILDCARD_PATTERN.test(expanded)
-	const hasVar = SHELL_VAR_PATTERN.test(expanded)
-
-	if (hasCmdSubst || hasWildcard || hasVar) {
-		const staticPrefix = extractStaticPrefix(expanded)
-		if (staticPrefix.length === 0) {
-			return {
-				decision: 'refuse',
-				cause: hasCmdSubst
-					? `Refused delete of "${rawWord}": command substitution in a delete target cannot be verified.`
-					: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
-			}
-		}
-		const resolvedPrefix = resolveCanonicalForHost(
-			staticPrefix,
-			ctx.host,
-			ctx.cwd,
-		)
-		if (resolvedPrefix === null) {
-			return {
-				decision: 'refuse',
-				cause: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
-			}
-		}
-		if (!isInTempRoot(resolvedPrefix, ctx.tempRoots)) {
-			return { decision: 'allow' }
-		}
-		if (hasCmdSubst) {
-			return {
-				decision: 'refuse',
-				cause: `Refused delete of "${rawWord}": command substitution in a delete target cannot be verified.`,
-			}
-		}
-		if (hasWildcard) {
-			return {
-				decision: 'refuse',
-				cause: `Refused delete of "${rawWord}" inside temp root: globs and wildcards are not allowed in temp roots.`,
-			}
-		}
-		return {
-			decision: 'refuse',
-			cause: `Refused delete of "${rawWord}": target location is unknown and could resolve inside a temp root.`,
-		}
+	if (
+		COMMAND_SUBST_PATTERN.test(expanded) ||
+		GLOB_OR_WILDCARD_PATTERN.test(expanded) ||
+		SHELL_VAR_PATTERN.test(expanded)
+	) {
+		return evaluateDynamicTarget(rawWord, expanded, ctx)
 	}
 
 	const resolvedTarget = resolveCanonicalForHost(expanded, ctx.host, ctx.cwd)

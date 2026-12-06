@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
   antigravityPrePayload,
   claudePostPayload,
@@ -65,7 +66,7 @@ describe("delete-safety PreToolUse refusals", () => {
 
   test("refuses glob or wildcard targets inside a temp root even when the parent folder is recorded", () => {
     const sandbox = createSandbox(tempDirs);
-    const recorded = join(sandbox.tmpDir, "recorded-glob");
+    const recorded = join(sandbox.tmpDir, "setup-ds.glob12");
     mkdirSync(recorded, { recursive: true });
     expectAllowed(
       runDeleteSafety({
@@ -109,7 +110,7 @@ describe("delete-safety PreToolUse refusals", () => {
 
   test("refuses ssh remote delete of an unrecorded path and isolates recorded hosts", () => {
     const sandbox = createSandbox(tempDirs);
-    const remotePath = join(systemTmpRoot, "remote-only-dir");
+    const remotePath = join(systemTmpRoot, "setup-ds.rem123");
 
     expectClaudeOrCodexDeny(
       runDeleteSafety({
@@ -227,7 +228,7 @@ describe("delete-safety positive controls and macOS link resolution", () => {
 
     const ledgerFile = sessionLedgerPath(sandbox.stateHome, "session-one");
     expect(statSync(ledgerFile).mode & 0o777).toBe(0o600);
-    expect(readFileSync(ledgerFile, "utf8")).toContain(created);
+    expect(readFileSync(ledgerFile, "utf8")).toContain(realpathSync(created));
 
     expectAllowed(
       runDeleteSafety({
@@ -295,9 +296,9 @@ describe("delete-safety positive controls and macOS link resolution", () => {
 
   test("records Codex string tool_response and ignores non-directories or paths outside temp roots", () => {
     const sandbox = createSandbox(tempDirs);
-    const validDir = join(sandbox.tmpDir, "codex-dir");
-    const regularFile = join(sandbox.tmpDir, "codex-file.txt");
-    const outsideDir = process.cwd();
+    const validDir = join(sandbox.tmpDir, "setup-ds.cdx123");
+    const regularFile = join(sandbox.tmpDir, "setup-ds.txt123");
+    const outsideDir = join(sep, "usr");
     mkdirSync(validDir, { recursive: true });
     writeFileSync(regularFile, "not a directory\n");
 
@@ -315,7 +316,7 @@ describe("delete-safety positive controls and macOS link resolution", () => {
 
     const ledgerFile = sessionLedgerPath(sandbox.stateHome, "codex-rec");
     const ledgerText = readFileSync(ledgerFile, "utf8");
-    expect(ledgerText).toContain(validDir);
+    expect(ledgerText).toContain(realpathSync(validDir));
     expect(ledgerText).not.toContain(regularFile);
     expect(ledgerText).not.toContain(outsideDir);
 
@@ -348,7 +349,7 @@ describe("delete-safety positive controls and macOS link resolution", () => {
     const linkedBase = join(sandbox.root, "linked-tmp");
     mkdirSync(realBase, { recursive: true });
     symlinkSync(realBase, linkedBase);
-    const createdViaLink = join(linkedBase, "linked-child");
+    const createdViaLink = join(linkedBase, "tmp.a1b2c3d4");
     mkdirSync(createdViaLink, { recursive: true });
 
     expectAllowed(
@@ -368,15 +369,15 @@ describe("delete-safety positive controls and macOS link resolution", () => {
         sandbox,
         envOverrides: { TMPDIR: linkedBase },
         payload: claudePrePayload(
-          `rm -rf ${join(realBase, "linked-child")}`,
+          `rm -rf ${join(realBase, "tmp.a1b2c3d4")}`,
           sandbox.workspaceCwd,
           "link-sess",
         ),
       }),
     );
 
-    const macAliasDir = join(systemTmpRoot, "mac-alias-dir");
-    const macPrivateAliasDir = join(macPrivateTmpRoot, "mac-alias-dir");
+    const macAliasDir = join(systemTmpRoot, "tmp.mac12345");
+    const macPrivateAliasDir = join(macPrivateTmpRoot, "tmp.mac12345");
     expectClaudeOrCodexDeny(
       runDeleteSafety({
         sandbox,
@@ -414,7 +415,7 @@ describe("delete-safety positive controls and macOS link resolution", () => {
       sandbox.tmpDir.startsWith(`${systemTmpRoot}/`) ||
       sandbox.tmpDir.startsWith(`${macPrivateTmpRoot}/`)
     ) {
-      const localAlias = join(sandbox.tmpDir, "local-mac-alias");
+      const localAlias = join(sandbox.tmpDir, "tmp.loc12345");
       mkdirSync(localAlias, { recursive: true });
       const swappedTarget = localAlias.startsWith(`${macPrivateTmpRoot}/`)
         ? join(systemTmpRoot, localAlias.slice(macPrivateTmpRoot.length + 1))

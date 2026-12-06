@@ -8,7 +8,8 @@ import {
 	type HookIo,
 	parseHookInput,
 } from '../hook-payload'
-import { checkDeleteCommand, findMktempDirHosts } from './delete-command'
+import { checkDeleteCommand, findMktempDirSpecs } from './delete-command'
+import { matchesMktempDirSpec } from './session-ledger-record'
 import {
 	appendSessionLedgerEntries,
 	type LedgerEntry,
@@ -18,7 +19,6 @@ import {
 } from './session-ledger'
 import {
 	collectTempRoots,
-	isStrictlyInTempRoot,
 	resolveLocalCanonicalPath,
 	resolveRemoteCanonicalPath,
 } from './temp-root'
@@ -54,6 +54,7 @@ function isExistingDirectory(pathValue: string): boolean {
 
 function recordPostToolUse(params: {
 	readonly command: string
+	readonly cwd: string | null
 	readonly sessionId: string | undefined
 	readonly toolResponseStdout: string | undefined
 	readonly env: Readonly<Record<string, string | undefined>>
@@ -61,25 +62,38 @@ function recordPostToolUse(params: {
 	const slug = toSessionSlug(params.sessionId)
 	if (slug === null) return
 	if (typeof params.toolResponseStdout !== 'string') return
-	const hosts = findMktempDirHosts(params.command)
-	if (hosts.length === 0) return
+	const specs = findMktempDirSpecs(params.command)
+	if (specs.length === 0) return
 
 	const tempRoots = collectTempRoots(params.env)
 	const entries: LedgerEntry[] = []
+	const seen = new Set<string>()
 	for (const rawLine of params.toolResponseStdout.split('\n')) {
 		const candidate = rawLine.trim()
 		if (candidate.length === 0 || !isAbsolute(candidate)) continue
-		for (const host of hosts) {
-			if (host === 'local') {
+		for (const spec of specs) {
+			let canonical: string
+			if (spec.host === 'local') {
 				if (!isExistingDirectory(candidate)) continue
-				const canonical = resolveLocalCanonicalPath(candidate)
-				if (!isStrictlyInTempRoot(canonical, tempRoots)) continue
-				entries.push({ host, path: canonical })
+				canonical = resolveLocalCanonicalPath(candidate)
 			} else {
-				const canonical = resolveRemoteCanonicalPath(candidate)
-				if (!isStrictlyInTempRoot(canonical, tempRoots)) continue
-				entries.push({ host, path: canonical })
+				canonical = resolveRemoteCanonicalPath(candidate)
 			}
+			if (
+				!matchesMktempDirSpec({
+					canonicalPath: canonical,
+					spec,
+					tempRoots,
+					cwd: params.cwd,
+					env: params.env,
+				})
+			) {
+				continue
+			}
+			const key = `${spec.host}\0${canonical}`
+			if (seen.has(key)) continue
+			seen.add(key)
+			entries.push({ host: spec.host, path: canonical })
 		}
 	}
 
@@ -131,6 +145,7 @@ export async function runDeleteSafetyHook(
 		if (input.eventName === 'PostToolUse') {
 			recordPostToolUse({
 				command: input.command,
+				cwd: input.cwd ?? null,
 				sessionId: input.sessionId,
 				toolResponseStdout: input.toolResponseStdout,
 				env,

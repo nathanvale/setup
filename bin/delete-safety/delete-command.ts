@@ -9,8 +9,9 @@ import {
 import {
 	type DeleteCheckVerdict,
 	evaluateTargetWord,
-	resolveCanonicalForHost,
+	resolveKnownDirectoryPath,
 } from './delete-target'
+import { type MktempDirSpec, parseMktempDirSpec } from './session-ledger-record'
 import type { LedgerEntry } from './session-ledger'
 import { collectTempRoots } from './temp-root'
 
@@ -59,10 +60,29 @@ const SSH_OPTIONS_WITH_VALUE = new Set([
 ])
 const DELETE_KEYWORD_PATTERN = /\b(?:rm|rmdir|trash|find|xargs|ssh)\b/
 
-function hasShortFlag(args: readonly string[], flag: string): boolean {
-	return args.some(
-		(arg) => /^-[A-Za-z]+$/.test(arg) && arg.slice(1).includes(flag),
-	)
+function extractCdTarget(args: readonly string[]): string | null {
+	let afterDoubleDash = false
+	for (const arg of args) {
+		if (!afterDoubleDash && arg === '--') {
+			afterDoubleDash = true
+			continue
+		}
+		if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') continue
+		return arg
+	}
+	return null
+}
+
+function resolveDirectoryChangeCwd(
+	exe: 'cd' | 'pushd',
+	args: readonly string[],
+	ctx: AnalysisContext,
+): string | null {
+	const targetArg = extractCdTarget(args)
+	if (targetArg === null) {
+		return exe === 'cd' ? resolveKnownDirectoryPath('~', ctx) : null
+	}
+	return resolveKnownDirectoryPath(targetArg, ctx)
 }
 
 function parseSshInvocation(
@@ -91,17 +111,7 @@ function parseSshInvocation(
 }
 
 function isMktempDirInvocation(segment: string): boolean {
-	const { words, cmdIndex, head } = getCommandWords(segment)
-	if (cmdIndex < 0 || !head) return false
-	let idx = cmdIndex
-	let exe = normalizeExecutableName(head)
-	if (exe === 'command' && idx + 1 < words.length) {
-		idx++
-		exe = normalizeExecutableName(words[idx] ?? null)
-	}
-	if (exe !== 'mktemp') return false
-	const args = words.slice(idx + 1)
-	return hasShortFlag(args, 'd') || args.includes('--directory')
+	return parseMktempDirSpec(segment, 'local') !== null
 }
 
 function extractAssignment(
@@ -147,7 +157,10 @@ function detectMktempVarHost(
 	const { words, cmdIndex, head } = getCommandWords(substBody)
 	if (cmdIndex >= 0 && normalizeExecutableName(head) === 'ssh') {
 		const ssh = parseSshInvocation(words, cmdIndex)
-		if (ssh && findMktempDirHosts(ssh.remoteCommand).includes('local')) {
+		if (
+			ssh &&
+			findMktempDirSpecs(ssh.remoteCommand).some((spec) => spec.host === 'local')
+		) {
 			return ssh.host
 		}
 	}
@@ -245,12 +258,10 @@ function checkSegment(
 		const exe = normalizeExecutableName(head)
 		const args = words.slice(cmdIndex + 1)
 
-		if (exe === 'cd') {
-			const cdArg = args.find((arg) => !arg.startsWith('-'))
-			if (cdArg) {
-				const resolvedCd = resolveCanonicalForHost(cdArg, ctx.host, ctx.cwd)
-				if (resolvedCd !== null) nextCwd = resolvedCd
-			}
+		if (exe === 'cd' || exe === 'pushd') {
+			nextCwd = resolveDirectoryChangeCwd(exe, args, ctx)
+		} else if (exe === 'popd') {
+			nextCwd = null
 		} else if (exe !== null && DELETE_EXECUTABLES.has(exe)) {
 			const verdict = checkTargets(collectPositionalTargets(args), ctx)
 			if (verdict.decision === 'refuse') return { verdict, nextCwd }
@@ -372,38 +383,39 @@ export function checkDeleteCommand(params: {
 	})
 }
 
-function collectMktempHosts(
+function collectMktempSpecs(
 	command: string,
 	currentHost: string,
-	hosts: Set<string>,
+	specs: MktempDirSpec[],
 	depth: number,
 ): void {
 	if (depth > MAX_DEPTH) return
 	const parsed = splitShellSegments(command)
 	if (parsed.unbalanced) return
 	for (const segment of parsed.segments) {
-		if (isMktempDirInvocation(segment)) {
-			hosts.add(currentHost)
+		const spec = parseMktempDirSpec(segment, currentHost)
+		if (spec !== null) {
+			specs.push(spec)
 		}
 		const { words, cmdIndex, head } = getCommandWords(segment)
 		if (cmdIndex >= 0 && normalizeExecutableName(head) === 'ssh') {
 			const ssh = parseSshInvocation(words, cmdIndex)
 			if (ssh) {
-				collectMktempHosts(ssh.remoteCommand, ssh.host, hosts, depth + 1)
+				collectMktempSpecs(ssh.remoteCommand, ssh.host, specs, depth + 1)
 			}
 		}
 		const wrapped = extractWrappedShellCommand(segment)
 		if (wrapped) {
-			collectMktempHosts(wrapped, currentHost, hosts, depth + 1)
+			collectMktempSpecs(wrapped, currentHost, specs, depth + 1)
 		}
 		for (const nested of extractCommandSubstitutions(segment)) {
-			collectMktempHosts(nested, currentHost, hosts, depth + 1)
+			collectMktempSpecs(nested, currentHost, specs, depth + 1)
 		}
 	}
 }
 
-export function findMktempDirHosts(command: string): readonly string[] {
-	const hosts = new Set<string>()
-	collectMktempHosts(command, 'local', hosts, 0)
-	return [...hosts]
+export function findMktempDirSpecs(command: string): readonly MktempDirSpec[] {
+	const specs: MktempDirSpec[] = []
+	collectMktempSpecs(command, 'local', specs, 0)
+	return specs
 }

@@ -100,11 +100,13 @@ function loadRecordedCodexMarketplacePayload(): RecordedCodexMarketplacePayload 
 export const recordedCodexMarketplacePayload: RecordedCodexMarketplacePayload =
   loadRecordedCodexMarketplacePayload();
 
-const recordedCodexMarketplaceAddOutput = {
-  marketplaceName: "nathanvale-vendored",
-  installedRoot: "<CODEX_HOME>/.tmp/marketplaces/nathanvale-vendored",
-  alreadyAdded: false,
-} as const;
+function recordedAddPayload(marketplaceName: string) {
+  return {
+    marketplaceName,
+    installedRoot: `/private<CODEX_HOME>/.tmp/marketplaces/${marketplaceName}`,
+    alreadyAdded: false,
+  } as const;
+}
 
 type FakeCodexOptions = {
   readonly listPayload?: RecordedCodexMarketplacePayload;
@@ -118,10 +120,49 @@ type FakeCodexOptions = {
   readonly addPadStderr?: boolean;
   readonly sleepAddSeconds?: number;
   readonly sleepAddStderr?: string;
+  readonly addNameOverrides?: Readonly<Record<string, string>>;
+  readonly rawAddStdout?: string;
+  readonly addEnvLogFile?: string;
 };
 
 function quotePosixShell(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function buildAddOutputCase(
+  addNameOverrides: Readonly<Record<string, string>> | undefined,
+): string {
+  const arms = expectedDeclaredCodexMarketplaces.map((spec) => {
+    const registeredName = addNameOverrides?.[spec.source] ?? spec.name;
+    const json = JSON.stringify(recordedAddPayload(registeredName));
+    return `    ${quotePosixShell(spec.source)}) add_json=${quotePosixShell(json)}; add_name=${quotePosixShell(registeredName)} ;;`;
+  });
+  const fallbackName = "unknown-marketplace";
+  const fallbackJson = JSON.stringify(recordedAddPayload(fallbackName));
+  return [
+    '  case "$source_arg" in',
+    ...arms,
+    `    *) add_json=${quotePosixShell(fallbackJson)}; add_name=${quotePosixShell(fallbackName)} ;;`,
+    "  esac",
+  ].join("\n");
+}
+
+function buildAddEnvLogSnippet(addEnvLogFile: string | undefined): string {
+  if (addEnvLogFile === undefined) return "";
+  const vars = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_OPTIONAL_LOCKS",
+    "GIT_NO_LAZY_FETCH",
+    "GIT_TERMINAL_PROMPT",
+    "GIT_NO_REPLACE_OBJECTS",
+  ];
+  const pairs = vars.map((name) => `${name}=\${${name}-<unset>}`).join(" ");
+  return `  printf '%s\\n' "${pairs}" >> ${quotePosixShell(addEnvLogFile)}\n`;
 }
 
 const emitOverflowStderrLines = `emit_overflow_stderr() {
@@ -143,13 +184,22 @@ export function writeFakeCodexBinary(
   const listExitCode = options.listExitCode ?? 0;
   const listStderr = options.listStderr ?? "";
   const listPadStderr = options.listPadStderr === true ? 1 : 0;
-  const addJson = JSON.stringify(recordedCodexMarketplaceAddOutput);
   const failSource = options.failAddSource ?? "";
   const failExitCode = options.failAddExitCode ?? 1;
   const failStderr = options.failAddStderr ?? "";
   const addPadStderr = options.addPadStderr === true ? 1 : 0;
   const sleepSeconds = options.sleepAddSeconds ?? 0;
   const sleepStderr = options.sleepAddStderr ?? "";
+  const addEnvLogSnippet = buildAddEnvLogSnippet(options.addEnvLogFile);
+  const addStdoutSnippet =
+    options.rawAddStdout !== undefined
+      ? `  printf '%s\\n' ${quotePosixShell(options.rawAddStdout)}`
+      : `${buildAddOutputCase(options.addNameOverrides)}
+  if [ "\${5:-}" = "--json" ]; then
+    printf '%s\\n' "$add_json"
+  else
+    printf 'Added marketplace %s\\n' "$add_name"
+  fi`;
 
   const script = `#!/bin/sh
 printf 'codex %s\\n' "$*" >> ${quotePosixShell(logFile)}
@@ -166,7 +216,7 @@ if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "l
 fi
 if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "add" ]; then
   source_arg="\${4:-}"
-  if [ ${String(sleepSeconds)} -gt 0 ]; then
+${addEnvLogSnippet}  if [ ${String(sleepSeconds)} -gt 0 ]; then
     if [ -n ${quotePosixShell(sleepStderr)} ]; then
       printf '%s\\n' ${quotePosixShell(sleepStderr)} >&2
     fi
@@ -182,7 +232,7 @@ if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "a
   if [ ${String(addPadStderr)} -eq 1 ]; then
     emit_overflow_stderr
   fi
-  printf '%s\\n' ${quotePosixShell(addJson)}
+${addStdoutSnippet}
   exit 0
 fi
 exit 1

@@ -115,6 +115,12 @@ function parseMarketplaceSpecEntry(
   ) {
     return { ok: false, reason: "entry requires non-empty name and source" };
   }
+  if (name !== name.trim() || source !== source.trim()) {
+    return {
+      ok: false,
+      reason: "entry name and source must not have surrounding whitespace",
+    };
+  }
   return { ok: true, spec: { name, source } };
 }
 
@@ -180,6 +186,14 @@ function parseListedSource(entry: object): string | null | undefined {
   const rawSource: unknown = Reflect.get(entry, "marketplaceSource");
   if (rawSource === undefined || rawSource === null) return null;
   if (typeof rawSource !== "object" || Array.isArray(rawSource)) {
+    return undefined;
+  }
+  const sourceType: unknown = Reflect.get(rawSource, "sourceType");
+  if (
+    sourceType !== undefined &&
+    sourceType !== null &&
+    typeof sourceType !== "string"
+  ) {
     return undefined;
   }
   const source: unknown = Reflect.get(rawSource, "source");

@@ -217,7 +217,11 @@ function formatCheckDriftMessage(params: {
   const driftedMarketplacesSuffix = formatDriftedCodexMarketplaces(
     params.codexMarketplaces,
   );
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}`;
+  const codexMarketplacesRepairSuffix =
+    driftedMarketplacesSuffix.length === 0
+      ? ""
+      : ` Repair: ${formatCodexMarketplacesSourceDriftRepair(params.codexMarketplaces)}.`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}`;
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {
@@ -420,7 +424,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
             causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
           },
           {
-            message: `Setup check found Codex marketplace drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)}`,
+            message: `Setup check found Codex marketplace drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)} Repair: run setup install.`,
             data,
             effects: nothingChanged,
           },

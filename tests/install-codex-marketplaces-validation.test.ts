@@ -282,14 +282,6 @@ describe("Codex marketplace drift repair and stricter parsing", () => {
   test("list --json with non-string sourceType or source is refused in both check and install with Repair", () => {
     const root = testFolder("setup-71-bad-nested-source-");
     try {
-      const cleanEnv = makeMarketplaceFixtureEnv(root, {
-        listPayload: recordedCodexMarketplacePayload,
-      });
-      expect(
-        runSetupCli(["install", "--profile", "desktop", "--json"], cleanEnv.env)
-          .exitCode,
-      ).toBe(0);
-
       const payloads = [
         JSON.stringify({
           marketplaces: [
@@ -314,8 +306,19 @@ describe("Codex marketplace drift repair and stricter parsing", () => {
         }),
       ];
 
-      for (const rawListStdout of payloads) {
-        writeFakeCodexBinary(join(root, "stub-bin"), cleanEnv.logFile, {
+      for (const [index, rawListStdout] of payloads.entries()) {
+        const caseRoot = join(root, `case-${String(index)}`);
+        const cleanEnv = makeMarketplaceFixtureEnv(caseRoot, {
+          listPayload: recordedCodexMarketplacePayload,
+        });
+        expect(
+          runSetupCli(
+            ["install", "--profile", "desktop", "--json"],
+            cleanEnv.env,
+          ).exitCode,
+        ).toBe(0);
+
+        writeFakeCodexBinary(join(caseRoot, "stub-bin"), cleanEnv.logFile, {
           rawListStdout,
         });
 

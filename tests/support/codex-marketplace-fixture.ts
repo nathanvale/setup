@@ -178,6 +178,8 @@ type FakeCodexOptions = {
   readonly pluginListExitCode?: number;
   readonly pluginListStderr?: string;
   readonly pluginListPadStderr?: boolean;
+  readonly sleepPluginListSeconds?: number;
+  readonly sleepPluginListStderr?: string;
   readonly failRemoveName?: string;
   readonly failRemoveExitCode?: number;
   readonly failRemoveStderr?: string;
@@ -245,7 +247,16 @@ function buildPluginListShellBlock(options: FakeCodexOptions): string {
   const pluginListExitCode = options.pluginListExitCode ?? 0;
   const pluginListStderr = options.pluginListStderr ?? "";
   const pluginListPadStderr = options.pluginListPadStderr === true ? 1 : 0;
+  const sleepPluginListSeconds = options.sleepPluginListSeconds ?? 0;
+  const sleepPluginListStderr = options.sleepPluginListStderr ?? "";
   return `if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "list" ]; then
+  if [ ${String(sleepPluginListSeconds)} -gt 0 ]; then
+    if [ -n ${quotePosixShell(sleepPluginListStderr)} ]; then
+      printf '%s\\n' ${quotePosixShell(sleepPluginListStderr)} >&2
+    fi
+    sleep ${String(sleepPluginListSeconds)}
+    exit 0
+  fi
   if [ -n ${quotePosixShell(pluginListStderr)} ]; then
     printf '%s\\n' ${quotePosixShell(pluginListStderr)} >&2
   fi

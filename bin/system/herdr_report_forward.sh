@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Purpose: Keep Laptop loopback forwards to the Mini's current Herdr Projects page server.
-# Run by launchd (com.nathanvale.herdr-report-forward) with KeepAlive, so a
-# dropped connection, a reboot or a page-server move starts it again. Safe to
-# run manually.
+# Run manually (bin/system/herdr_report_forward.sh) when local forwards are
+# needed; restart it if the connection drops or the page server moves.
 #
 # Every report link carries the port of the page server that minted it, and
 # that server may since have moved. Each start therefore reads, from the Mini:

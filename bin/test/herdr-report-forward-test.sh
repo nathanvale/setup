@@ -140,35 +140,7 @@ SUBJECT_PID=''
   fail 'released port opens the forward' "$(cat "$TEST_ROOT/held.args" 2>/dev/null)"
 pass 'released port opens the forward after the listener exits'
 
-# Launch agents: one per live report-link port (independent oracle: the two
-# ports the Mini's page servers listen on), each starting at login,
-# restarting after every exit and spacing retries.
-for port in 51012 52079; do
-  plist="$REPO_ROOT/config/launchd/com.nathanvale.herdr-report-forward-$port.plist"
-  /usr/bin/plutil -lint -s "$plist" || fail "$port agent is a valid plist" "$plist"
-  [[ "$(/usr/bin/plutil -extract Label raw -o - "$plist")" == "com.nathanvale.herdr-report-forward-$port" ]] ||
-    fail "$port agent label" 'unexpected Label'
-  [[ "$(/usr/bin/plutil -extract ProgramArguments raw -o - "$plist")" == 1 &&
-    "$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$plist")" == /Users/nathanvale/code/setup/bin/system/herdr_report_forward.sh ]] ||
-    fail "$port agent runs the dotfiles forward script" 'unexpected ProgramArguments'
-  [[ "$(/usr/bin/plutil -extract EnvironmentVariables.HERDR_REPORT_FORWARD_PORT raw -o - "$plist")" == "$port" ]] ||
-    fail "$port agent pins its port" 'unexpected HERDR_REPORT_FORWARD_PORT'
-  if /usr/bin/plutil -extract EnvironmentVariables.HERDR_REPORT_FORWARD_LOCAL_PORT raw -o - "$plist" >/dev/null 2>&1; then
-    fail "$port agent listens on the link port itself" 'HERDR_REPORT_FORWARD_LOCAL_PORT is set'
-  fi
-  pass "$port agent is valid, labelled, and forwards only port $port on the same local port"
-  [[ "$(/usr/bin/plutil -extract RunAtLoad raw -o - "$plist")" == true &&
-    "$(/usr/bin/plutil -extract KeepAlive raw -o - "$plist")" == true ]] ||
-    fail "$port agent starts at login and restarts" 'RunAtLoad or KeepAlive is not true'
-  pass "$port agent starts at login and restarts after any exit"
-  [[ "$(/usr/bin/plutil -extract ThrottleInterval raw -o - "$plist")" == 30 ]] ||
-    fail "$port agent spaces reconnects" 'ThrottleInterval is not 30'
-  [[ "$(/usr/bin/plutil -extract StandardErrorPath raw -o - "$plist")" == "/Users/nathanvale/Library/Logs/com.nathanvale.herdr-report-forward-$port.log" ]] ||
-    fail "$port agent logs to its own file" 'unexpected StandardErrorPath'
-  pass "$port agent spaces reconnects by 30 seconds and logs to its own file"
-done
-
-# Automatic discovery keeps the current launch agent's multi-port contract.
+# Automatic discovery keeps the multi-port contract.
 cat >"$TEST_ROOT/discovery-ssh" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$*" == *'plutil -extract port'* && "$*" != *'while ['* ]]; then
@@ -196,9 +168,6 @@ done
 [[ "$args" == *'-S none -n -o BatchMode=yes -o StrictHostKeyChecking=yes'* ]] ||
   fail 'discovery forwarding keeps SSH isolation' 'missing SSH guards'
 pass 'automatic discovery forwards all report-link ports to the current server'
-/usr/bin/plutil -lint -s "$REPO_ROOT/config/launchd/com.nathanvale.herdr-report-forward.plist" ||
-  fail 'automatic discovery launch agent is valid' 'invalid plist'
-pass 'automatic discovery launch agent remains valid'
 
 # A held port must not prevent periodic page-server rediscovery.
 rm -f "$TEST_ROOT/listener.port"
@@ -229,6 +198,6 @@ kill -0 "$LISTENER_PID" || fail 'rediscovery preserves the existing listener' 'l
   fail 'held-port rediscovery avoids new forwards' 'unexpected SSH request'
 pass 'rediscovery preserves the held listener and opens no forwarding session'
 
-expected=18
+expected=11
 [[ "$PASSED" -eq "$expected" ]] || fail 'assertion count is pinned' "expected $expected, observed $PASSED"
 printf '1..%d\n' "$PASSED"

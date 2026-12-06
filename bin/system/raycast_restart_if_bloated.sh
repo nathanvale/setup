@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Purpose: Restart Raycast only when its memory exceeds a threshold.
-# Invoked periodically by launchd (com.nathanvale.raycast-restart). Safe to run manually.
+# Run manually (bin/system/raycast_restart_if_bloated.sh) when Raycast memory is high.
 # No-op when Raycast is lean or not running, so a fixed schedule never disrupts a healthy app.
 
 set -euo pipefail

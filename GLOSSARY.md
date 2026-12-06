@@ -64,11 +64,11 @@ The tracked manifest at `config/links.json` that maps repository source paths to
 
 ## Mac bridge
 
-The non-agent scripts, LaunchAgents, and credential helpers in this repository that connect macOS desktop tools and background services to the local shell environment.
+The non-agent scripts and credential helpers in this repository that connect macOS desktop tools and background services to the local shell environment.
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, LaunchAgents, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
 
 ## Migration
 

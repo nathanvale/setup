@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
 import { setupCli } from "../src/commands.ts";
 import {
+  absentFirstModes,
+  allTrustedModes,
   buildConfigToml,
   canonicalVectorCommand,
   canonicalVectorExpectedHash,
@@ -50,6 +52,8 @@ describe("Codex hook trust check (AC-5)", () => {
         "absent",
         "stale-hash",
         "disabled",
+        "trusted",
+        "trusted",
       ]);
       writeFileSync(configPath, untrustedToml);
 
@@ -96,17 +100,23 @@ describe("Codex hook trust check (AC-5)", () => {
                 status: "untrusted",
                 reason: "disabled",
               },
+              ...entries.slice(3).map((entry) => ({
+                event: entry.event,
+                command: entry.command,
+                key: entry.key,
+                expectedHash: entry.hash,
+                actualHash: entry.hash,
+                enabled: true,
+                status: "trusted",
+                reason: null,
+              })),
             ],
           },
         },
       });
       expect(readFileSync(configPath, "utf8")).toBe(untrustedToml);
 
-      const trustedToml = buildConfigToml(home, [
-        "trusted",
-        "trusted",
-        "trusted",
-      ]);
+      const trustedToml = buildConfigToml(home, allTrustedModes);
       writeFileSync(configPath, trustedToml);
 
       const cleanCheck = runWithoutMutation(
@@ -353,10 +363,7 @@ describe("Codex hook trust check (AC-5)", () => {
           .exitCode,
       ).toBe(0);
       const configPath = join(home, ".codex", "config.toml");
-      writeFileSync(
-        configPath,
-        buildConfigToml(home, ["absent", "trusted", "trusted"]),
-      );
+      writeFileSync(configPath, buildConfigToml(home, absentFirstModes));
       const envWithCodexHome = { ...env, CODEX_HOME: otherCodexHome };
       const untrusted = runWithoutMutation(
         ["check", "--profile", "desktop", "--json"],
@@ -373,16 +380,16 @@ describe("Codex hook trust check (AC-5)", () => {
             ok: false,
             codexHookTrust: [
               { key: entries[0].key, status: "untrusted", reason: "absent" },
-              { key: entries[1].key, status: "trusted", reason: null },
-              { key: entries[2].key, status: "trusted", reason: null },
+              ...entries.slice(1).map((entry) => ({
+                key: entry.key,
+                status: "trusted",
+                reason: null,
+              })),
             ],
           },
         },
       });
-      writeFileSync(
-        configPath,
-        buildConfigToml(home, ["trusted", "trusted", "trusted"]),
-      );
+      writeFileSync(configPath, buildConfigToml(home, allTrustedModes));
       const trusted = runWithoutMutation(
         ["check", "--profile", "desktop", "--json"],
         home,
@@ -409,7 +416,7 @@ describe("Codex hook trust check (AC-5)", () => {
       replaceSessionStartHookEntry(home, { command: ownedDiskHygieneCommand });
       writeFileSync(
         join(home, ".codex", "config.toml"),
-        buildConfigToml(home, ["trusted", "trusted", "trusted"]),
+        buildConfigToml(home, allTrustedModes),
       );
       const checked = runWithoutMutation(
         ["check", "--profile", "desktop", "--json"],
@@ -423,11 +430,10 @@ describe("Codex hook trust check (AC-5)", () => {
           causeCode: "SUCCESS_UNCHANGED",
           data: {
             ok: true,
-            codexHookTrust: [
-              { status: "trusted", reason: null },
-              { status: "trusted", reason: null },
-              { status: "trusted", reason: null },
-            ],
+            codexHookTrust: allTrustedModes.map(() => ({
+              status: "trusted",
+              reason: null,
+            })),
           },
         },
       });
@@ -453,7 +459,7 @@ describe("Codex hook trust check (AC-5)", () => {
         });
         writeFileSync(
           join(home, ".codex", "config.toml"),
-          buildConfigToml(home, ["trusted", "trusted", "trusted"]),
+          buildConfigToml(home, allTrustedModes),
         );
         const checked = runWithoutMutation(
           ["check", "--profile", "desktop", "--json"],
@@ -477,8 +483,9 @@ describe("Codex hook trust check (AC-5)", () => {
                   status: "untrusted",
                   reason: "malformed",
                 },
-                { status: "trusted", reason: null },
-                { status: "trusted", reason: null },
+                ...allTrustedModes
+                  .slice(1)
+                  .map(() => ({ status: "trusted", reason: null })),
               ],
             },
           },

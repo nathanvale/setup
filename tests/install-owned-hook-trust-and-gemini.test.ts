@@ -7,6 +7,7 @@ import {
   herdrHookCommand,
   makeOwnedKeyFixtureEnv,
   ownedCodexFallowGateCommand,
+  ownedDeleteSafetyCommand,
   ownedDiskHygieneCommand,
   readJsonObject,
   runWithoutMutation,
@@ -317,6 +318,14 @@ describe("Antigravity disk-hygiene hook (AC-7)", () => {
             {
               matcher: "run_command",
               hooks: [{ type: "command", command: ownedGitSafetyCommand }],
+            },
+          ],
+        },
+        "delete-safety": {
+          PreToolUse: [
+            {
+              matcher: "run_command",
+              hooks: [{ type: "command", command: ownedDeleteSafetyCommand }],
             },
           ],
         },

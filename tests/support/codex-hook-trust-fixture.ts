@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   ownedCodexFallowGateCommand,
+  ownedDeleteSafetyCommand,
   ownedDiskHygieneCommand,
   readJsonObject,
 } from "./owned-key-fixture.ts";
@@ -87,12 +88,42 @@ export function expectedSetupHookEntries(home: string) {
         command: ownedCodexFallowGateCommand,
       }),
     },
+    {
+      event: "PreToolUse",
+      eventLabel: "pre_tool_use",
+      matcher: "Bash",
+      command: ownedDeleteSafetyCommand,
+      key: `${hooksFile}:pre_tool_use:2:0`,
+      hash: expectedCanonicalHashForSetupHook({
+        eventLabel: "pre_tool_use",
+        matcher: "Bash",
+        command: ownedDeleteSafetyCommand,
+      }),
+    },
+    {
+      event: "PostToolUse",
+      eventLabel: "post_tool_use",
+      matcher: "Bash",
+      command: ownedDeleteSafetyCommand,
+      key: `${hooksFile}:post_tool_use:0:0`,
+      hash: expectedCanonicalHashForSetupHook({
+        eventLabel: "post_tool_use",
+        matcher: "Bash",
+        command: ownedDeleteSafetyCommand,
+      }),
+    },
   ] as const;
 }
 
 export function buildConfigToml(
   home: string,
-  modes: readonly [HookStateMode, HookStateMode, HookStateMode],
+  modes: readonly [
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+  ],
 ): string {
   const entries = expectedSetupHookEntries(home);
   const blocks: string[] = [];
@@ -163,23 +194,51 @@ export function replaceSessionStartHookEntry(
   writeFileSync(hooksPath, `${JSON.stringify(hooksDoc, null, 2)}\n`);
 }
 
+export const allTrustedModes = [
+  "trusted",
+  "trusted",
+  "trusted",
+  "trusted",
+  "trusted",
+] as const;
+
+export const absentFirstModes = [
+  "absent",
+  "trusted",
+  "trusted",
+  "trusted",
+  "trusted",
+] as const;
+
 export const hookTrustClassCases: readonly {
   readonly label: string;
-  readonly modes: readonly [HookStateMode, HookStateMode, HookStateMode];
+  readonly modes: readonly [
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+    HookStateMode,
+  ];
 }[] = [
-  { label: "all absent", modes: ["absent", "absent", "absent"] },
-  { label: "all trusted", modes: ["trusted", "trusted", "trusted"] },
+  {
+    label: "all absent",
+    modes: ["absent", "absent", "absent", "absent", "absent"],
+  },
+  {
+    label: "all trusted",
+    modes: ["trusted", "trusted", "trusted", "trusted", "trusted"],
+  },
   {
     label: "single disabled among trusted",
-    modes: ["trusted", "disabled", "trusted"],
+    modes: ["trusted", "disabled", "trusted", "trusted", "trusted"],
   },
   {
     label: "single stale hash among trusted",
-    modes: ["trusted", "trusted", "stale-hash"],
+    modes: ["trusted", "trusted", "stale-hash", "trusted", "trusted"],
   },
   {
     label: "mixed absent and trusted",
-    modes: ["absent", "trusted", "trusted"],
+    modes: ["absent", "trusted", "trusted", "trusted", "trusted"],
   },
 ];
 

@@ -22,6 +22,12 @@ One of the named intermediate filesystem states at which a migration ledger acti
 
 The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
 
+## Delete safety
+
+**Delete safety**:
+
+The `PreToolUse` and `PostToolUse` hook at `bin/delete-safety/delete-safety.ts`, wired as an Owned hook in `owned-key/claude-settings.json`, `owned-key/codex-hooks.json`, and `owned-key/gemini-hooks.json` (`PreToolUse` only). On `PostToolUse`, it records directories created by `mktemp -d` under a Temp root into the Session ledger; on `PreToolUse`, it refuses deletes inside a Temp root unless the target is at or under a recorded folder or created in the same command, refuses globs, wildcards, and command substitutions inside a Temp root, and fails closed on unknown target locations. See also Fallow gate, Session ledger, Temp root.
+
 ## Drift
 
 **Drift**:
@@ -136,9 +142,21 @@ The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode 
 
 A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper, seeded at `$XDG_DATA_HOME/superwhisper`, defaulting to `~/.local/share/superwhisper`). On `setup install`, missing parent folders are created with mode `0700` while existing folders keep their mode, and a missing seed is staged in a unique sibling temporary folder with modes preserved, verified against real parent directories and an absent destination, and published once-by a single `rename` for folders or an exclusive hard link for files-never overwriting, removing, or symlinking an existing destination. `setup check` reports each seed's resolved path as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied. Because Node/Bun exposes path-based `rename` rather than `renameat`, a residual folder-swap race remains if an ancestor (`~/.local` or `~/.local/share`, outside iCloud) is swapped between the final check and publish, which requires a deliberate process running as the same user.
 
+## Session ledger
+
+**Session ledger**:
+
+A per-session JSON Lines file under `$XDG_STATE_HOME/my-agent-dojo/delete-safety/sessions/<session>.jsonl` (folders `0700`, files `0600`) that serves as the sole allow list for Delete safety. Each row records the host (`local` or an SSH host) and canonical path of a directory created by `mktemp -d` inside a Temp root during that harness session. Distinct from Ledger, which records migration and backup actions. See also Delete safety, Temp root.
+
 ## Shell layer
 
 The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, mise configuration with pinned agent CLIs, instruction pointers, owned keys, and instruction repositories). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.
+
+## Temp root
+
+**Temp root**:
+
+A system temporary directory root guarded by Delete safety (`$TMPDIR`, `/tmp`, `/private/tmp`, `/var/folders`, and `/private/var/folders`), compared after resolving real paths and macOS `/private` aliases so linked and canonical paths match as the same target. See also Delete safety, Session ledger.
 
 ## Untrusted
 

@@ -11,7 +11,6 @@ set -euo pipefail
 
 REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/../.." && pwd -P)"
 SUBJECT="$REPO_ROOT/bin/system/herdr_gui_server.sh"
-PLIST="$REPO_ROOT/config/launchd/com.nathanvale.herdr-gui-server.plist"
 TEST_ROOT="$(mktemp -d)"
 PASSED=0
 SUBJECT_PID=''
@@ -65,11 +64,6 @@ STUB
   chmod +x "$home/.local/bin/launchctl" "$home/.local/bin/herdr"
   printf '%s\n' "$home"
 }
-
-/usr/bin/plutil -lint -s "$PLIST" || fail 'agent plist is valid' "plutil rejected $PLIST"
-[[ "$(/usr/bin/plutil -extract LimitLoadToSessionType raw -o - "$PLIST")" == Aqua ]] ||
-  fail 'agent loads only in the GUI session' 'LimitLoadToSessionType is not Aqua'
-pass 'agent plist is valid and loads only in the GUI session'
 
 # Outside the GUI session the launcher refuses and starts nothing.
 home=$(make_home Background stopped)

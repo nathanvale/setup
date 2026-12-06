@@ -32,7 +32,6 @@
       "!**/config/husky",
       "!**/config/hyperflow",
       "!**/config/karabiner",
-      "!**/config/launchd",
       "!**/config/lazygit",
       "!**/config/lnav",
       "!**/config/macos",

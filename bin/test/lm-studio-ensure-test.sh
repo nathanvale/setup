@@ -5,7 +5,6 @@ set -euo pipefail
 
 REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/../.." && pwd -P)"
 SUBJECT="$REPO_ROOT/bin/system/lm-studio-ensure.sh"
-PLIST="$REPO_ROOT/config/launchd/com.nathanvale.lm-studio-ensure.plist"
 TEST_ROOT="$(mktemp -d)"
 PASSED=0
 RUN_STATUS=0
@@ -214,24 +213,6 @@ assert_status 4 'model load timeout exits with a distinct status'
 assert_contains "$RUN_OUTPUT" 'status=error cause=model-load-timeout' 'model load timeout is explicit'
 assert_log_contains "$timeout" 'load qwen3.8-27b --identifier qwen3.8-27b --context-length 32768 --parallel 4 --no-speculative-draft-mtp --yes' 'timed out load attempted only the exact model'
 
-[[ "$(/usr/bin/plutil -extract StartInterval raw -o - "$PLIST")" == 60 ]] ||
-  fail 'launch agent uses a bounded recovery interval' 'StartInterval is not 60'
-pass 'launch agent uses a 60 second recovery interval'
-
-if /usr/bin/plutil -extract KeepAlive raw -o - "$PLIST" >/dev/null 2>&1; then
-  fail 'launch agent has no immediate failure restart loop' 'KeepAlive is present'
-fi
-pass 'launch agent has no immediate failure restart loop'
-
-if /usr/bin/plutil -extract RunAtLoad raw -o - "$PLIST" >/dev/null 2>&1; then
-  fail 'launch agent leaves login startup to the LM Studio core' 'RunAtLoad is present'
-fi
-pass 'launch agent leaves login startup to the LM Studio core'
-
-[[ "$(/usr/bin/plutil -extract ProcessType raw -o - "$PLIST")" == Background ]] ||
-  fail 'launch agent declares background process type' 'ProcessType is not Background'
-pass 'launch agent declares background process type'
-
-expected=28
+expected=24
 [[ "$PASSED" -eq "$expected" ]] || fail 'assertion count is pinned' "expected $expected, observed $PASSED"
 printf '1..%d\n' "$PASSED"

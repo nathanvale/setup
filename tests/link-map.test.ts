@@ -15,20 +15,6 @@ const expectedMixedConfigRows = [
   '["~/.config/karabiner/assets","config/karabiner/assets",["desktop","server"]]',
 ] as const;
 
-const expectedDesktopLaunchAgents = [
-  {
-    destination: "~/Library/LaunchAgents/com.nathanvale.disk-hygiene.plist",
-    source: "config/launchd/com.nathanvale.disk-hygiene.plist",
-    scriptPath: "bin/system/disk_hygiene.sh",
-  },
-  {
-    destination:
-      "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward.plist",
-    source: "config/launchd/com.nathanvale.herdr-report-forward.plist",
-    scriptPath: "bin/system/herdr_report_forward.sh",
-  },
-] as const;
-
 function runJq(args: readonly string[]): {
   readonly exitCode: number;
   readonly stdout: string;
@@ -68,47 +54,21 @@ describe("link map rows for layer-cutover (AC-01)", () => {
     expect(lines).toEqual([...expectedMixedConfigRows]);
   });
 
-  test("includes desktop LaunchAgent rows for disk-hygiene and herdr-report-forward pointing at setup plists and scripts", () => {
-    const query = runJq([
-      "-r",
-      '.links[] | select(.profiles|index("desktop")) | .destination',
-      linksJsonPath,
-    ]);
-
-    expect({ exitCode: query.exitCode, stderr: query.stderr }).toEqual({
-      exitCode: 0,
-      stderr: "",
-    });
-
-    const desktopDestinations = query.stdout
-      .trim()
-      .split("\n")
-      .filter((line) => line !== "");
-
+  test("contains no LaunchAgent destination for any profile", () => {
     const parsedLinks = parseLinkMap(
       JSON.parse(readFileSync(linksJsonPath, "utf8")),
     );
+    expect(parsedLinks.length).toBeGreaterThan(0);
 
-    for (const expected of expectedDesktopLaunchAgents) {
-      expect(desktopDestinations).toContain(expected.destination);
+    const launchAgentDestinations = parsedLinks
+      .filter(
+        (entry) =>
+          entry.destination === "~/Library/LaunchAgents" ||
+          entry.destination.startsWith("~/Library/LaunchAgents/"),
+      )
+      .map((entry) => entry.destination);
 
-      const matched = parsedLinks.filter(
-        (entry) => entry.destination === expected.destination,
-      );
-      expect(matched).toEqual([
-        {
-          profiles: ["desktop"],
-          destination: expected.destination,
-          source: expected.source,
-        },
-      ]);
-
-      const plistPath = join(repoRoot, expected.source);
-      expect(existsSync(plistPath)).toBe(true);
-      const plistText = readFileSync(plistPath, "utf8");
-      expect(plistText).toContain(`/code/setup/${expected.scriptPath}`);
-      expect(existsSync(join(repoRoot, expected.scriptPath))).toBe(true);
-    }
+    expect(launchAgentDestinations).toEqual([]);
   });
 
   test("every link-map source path exists in the setup checkout", () => {

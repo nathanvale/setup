@@ -4,9 +4,10 @@
 # Herdr panes inherit the server's macOS security session. macOS unlocks the
 # login Keychain per security session, so a server first started over SSH (for
 # example by the other Mac's saved-machine attach) gives every pane a locked
-# Keychain that cannot prompt: "User interaction is not allowed". launchd starts
-# this script in the gui/<uid> domain (Aqua), so the server it execs, and every
-# pane, shares the session the user unlocked at login. Upstream reference:
+# Keychain that cannot prompt: "User interaction is not allowed". Run this
+# script by hand inside the Aqua GUI session (for example from a local
+# terminal), so the server it execs, and every pane, shares the session the
+# user unlocked at login. Upstream reference:
 # Herdr troubleshooting, "Keychain-backed tools fail inside Herdr on macOS".
 #
 # It never stops or replaces a running server: stopping one ends its pane
@@ -14,7 +15,6 @@
 # starts the replacement here before an SSH client can auto-start one.
 #
 # HERDR_GUI_SERVER_SESSION selects a named session; unset means the default.
-# Agent: config/launchd/com.nathanvale.herdr-gui-server.plist
 # Contract: bin/test/herdr-gui-server-test.sh
 set -u
 

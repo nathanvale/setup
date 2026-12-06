@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regression and safety tests for bin/system/disk_hygiene.sh and its LaunchAgent plist.
+# Regression and safety tests for bin/system/disk_hygiene.sh.
 # All sweep runs target isolated mktemp -d scratch roots only; real TMPDIR,
 # /private/tmp, and HOME are never swept.
 
@@ -7,7 +7,6 @@ set -euo pipefail
 
 REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/../.." && pwd -P)"
 SUBJECT="${DISK_HYGIENE_SUBJECT:-$REPO_ROOT/bin/system/disk_hygiene.sh}"
-PLIST="$REPO_ROOT/config/launchd/com.nathanvale.disk-hygiene.plist"
 CONTINUE_ON_FAIL="${DISK_HYGIENE_CONTINUE_ON_FAIL:-0}"
 
 TEST_ROOT="$(mktemp -d)"
@@ -512,9 +511,9 @@ test_ordinary_stale_deleted() {
   fi
 }
 
-# 10. State folder path (0700), warning text, and LaunchAgent plist RunAtLoad.
-test_state_dir_and_plist() {
-  local c="$TEST_ROOT/state-and-plist"
+# 10. State folder path (0700) and warning text.
+test_state_dir_and_warning() {
+  local c="$TEST_ROOT/state-and-warning"
   make_case "$c"
   mkdir -p "$c/state/disk-hygiene"
   printf 'legacy\n' > "$c/state/disk-hygiene/keep.txt"
@@ -545,12 +544,6 @@ test_state_dir_and_plist() {
     pass 'hook warning references new XDG state usage.jsonl path'
   else
     fail 'hook warning references new XDG state usage.jsonl path' "got: $warn_out"
-  fi
-
-  if [ "$(/usr/bin/plutil -extract RunAtLoad raw -o - "$PLIST" 2>/dev/null || true)" = "true" ]; then
-    pass 'launchd plist sets RunAtLoad to true'
-  else
-    fail 'launchd plist sets RunAtLoad to true' 'RunAtLoad is not true'
   fi
 }
 
@@ -734,7 +727,7 @@ test_lock_interleaving
 test_hook_300_cache_subdirs
 test_hook_unset_home
 test_ordinary_stale_deleted
-test_state_dir_and_plist
+test_state_dir_and_warning
 test_reclaim_destination_collision
 test_open_after_snapshot_survives
 

@@ -13,6 +13,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { makeMiseAgentStubHelpers } from "./support/install-fixture.ts";
 import { runSetupCliInDir, setupRepoRoot } from "./support/mise-cli-runner.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -98,6 +99,7 @@ tool_bin() {
     aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
   esac
 }
+${makeMiseAgentStubHelpers()}
 case "$*" in
   *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","requested_version":"1.4.4","installed":false,"active":false}]}\\n'
@@ -117,10 +119,10 @@ case "$*" in
       case "$spec" in
         aqua:*@*)
           tool="\${spec%@*}"; ver="\${spec#*@}"
+          bin_name="$(tool_bin "$tool")"
           target_dir="$installs_root/$(tool_slug "$tool")/$ver"
           mkdir -p "$target_dir"
-          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
-          chmod +x "$target_dir/$(tool_bin "$tool")"
+          write_agent_cli_stub "$bin_name" "$target_dir/$bin_name"
           ;;
       esac
     done
@@ -207,6 +209,7 @@ tool_bin() {
     aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
   esac
 }
+${makeMiseAgentStubHelpers()}
 case "$*" in
   *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
@@ -220,10 +223,10 @@ case "$*" in
       case "$spec" in
         aqua:*@*)
           tool="\${spec%@*}"; ver="\${spec#*@}"
+          bin_name="$(tool_bin "$tool")"
           target_dir="$installs_root/$(tool_slug "$tool")/$ver"
           mkdir -p "$target_dir"
-          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
-          chmod +x "$target_dir/$(tool_bin "$tool")"
+          write_agent_cli_stub "$bin_name" "$target_dir/$bin_name"
           ;;
       esac
     done

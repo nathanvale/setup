@@ -6,7 +6,10 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { seedPointerTargets } from "./support/install-fixture.ts";
+import {
+  makeMiseAgentStubHelpers,
+  seedPointerTargets,
+} from "./support/install-fixture.ts";
 import { runSetupCliInDir, setupRepoRoot } from "./support/mise-cli-runner.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -47,6 +50,7 @@ tool_bin() {
     aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
   esac
 }
+${makeMiseAgentStubHelpers()}
 case "$*" in
   *-C*" install"*)
     mkdir -p "$installs_root/bun/1.4.5"
@@ -74,10 +78,10 @@ case "$*" in
       case "$spec" in
         aqua:*@*)
           tool="\${spec%@*}"; ver="\${spec#*@}"
+          bin_name="$(tool_bin "$tool")"
           target_dir="$installs_root/$(tool_slug "$tool")/$ver"
           mkdir -p "$target_dir"
-          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
-          chmod +x "$target_dir/$(tool_bin "$tool")"
+          write_agent_cli_stub "$bin_name" "$target_dir/$bin_name"
           ;;
       esac
     done

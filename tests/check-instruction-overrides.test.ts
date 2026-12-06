@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runSetupCli } from "./support/install-fixture.ts";
 import {
@@ -230,6 +230,57 @@ describe("setup check instruction override detection (AC-9)", () => {
       expect(message).toContain("~/.pi/agent/AGENTS.override.md");
       expect(message).toContain(overrideRepair);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("reports unreadable when CODEX_HOME cannot be traversed to inspect AGENTS.override.md", () => {
+    const root = testFolder("setup-74-ac9-unreadable-");
+    const customCodexHome = join(root, "locked-codex");
+    let locked = false;
+    try {
+      const { home, stateHome, env } = installCleanShellHome(root);
+      mkdirSync(customCodexHome, { recursive: true });
+      chmodSync(customCodexHome, 0o000);
+      locked = true;
+
+      const checked = runWithoutMutation(
+        ["check", "--profile", "shell", "--json"],
+        home,
+        stateHome,
+        { ...env, CODEX_HOME: customCodexHome },
+      );
+      const expectedPath = join(customCodexHome, "AGENTS.override.md");
+      expect(checked.exitCode).toBe(3);
+      expect(checked.parsed).toMatchObject({
+        result: {
+          causeCode: "DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE",
+          repairAction: overrideRepair,
+          data: {
+            ok: false,
+            instructionOverrides: [
+              {
+                harness: "codex",
+                path: expectedPath,
+                status: "unreadable",
+              },
+              {
+                harness: "pi",
+                path: "~/.pi/agent/AGENTS.override.md",
+                status: "absent",
+              },
+            ],
+          },
+        },
+      });
+      const message = String(Reflect.get(Object(checked.parsed), "message"));
+      expect(message).toContain(expectedPath);
+      expect(message).toContain("unreadable");
+      expect(message).toContain(overrideRepair);
+    } finally {
+      if (locked) {
+        chmodSync(customCodexHome, 0o700);
+      }
       rmSync(root, { recursive: true, force: true });
     }
   });

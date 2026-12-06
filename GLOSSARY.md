@@ -26,7 +26,7 @@ The first migration step (`setup migration plan|apply|revert config-split`). It 
 
 **Drift**:
 
-A mismatch reported by `setup check` when an installed link, seed, instruction pointer, owned key, agent CLI, app repository, or declared Codex marketplace is missing or differs from the repository's declaration. Each drift kind carries its own cause code and repair text so the operator knows which action reconciles it.
+A mismatch reported by `setup check` when an installed link, seed, instruction pointer, owned key, agent CLI, app repository, declared Codex marketplace, instruction override, or Pi skill path inside `~/code/dotfiles/` is missing or differs from the repository's declaration. Each drift kind carries its own cause code (`DOMAIN_SETUP_CHECK_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT`, `DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT`, `DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE`, `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE`) and repair text so the operator knows which action reconciles it.
 
 ## Fallow gate
 
@@ -98,7 +98,7 @@ The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code
 
 **Override**:
 
-A harness-local instruction file such as `~/.codex/AGENTS.override.md` or `~/.pi/agent/AGENTS.override.md` that a harness reads before `AGENTS.md`, silently shadowing setup's instruction pointer.
+A harness-local instruction file such as `~/.codex/AGENTS.override.md` (or `$CODEX_HOME/AGENTS.override.md` when `CODEX_HOME` is set) or `~/.pi/agent/AGENTS.override.md` that a harness reads before `AGENTS.md`, silently shadowing setup's instruction pointer. `setup check` reports present overrides under `instructionOverrides` with cause code `DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE` and the repair to remove or rename the override file.
 
 ## Owned hook
 
@@ -107,6 +107,12 @@ A harness hook entry declared in an `owned-key/*.json` file by its event name, o
 ## Owned key
 
 A single JSON Pointer path declared in an `owned-key/*.json` file whose exact value `setup` manages in a harness settings file (such as an entry under `/extraKnownMarketplaces` or `/enabledPlugins`). Every unowned key-including `model`, which an owned-keys file may never name at any depth-is left untouched.
+
+## Pi skill path
+
+**Pi skill path**:
+
+An entry in `~/.pi/agent/settings.json` under the `skills` string array. Relative entries resolve from `~/.pi/agent` and `~` expands against `$HOME`. `setup check` resolves each entry by real path and reports any entry inside `~/code/dotfiles/` under `piSkillPaths` with cause code `DOMAIN_SETUP_CHECK_PI_SKILL_PATH`, or fails closed with `DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE` when `~/.pi/agent/settings.json` is unreadable or malformed. Setup owns no Pi `skills` key and only reports.
 
 ## Profile
 

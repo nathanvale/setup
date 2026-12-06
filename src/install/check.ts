@@ -12,9 +12,12 @@ import {
 import { nothingChanged } from "../shared/causes.ts";
 import {
   type CodexMarketplaceCheckResult,
+  codexMarketplacesCheckOk,
   formatCodexMarketplaceManifestError,
+  formatCodexMarketplacesGateMessage,
   formatCodexMarketplacesInspectFailure,
   formatCodexMarketplacesSourceDriftRepair,
+  formatDriftedCodexMarketplaces,
   inspectCodexMarketplaces,
   loadCodexMarketplaceSpecs,
 } from "../shared/codex-marketplaces.ts";
@@ -155,18 +158,6 @@ async function checkRepoMise(params: {
   );
 }
 
-function formatDriftedCodexMarketplaces(
-  codexMarketplaces: readonly CodexMarketplaceCheckResult[],
-): string {
-  const drifted = codexMarketplaces.filter(
-    (item) => item.status !== "in-place" && item.status !== "skipped",
-  );
-  if (drifted.length === 0) return "";
-  return ` Drifted Codex marketplace(s): ${drifted
-    .map((item) => `${item.name} (${item.status})`)
-    .join(", ")}.`;
-}
-
 function formatCheckDriftMessage(params: {
   readonly profile: Profile;
   readonly items: readonly CheckItemResult[];
@@ -222,6 +213,30 @@ function formatCheckDriftMessage(params: {
       ? ""
       : ` Repair: ${formatCodexMarketplacesSourceDriftRepair(params.codexMarketplaces)}.`;
   return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}`;
+}
+
+function areOtherChecksOk(
+  brewCheck: CheckToolResult,
+  miseCheck: CheckToolResult,
+  agentClis: readonly AgentCliCheckResult[],
+  items: readonly CheckItemResult[],
+  seeds: readonly SeedCheckResult[],
+  pointers: readonly PointerCheckResult[],
+  ownedKeys: readonly OwnedKeyCheckResult[],
+  appRepos: readonly AppRepoCheckResult[],
+  profileStateStatus: string,
+): boolean {
+  return (
+    (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
+    miseCheck.status === "in-place" &&
+    agentClis.every((item) => item.status === "in-place") &&
+    items.every((item) => item.status === "in-place") &&
+    seeds.every((item) => item.status === "present") &&
+    pointers.every((item) => item.status === "in-place") &&
+    ownedKeys.every((item) => item.status === "in-place") &&
+    appRepos.every((item) => item.status === "in-place") &&
+    profileStateStatus === "in-place"
+  );
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {
@@ -322,6 +337,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const appRepos = inspectAppRepos(profile, options.home);
       const codexMarketplacesInspect = await inspectCodexMarketplaces({
         profile,
+        home: options.home,
         specs: loadedCodexMarketplaces.specs,
         programs: context.programs,
         validatePath: options.validatePath,
@@ -357,19 +373,18 @@ export function createCheckCommand(options: CheckCommandOptions) {
         );
       }
       const codexMarketplaces = codexMarketplacesInspect.marketplaces;
-      const otherChecksOk =
-        (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
-        miseCheck.status === "in-place" &&
-        agentClis.every((item) => item.status === "in-place") &&
-        items.every((item) => item.status === "in-place") &&
-        seeds.every((item) => item.status === "present") &&
-        pointers.every((item) => item.status === "in-place") &&
-        ownedKeys.every((item) => item.status === "in-place") &&
-        appRepos.every((item) => item.status === "in-place") &&
-        profileState.status === "in-place";
-      const codexMarketplacesOk = codexMarketplaces.every(
-        (item) => item.status === "in-place" || item.status === "skipped",
+      const otherChecksOk = areOtherChecksOk(
+        brewCheck,
+        miseCheck,
+        agentClis,
+        items,
+        seeds,
+        pointers,
+        ownedKeys,
+        appRepos,
+        profileState.status,
       );
+      const codexMarketplacesOk = codexMarketplacesCheckOk(codexMarketplaces);
       const ok = otherChecksOk && codexMarketplacesOk;
 
       const data = {
@@ -388,13 +403,20 @@ export function createCheckCommand(options: CheckCommandOptions) {
       };
 
       if (ok) {
+        const base = `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`;
+        const retireBlockedMessage =
+          formatCodexMarketplacesGateMessage(codexMarketplaces);
+        const causeCode =
+          retireBlockedMessage.length > 0
+            ? "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED"
+            : ("SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses);
         return context.result(
+          { commandIdentity: "setup.check", causeCode },
           {
-            commandIdentity: "setup.check",
-            causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
-          },
-          {
-            message: `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`,
+            message:
+              retireBlockedMessage.length > 0
+                ? `${base} ${retireBlockedMessage}`
+                : base,
             data,
             effects: nothingChanged,
           },

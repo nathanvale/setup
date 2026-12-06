@@ -309,6 +309,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
             (recorded) =>
               applyCodexMarketplacesStep({
                 profile,
+                home: options.home,
                 specs: codexMarketplaceSpecs,
                 programs: context.programs,
                 recorded,

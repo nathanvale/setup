@@ -1,6 +1,7 @@
 import type { commonCauses } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
 import { causes, handoffGuidance, stationWords } from "../shared/causes.ts";
+import { codexMarketplaceGateRepair } from "../shared/codex-marketplaces.ts";
 import { formatSupersededToolsNextText } from "./steps.ts";
 
 const unresolvedRepair =
@@ -292,6 +293,21 @@ export function checkStations() {
       repairAction: null,
       guidance: { next: { kind: "done" } },
       independentObservable: "setup.check:in-place",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED",
+      trigger:
+        "All checks passed, but the dotfiles personal Codex marketplace is still held by enabled plugins.",
+      repairAction: null,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: codexMarketplaceGateRepair,
+        },
+      },
+      independentObservable: "setup.check:codex-marketplace-retire-blocked",
     }),
     station(causes, {
       ...stationWords,

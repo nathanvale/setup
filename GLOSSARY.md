@@ -80,7 +80,7 @@ The machine-configuration portion of `nathanvale/setup`: shell startup files, Gi
 
 **Marketplace**:
 
-A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and `setup check` reads Codex state through `codex plugin marketplace list --json` without writing `~/.codex/config.toml`; undeclared marketplaces belong to the harness.
+A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and removes a Codex `personal` marketplace whose realpath resolves inside `~/code/dotfiles/` through `codex plugin marketplace remove` once `codex plugin list --json -m personal` shows no enabled plugin from it. While any plugin stays enabled, `setup install` leaves `personal` untouched with a repair naming those plugins, and `setup check` stays ok with cause code `SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED` and `codexMarketplaces[].retireBlockedBy`. `setup check` reads Codex state through `codex plugin marketplace list --json` and `codex plugin list --json -m personal` without writing `~/.codex/config.toml`; other undeclared marketplaces belong to the harness.
 
 ## Migration
 

@@ -5,6 +5,17 @@ import type {
 } from "agent-cli-kernel";
 import type { Profile } from "../install/rules.ts";
 import {
+  applyOldCheckoutCodexMarketplaceGate,
+  type CodexMarketplaceCheckResult,
+  type CodexMarketplaceInspectFailure,
+  type CodexMarketplaceInstallResult,
+  type CodexMarketplacesStepOutcome,
+  codexMarketplaceGateRepair,
+  failedMarketplaceOutcome,
+  formatCodexMarketplacesGateMessage,
+  inspectOldCheckoutCodexMarketplaceGate,
+} from "./codex-marketplace-gate.ts";
+import {
   type CodexMarketplaceSpec,
   formatCodexMarketplaceManifestError,
   loadCodexMarketplaceSpecs,
@@ -16,7 +27,6 @@ import {
   gitProgramEnvOverrides,
   isConfirmedProgramResult,
   type PathValidator,
-  programTimedOut,
   resolveEnvCommand,
   resolveExecutable,
   runDomainProgram,
@@ -24,60 +34,15 @@ import {
 } from "./programs.ts";
 
 export {
+  type CodexMarketplaceCheckResult,
+  type CodexMarketplaceInstallResult,
+  type CodexMarketplacesStepOutcome,
   type CodexMarketplaceSpec,
+  codexMarketplaceGateRepair,
   formatCodexMarketplaceManifestError,
+  formatCodexMarketplacesGateMessage,
   loadCodexMarketplaceSpecs,
   parseCodexMarketplaceOutput,
-};
-
-type CodexMarketplaceInstallStatus = "added" | "present" | "skipped";
-
-export type CodexMarketplaceInstallResult = {
-  readonly name: string;
-  readonly source: string;
-  readonly status: CodexMarketplaceInstallStatus;
-  readonly changed: boolean;
-};
-
-type CodexMarketplaceNameMismatch = {
-  readonly declaredName: string;
-  readonly registeredName: string;
-  readonly source: string;
-};
-
-export type CodexMarketplacesStepOutcome = {
-  readonly confirmed: boolean;
-  readonly failedMarketplace: string | null;
-  readonly failedExitCode: number | null;
-  readonly failedStderr: string;
-  readonly timedOutMarketplace: string | null;
-  readonly outputTruncated: boolean;
-  readonly nameMismatch: CodexMarketplaceNameMismatch | null;
-  readonly envOverrideUnavailable: boolean;
-};
-
-type CodexMarketplaceCheckStatus =
-  | "in-place"
-  | "missing"
-  | "different"
-  | "skipped";
-
-export type CodexMarketplaceCheckResult = {
-  readonly name: string;
-  readonly expectedSource: string;
-  readonly actualSource: string | null;
-  readonly status: CodexMarketplaceCheckStatus;
-};
-
-type CodexMarketplaceInspectFailure = {
-  readonly kind:
-    | "truncated"
-    | "unconfirmed"
-    | "exit-nonzero"
-    | "invalid-output";
-  readonly exitCode: number | null;
-  readonly stderr: string;
-  readonly reason: string;
 };
 
 type CodexMarketplaceInspectResult =
@@ -108,25 +73,6 @@ const truncatedFailureRepair =
   "Repair: reduce codex plugin marketplace output or inspect codex plugin marketplace list --json, then run setup install.";
 const inspectFailureRepair =
   "Repair: run codex plugin marketplace list --json to inspect the Codex error, fix Codex, then run setup check again.";
-
-function failedMarketplaceOutcome(
-  name: string,
-  ran: ProgramResult,
-  aborted: boolean,
-): CodexMarketplacesStepOutcome | null {
-  const confirmed = isConfirmedProgramResult(ran, aborted);
-  if (confirmed && ran.exitCode === 0 && !ran.outputTruncated) return null;
-  return {
-    confirmed,
-    failedMarketplace: name,
-    failedExitCode: ran.exitCode,
-    failedStderr: ran.stderr.trim(),
-    timedOutMarketplace: programTimedOut(ran) ? name : null,
-    outputTruncated: ran.outputTruncated,
-    nameMismatch: null,
-    envOverrideUnavailable: false,
-  };
-}
 
 function codexMarketplacesEnabledForProfile(profile: Profile): boolean {
   switch (profile) {
@@ -221,6 +167,7 @@ export async function applyCodexMarketplacesStep<
   Effect extends string,
 >(params: {
   readonly profile: Profile;
+  readonly home: string;
   readonly specs: readonly CodexMarketplaceSpec[];
   readonly programs: ProgramsCapability;
   readonly recorded: RecordedEffect<Effect>;
@@ -303,7 +250,19 @@ export async function applyCodexMarketplacesStep<
       changed: true,
     });
   }
-  return settledCodexMarketplacesOutcome;
+  const retireFailure = await applyOldCheckoutCodexMarketplaceGate({
+    home: params.home,
+    listed,
+    codexExecutable,
+    programs: params.programs,
+    recorded: params.recorded,
+    signal: params.signal,
+    results: params.results,
+    ...(params.timeoutMilliseconds === undefined
+      ? {}
+      : { timeoutMilliseconds: params.timeoutMilliseconds }),
+  });
+  return retireFailure ?? settledCodexMarketplacesOutcome;
 }
 
 export function codexMarketplacesStopped(
@@ -330,6 +289,7 @@ function inspectFailure(
 
 export async function inspectCodexMarketplaces(params: {
   readonly profile: Profile;
+  readonly home: string;
   readonly specs: readonly CodexMarketplaceSpec[];
   readonly programs: ProgramsCapability;
   readonly validatePath: PathValidator;
@@ -350,11 +310,13 @@ export async function inspectCodexMarketplaces(params: {
     };
   }
 
-  const ran = await runInspectProgram(
-    params.programs,
-    params.validatePath(codexPath),
-    ["plugin", "marketplace", "list", "--json"],
-  );
+  const codexExecutable = params.validatePath(codexPath);
+  const ran = await runInspectProgram(params.programs, codexExecutable, [
+    "plugin",
+    "marketplace",
+    "list",
+    "--json",
+  ]);
   if (ran.outputTruncated) {
     return inspectFailure(
       "truncated",
@@ -385,26 +347,37 @@ export async function inspectCodexMarketplaces(params: {
     );
   }
 
-  return {
-    ok: true,
-    marketplaces: specs.map((spec) => {
-      if (!listed.has(spec.name)) {
-        return {
-          name: spec.name,
-          expectedSource: spec.source,
-          actualSource: null,
-          status: "missing",
-        };
-      }
-      const actualSource = listed.get(spec.name) ?? null;
+  const marketplaces: CodexMarketplaceCheckResult[] = specs.map((spec) => {
+    if (!listed.has(spec.name)) {
       return {
         name: spec.name,
         expectedSource: spec.source,
-        actualSource,
-        status: actualSource === spec.source ? "in-place" : "different",
+        actualSource: null,
+        status: "missing",
       };
-    }),
-  };
+    }
+    const actualSource = listed.get(spec.name) ?? null;
+    return {
+      name: spec.name,
+      expectedSource: spec.source,
+      actualSource,
+      status: actualSource === spec.source ? "in-place" : "different",
+    };
+  });
+
+  const personalInspect = await inspectOldCheckoutCodexMarketplaceGate({
+    home: params.home,
+    listed,
+    codexExecutable,
+    programs: params.programs,
+  });
+  if (!personalInspect.ok) {
+    return { ok: false, failure: personalInspect.failure };
+  }
+  if (personalInspect.entry !== null) {
+    marketplaces.push(personalInspect.entry);
+  }
+  return { ok: true, marketplaces };
 }
 
 function formatStderrSuffix(stderr: string): string {
@@ -446,6 +419,32 @@ export function formatCodexMarketplacesInspectFailure(
   failure: CodexMarketplaceInspectFailure,
 ): string {
   return `Setup check could not inspect Codex marketplaces for ${profile} (${failure.reason}; ${formatExitDetail(failure.exitCode)}).${formatStderrSuffix(failure.stderr)} ${inspectFailureRepair}`;
+}
+
+export function codexMarketplacesCheckOk(
+  codexMarketplaces: readonly CodexMarketplaceCheckResult[],
+): boolean {
+  return codexMarketplaces.every(
+    (item) =>
+      item.status === "in-place" ||
+      item.status === "skipped" ||
+      item.status === "retire-blocked",
+  );
+}
+
+export function formatDriftedCodexMarketplaces(
+  codexMarketplaces: readonly CodexMarketplaceCheckResult[],
+): string {
+  const drifted = codexMarketplaces.filter(
+    (item) =>
+      item.status !== "in-place" &&
+      item.status !== "skipped" &&
+      item.status !== "retire-blocked",
+  );
+  if (drifted.length === 0) return "";
+  return ` Drifted Codex marketplace(s): ${drifted
+    .map((item) => `${item.name} (${item.status})`)
+    .join(", ")}.`;
 }
 
 export function formatCodexMarketplacesSourceDriftRepair(

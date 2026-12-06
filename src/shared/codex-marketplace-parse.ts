@@ -20,6 +20,11 @@ type CodexMarketplaceAddOutput = {
   readonly alreadyAdded: boolean;
 };
 
+type CodexMarketplaceRemoveOutput = {
+  readonly marketplaceName: string;
+  readonly installedRoot: null;
+};
+
 const manifestRelativePath = "config/codex-marketplaces.json";
 
 function parseMarketplaceSpecEntry(
@@ -107,6 +112,30 @@ export function formatCodexMarketplaceManifestError(
   return `Refused: ${error.filePath} is invalid (${error.reason}). Repair: fix ${error.filePath}, then run setup ${commandName} again.`;
 }
 
+function parseJsonObject(stdout: string): object | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? parsed
+    : null;
+}
+
+function readTrimmedNonEmptyString(entry: object, key: string): string | null {
+  const value: unknown = Reflect.get(entry, key);
+  if (
+    typeof value !== "string" ||
+    value.trim().length === 0 ||
+    value !== value.trim()
+  ) {
+    return null;
+  }
+  return value;
+}
+
 function parseListedSource(entry: object): string | null | undefined {
   const rawSource: unknown = Reflect.get(entry, "marketplaceSource");
   if (rawSource === undefined || rawSource === null) return null;
@@ -132,14 +161,8 @@ function parseListedMarketplaceEntry(
   if (typeof item !== "object" || item === null || Array.isArray(item)) {
     return null;
   }
-  const name: unknown = Reflect.get(item, "name");
-  if (
-    typeof name !== "string" ||
-    name.trim().length === 0 ||
-    name !== name.trim()
-  ) {
-    return null;
-  }
+  const name = readTrimmedNonEmptyString(item, "name");
+  if (name === null) return null;
   const root: unknown = Reflect.get(item, "root");
   if (typeof root !== "string" || root.trim().length === 0) {
     return null;
@@ -152,15 +175,8 @@ function parseListedMarketplaceEntry(
 export function parseCodexMarketplaceOutput(
   stdout: string,
 ): ReadonlyMap<string, string | null> | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
+  const parsed = parseJsonObject(stdout);
+  if (parsed === null) return null;
   const entries: unknown = Reflect.get(parsed, "marketplaces");
   if (!Array.isArray(entries)) return null;
   const listed = new Map<string, string | null>();
@@ -177,15 +193,8 @@ export function parseCodexMarketplaceOutput(
 export function parseCodexMarketplaceAddOutput(
   stdout: string,
 ): CodexMarketplaceAddOutput | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
+  const parsed = parseJsonObject(stdout);
+  if (parsed === null) return null;
   const marketplaceName: unknown = Reflect.get(parsed, "marketplaceName");
   const installedRoot: unknown = Reflect.get(parsed, "installedRoot");
   const alreadyAdded: unknown = Reflect.get(parsed, "alreadyAdded");
@@ -199,4 +208,55 @@ export function parseCodexMarketplaceAddOutput(
     return null;
   }
   return { marketplaceName, installedRoot, alreadyAdded };
+}
+
+function parseInstalledPluginEntry(
+  item: unknown,
+): { readonly name: string; readonly enabled: boolean } | null {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return null;
+  }
+  const name = readTrimmedNonEmptyString(item, "name");
+  if (name === null) return null;
+  const enabled: unknown = Reflect.get(item, "enabled");
+  if (typeof enabled !== "boolean") return null;
+  const rawMarketplaceName: unknown = Reflect.get(item, "marketplaceName");
+  if (
+    rawMarketplaceName !== undefined &&
+    readTrimmedNonEmptyString(item, "marketplaceName") === null
+  ) {
+    return null;
+  }
+  return { name, enabled };
+}
+
+export function parseCodexPluginOutput(
+  stdout: string,
+): readonly string[] | null {
+  const parsed = parseJsonObject(stdout);
+  if (parsed === null) return null;
+  const installed: unknown = Reflect.get(parsed, "installed");
+  if (!Array.isArray(installed)) return null;
+  const seen = new Set<string>();
+  const enabledPlugins: string[] = [];
+  for (const item of installed) {
+    const entry = parseInstalledPluginEntry(item);
+    if (entry === null || seen.has(entry.name)) return null;
+    seen.add(entry.name);
+    if (entry.enabled) enabledPlugins.push(entry.name);
+  }
+  return enabledPlugins;
+}
+
+export function parseCodexMarketplaceGateOutput(
+  stdout: string,
+): CodexMarketplaceRemoveOutput | null {
+  const parsed = parseJsonObject(stdout);
+  if (parsed === null) return null;
+  const marketplaceName = readTrimmedNonEmptyString(parsed, "marketplaceName");
+  const installedRoot: unknown = Reflect.get(parsed, "installedRoot");
+  if (marketplaceName === null || installedRoot !== null) {
+    return null;
+  }
+  return { marketplaceName, installedRoot: null };
 }

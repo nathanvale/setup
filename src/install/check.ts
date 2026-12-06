@@ -33,7 +33,6 @@ type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly xdgDataHome?: string;
-  readonly codexHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
@@ -296,9 +295,6 @@ export function createCheckCommand(options: CheckCommandOptions) {
       const codexMarketplaces = codexMarketplacesInspect.marketplaces;
       const codexHookTrustInspect = inspectCodexHookTrust({
         home: options.home,
-        ...(options.codexHome === undefined
-          ? {}
-          : { codexHome: options.codexHome }),
         codexSpec: loadCodexOwnedSpec(options.repoRoot, profile),
       });
       if (!codexHookTrustInspect.ok) {

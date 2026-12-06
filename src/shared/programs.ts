@@ -59,18 +59,48 @@ export function isConfirmedProgramResult(
   );
 }
 
-function resolveEnvCommand(
+type EnvCommandResolution =
+  | {
+      readonly ok: true;
+      readonly executable: ExecutablePath;
+      readonly args: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
+function unavailableEnvCommandResult(reason: string): ProgramResult {
+  return {
+    stdout: "",
+    stderr: reason,
+    exitCode: null,
+    terminationConfirmed: false,
+    outputTruncated: false,
+  };
+}
+
+export function resolveEnvCommand(
   executable: ExecutablePath,
   args: readonly string[],
   envOverrides: EnvOverrides | undefined,
   validatePath?: PathValidator,
-): { readonly executable: ExecutablePath; readonly args: readonly string[] } {
-  if (envOverrides === undefined) return { executable, args };
+): EnvCommandResolution {
+  if (envOverrides === undefined) return { ok: true, executable, args };
   const entries = Object.entries(envOverrides);
-  if (entries.length === 0) return { executable, args };
+  if (entries.length === 0) return { ok: true, executable, args };
+  if (validatePath === undefined) {
+    return {
+      ok: false,
+      reason: "cannot apply environment overrides without a path validator",
+    };
+  }
   const envBinary = resolveExecutable("env");
-  if (envBinary === null || validatePath === undefined) {
-    return { executable, args };
+  if (envBinary === null) {
+    return {
+      ok: false,
+      reason: "cannot apply environment overrides because env is not on PATH",
+    };
   }
   const envExecutable = validatePath(envBinary);
   const unsetArgs: string[] = [];
@@ -83,6 +113,7 @@ function resolveEnvCommand(
     }
   }
   return {
+    ok: true,
     executable: envExecutable,
     args: [...unsetArgs, ...setArgs, executable, ...args],
   };
@@ -101,6 +132,9 @@ export function runInspectProgram(
     envOverrides,
     validatePath,
   );
+  if (!resolved.ok) {
+    return Promise.resolve(unavailableEnvCommandResult(resolved.reason));
+  }
   return programs.inspect({
     executable: resolved.executable,
     args: resolved.args,
@@ -126,6 +160,9 @@ export function runDomainProgram<Effect extends string>(
     envOverrides,
     validatePath,
   );
+  if (!resolved.ok) {
+    return Promise.resolve(unavailableEnvCommandResult(resolved.reason));
+  }
   return programs.domain(recorded).start({
     executable: resolved.executable,
     args: resolved.args,

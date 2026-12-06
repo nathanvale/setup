@@ -126,6 +126,29 @@ function parseListedSource(entry: object): string | null | undefined {
   return typeof source === "string" ? source : undefined;
 }
 
+function parseListedMarketplaceEntry(
+  item: unknown,
+): { readonly name: string; readonly source: string | null } | null {
+  if (typeof item !== "object" || item === null || Array.isArray(item)) {
+    return null;
+  }
+  const name: unknown = Reflect.get(item, "name");
+  if (
+    typeof name !== "string" ||
+    name.trim().length === 0 ||
+    name !== name.trim()
+  ) {
+    return null;
+  }
+  const root: unknown = Reflect.get(item, "root");
+  if (typeof root !== "string" || root.trim().length === 0) {
+    return null;
+  }
+  const source = parseListedSource(item);
+  if (source === undefined) return null;
+  return { name, source };
+}
+
 export function parseCodexMarketplaceOutput(
   stdout: string,
 ): ReadonlyMap<string, string | null> | null {
@@ -142,16 +165,11 @@ export function parseCodexMarketplaceOutput(
   if (!Array.isArray(entries)) return null;
   const listed = new Map<string, string | null>();
   for (const item of entries) {
-    const entry: unknown = item;
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+    const parsedEntry = parseListedMarketplaceEntry(item);
+    if (parsedEntry === null || listed.has(parsedEntry.name)) {
       return null;
     }
-    const name: unknown = Reflect.get(entry, "name");
-    if (typeof name !== "string" || name.length === 0) return null;
-    if (listed.has(name)) return null;
-    const source = parseListedSource(entry);
-    if (source === undefined) return null;
-    listed.set(name, source);
+    listed.set(parsedEntry.name, parsedEntry.source);
   }
   return listed;
 }

@@ -12,10 +12,12 @@ import {
   parseCodexMarketplaceOutput,
 } from "./codex-marketplace-parse.ts";
 import {
+  type ExecutablePath,
   gitProgramEnvOverrides,
   isConfirmedProgramResult,
   type PathValidator,
   programTimedOut,
+  resolveEnvCommand,
   resolveExecutable,
   runDomainProgram,
   runInspectProgram,
@@ -51,6 +53,7 @@ export type CodexMarketplacesStepOutcome = {
   readonly timedOutMarketplace: string | null;
   readonly outputTruncated: boolean;
   readonly nameMismatch: CodexMarketplaceNameMismatch | null;
+  readonly envOverrideUnavailable: boolean;
 };
 
 type CodexMarketplaceCheckStatus =
@@ -95,10 +98,12 @@ export const settledCodexMarketplacesOutcome: CodexMarketplacesStepOutcome = {
   timedOutMarketplace: null,
   outputTruncated: false,
   nameMismatch: null,
+  envOverrideUnavailable: false,
 };
 
 const addFailureRepair =
   "Repair: fix the reported Codex, network or GitHub authentication error, then run setup install.";
+const missingEnvRepair = "Repair: put env on PATH, then run setup install.";
 const truncatedFailureRepair =
   "Repair: reduce codex plugin marketplace output or inspect codex plugin marketplace list --json, then run setup install.";
 const inspectFailureRepair =
@@ -119,6 +124,7 @@ function failedMarketplaceOutcome(
     timedOutMarketplace: programTimedOut(ran) ? name : null,
     outputTruncated: ran.outputTruncated,
     nameMismatch: null,
+    envOverrideUnavailable: false,
   };
 }
 
@@ -134,6 +140,81 @@ function codexMarketplacesEnabledForProfile(profile: Profile): boolean {
       return unhandled;
     }
   }
+}
+
+async function addSingleCodexMarketplace<Effect extends string>(params: {
+  readonly spec: CodexMarketplaceSpec;
+  readonly codexExecutable: ExecutablePath;
+  readonly programs: ProgramsCapability;
+  readonly recorded: RecordedEffect<Effect>;
+  readonly validatePath: PathValidator;
+  readonly signal: AbortSignal;
+  readonly timeoutMilliseconds?: number;
+}): Promise<CodexMarketplacesStepOutcome | null> {
+  const { spec } = params;
+  const addCommand = resolveEnvCommand(
+    params.codexExecutable,
+    ["plugin", "marketplace", "add", spec.source, "--json"],
+    gitProgramEnvOverrides,
+    params.validatePath,
+  );
+  if (!addCommand.ok) {
+    return {
+      confirmed: true,
+      failedMarketplace: spec.name,
+      failedExitCode: null,
+      failedStderr: addCommand.reason,
+      timedOutMarketplace: null,
+      outputTruncated: false,
+      nameMismatch: null,
+      envOverrideUnavailable: true,
+    };
+  }
+  const added = await runDomainProgram(
+    params.programs,
+    params.recorded,
+    addCommand.executable,
+    addCommand.args,
+    undefined,
+    undefined,
+    params.timeoutMilliseconds,
+  );
+  const addFailure = failedMarketplaceOutcome(
+    spec.name,
+    added,
+    params.signal.aborted,
+  );
+  if (addFailure !== null) return addFailure;
+  const parsedAdd = parseCodexMarketplaceAddOutput(added.stdout);
+  if (parsedAdd === null) {
+    return {
+      confirmed: true,
+      failedMarketplace: spec.name,
+      failedExitCode: added.exitCode,
+      failedStderr: "codex plugin marketplace add --json returned invalid JSON",
+      timedOutMarketplace: null,
+      outputTruncated: false,
+      nameMismatch: null,
+      envOverrideUnavailable: false,
+    };
+  }
+  if (parsedAdd.marketplaceName !== spec.name) {
+    return {
+      confirmed: true,
+      failedMarketplace: spec.name,
+      failedExitCode: added.exitCode,
+      failedStderr: "",
+      timedOutMarketplace: null,
+      outputTruncated: false,
+      nameMismatch: {
+        declaredName: spec.name,
+        registeredName: parsedAdd.marketplaceName,
+        source: spec.source,
+      },
+      envOverrideUnavailable: false,
+    };
+  }
+  return null;
 }
 
 export async function applyCodexMarketplacesStep<
@@ -189,6 +270,7 @@ export async function applyCodexMarketplacesStep<
       timedOutMarketplace: null,
       outputTruncated: false,
       nameMismatch: null,
+      envOverrideUnavailable: false,
     };
   }
 
@@ -202,49 +284,18 @@ export async function applyCodexMarketplacesStep<
       });
       continue;
     }
-    const added = await runDomainProgram(
-      params.programs,
-      params.recorded,
+    const addFailure = await addSingleCodexMarketplace({
+      spec,
       codexExecutable,
-      ["plugin", "marketplace", "add", spec.source, "--json"],
-      gitProgramEnvOverrides,
-      params.validatePath,
-      params.timeoutMilliseconds,
-    );
-    const addFailure = failedMarketplaceOutcome(
-      spec.name,
-      added,
-      params.signal.aborted,
-    );
+      programs: params.programs,
+      recorded: params.recorded,
+      validatePath: params.validatePath,
+      signal: params.signal,
+      ...(params.timeoutMilliseconds === undefined
+        ? {}
+        : { timeoutMilliseconds: params.timeoutMilliseconds }),
+    });
     if (addFailure !== null) return addFailure;
-    const parsedAdd = parseCodexMarketplaceAddOutput(added.stdout);
-    if (parsedAdd === null) {
-      return {
-        confirmed: true,
-        failedMarketplace: spec.name,
-        failedExitCode: added.exitCode,
-        failedStderr:
-          "codex plugin marketplace add --json returned invalid JSON",
-        timedOutMarketplace: null,
-        outputTruncated: false,
-        nameMismatch: null,
-      };
-    }
-    if (parsedAdd.marketplaceName !== spec.name) {
-      return {
-        confirmed: true,
-        failedMarketplace: spec.name,
-        failedExitCode: added.exitCode,
-        failedStderr: "",
-        timedOutMarketplace: null,
-        outputTruncated: false,
-        nameMismatch: {
-          declaredName: spec.name,
-          registeredName: parsedAdd.marketplaceName,
-          source: spec.source,
-        },
-      };
-    }
     params.results.push({
       name: spec.name,
       source: spec.source,
@@ -372,6 +423,9 @@ export function formatCodexMarketplacesFailure(
   if (outcome.nameMismatch !== null) {
     const { declaredName, registeredName, source } = outcome.nameMismatch;
     return `Install step codex-marketplaces failed for ${profile} (declared ${declaredName} for ${source}, but Codex registered ${registeredName}). Repair: set the name in config/codex-marketplaces.json to ${registeredName}, or run codex plugin marketplace remove ${registeredName}, then setup install.`;
+  }
+  if (outcome.envOverrideUnavailable) {
+    return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: ${outcome.failedStderr}). ${missingEnvRepair}`;
   }
   if (outcome.outputTruncated) {
     return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: output truncated, ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)} ${truncatedFailureRepair}`;

@@ -47,6 +47,7 @@ bun|1.4.5|mise|source_declared|mise
 python|3.11.9|mise|source_declared|mise
 greptile|3.8.0|mise|source_declared|mise
 qmd|2.9.0|mise|source_declared|mise
+atuin|18.26.0|mise|source_declared|mise
 git|2.50.1|system|unqualified|unknown
 npm|11.19.1|mise|source_declared|mise
 EOF
@@ -102,49 +103,24 @@ repo_snapshot() {
 }
 
 mkdir -p "$FAKE_BIN" "$MISE_BIN"
-cat >"$FAKE_BIN/node" <<'EOF'
+write_fake_version_bin() {
+	local name="$1" format="$2" expr="$3" guard="${4:-}"
+	cat >"$FAKE_BIN/$name" <<EOF
 #!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'node %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf 'v%s\n' "$ORACLE_NODE_VERSION"
+[[ "\$*" == '--version' ]] || exit 97
+$guard
+printf '$name %s\n' "\$*" >>"\$TOOLCHAIN_COMMAND_LEDGER"
+printf '$format\n' "$expr"
 EOF
-cat >"$FAKE_BIN/bun" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'bun %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf '%s\n' "${BUN_TEST_VERSION:-$ORACLE_BUN_VERSION}"
-EOF
-cat >"$FAKE_BIN/python" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'python %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf 'Python %s\n' "$ORACLE_PYTHON_VERSION"
-EOF
-cat >"$FAKE_BIN/greptile" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-[[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96
-printf 'greptile %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf '%s\n' "$ORACLE_GREPTILE_VERSION"
-EOF
-cat >"$FAKE_BIN/qmd" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'qmd %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf 'qmd %s (fixture)\n' "${QMD_TEST_VERSION:-$ORACLE_QMD_VERSION}"
-EOF
-cat >"$FAKE_BIN/git" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'git %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf 'git version %s (fixture)\n' "$ORACLE_GIT_VERSION"
-EOF
-cat >"$FAKE_BIN/npm" <<'EOF'
-#!/usr/bin/env bash
-[[ "$*" == '--version' ]] || exit 97
-printf 'npm %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
-printf '%s\n' "$ORACLE_NPM_VERSION"
-EOF
+}
+write_fake_version_bin node 'v%s' '$ORACLE_NODE_VERSION'
+write_fake_version_bin bun '%s' '${BUN_TEST_VERSION:-$ORACLE_BUN_VERSION}'
+write_fake_version_bin python 'Python %s' '$ORACLE_PYTHON_VERSION'
+write_fake_version_bin greptile '%s' '$ORACLE_GREPTILE_VERSION' '[[ "${GREPTILE_TELEMETRY_DISABLED:-}" == 1 && "${GREPTILE_NO_UPDATE_CHECK:-}" == 1 ]] || exit 96'
+write_fake_version_bin qmd 'qmd %s (fixture)' '${QMD_TEST_VERSION:-$ORACLE_QMD_VERSION}'
+write_fake_version_bin atuin 'atuin %s' '${ATUIN_TEST_VERSION:-$ORACLE_ATUIN_VERSION}'
+write_fake_version_bin git 'git version %s (fixture)' '$ORACLE_GIT_VERSION'
+write_fake_version_bin npm '%s' '$ORACLE_NPM_VERSION'
 cat >"$FAKE_BIN/brew" <<'EOF'
 #!/usr/bin/env bash
 [[ "$*" == '--prefix' ]] || exit 97
@@ -154,7 +130,7 @@ printf '%s\n' "$BREW_TEST_PREFIX"
 EOF
 cat >"$MISE_BIN/mise" <<'EOF'
 #!/usr/bin/env bash
-[[ "$1" == 'which' && ( "$2" == node || "$2" == bun || "$2" == python || "$2" == greptile || "$2" == qmd || "$2" == npm ) ]] || exit 97
+[[ "$1" == 'which' && ( "$2" == node || "$2" == bun || "$2" == python || "$2" == greptile || "$2" == qmd || "$2" == atuin || "$2" == npm ) ]] || exit 97
 printf 'mise %s %s\n' "$1" "$2" >>"$TOOLCHAIN_COMMAND_LEDGER"
 printf '%s|%s|%s\n' "${MISE_DATA_DIR:-unset}" "${MISE_INSTALLS_DIR:-unset}" "${MISE_SHIMS_DIR:-unset}" >>"$TOOLCHAIN_MISE_ENV_LEDGER"
 if [[ "${MISE_TEST_WHICH_FAIL:-false}" == true ]]; then
@@ -180,15 +156,12 @@ printf 'pyenv %s\n' "$*" >>"$TOOLCHAIN_COMMAND_LEDGER"
 [[ "${PYENV_TEST_WHICH_FAIL:-false}" == true ]] && exit 1
 printf '%s\n' "${PYENV_TEST_PATH:-$PYENV_TEST_BIN}"
 EOF
-chmod +x "$FAKE_BIN/node" "$FAKE_BIN/bun" "$FAKE_BIN/python" "$FAKE_BIN/greptile" "$FAKE_BIN/qmd" "$FAKE_BIN/git" "$FAKE_BIN/npm" "$FAKE_BIN/brew" "$FAKE_BIN/pyenv" "$MISE_BIN/mise"
+chmod +x "$FAKE_BIN/node" "$FAKE_BIN/bun" "$FAKE_BIN/python" "$FAKE_BIN/greptile" "$FAKE_BIN/qmd" "$FAKE_BIN/atuin" "$FAKE_BIN/git" "$FAKE_BIN/npm" "$FAKE_BIN/brew" "$FAKE_BIN/pyenv" "$MISE_BIN/mise"
 mkdir -p "$HOME_ROOT" "$SHIM_BIN" "$HOSTILE_SHIM_BIN"
-cp "$FAKE_BIN/node" "$SHIM_BIN/node"
-cp "$FAKE_BIN/bun" "$SHIM_BIN/bun"
-cp "$FAKE_BIN/python" "$SHIM_BIN/python"
-cp "$FAKE_BIN/greptile" "$SHIM_BIN/greptile"
-cp "$FAKE_BIN/qmd" "$SHIM_BIN/qmd"
-cp "$FAKE_BIN/npm" "$SHIM_BIN/npm"
-chmod +x "$SHIM_BIN/node" "$SHIM_BIN/bun" "$SHIM_BIN/python" "$SHIM_BIN/greptile" "$SHIM_BIN/qmd" "$SHIM_BIN/npm"
+for tool in node bun python greptile qmd atuin npm; do
+	cp "$FAKE_BIN/$tool" "$SHIM_BIN/$tool"
+	chmod +x "$SHIM_BIN/$tool"
+done
 cp "$FAKE_BIN/node" "$HOSTILE_SHIM_BIN/node"
 chmod +x "$HOSTILE_SHIM_BIN/node"
 mkdir -p "$PYENV_SHIM"
@@ -210,9 +183,10 @@ ORACLE_BUN_VERSION="$(oracle bun 2)"
 ORACLE_PYTHON_VERSION="$(oracle python 2)"
 ORACLE_GREPTILE_VERSION="$(oracle greptile 2)"
 ORACLE_QMD_VERSION="$(oracle qmd 2)"
+ORACLE_ATUIN_VERSION="$(oracle atuin 2)"
 ORACLE_GIT_VERSION="$(oracle git 2)"
 ORACLE_NPM_VERSION="$(oracle npm 2)"
-export ORACLE_NODE_VERSION ORACLE_BUN_VERSION ORACLE_PYTHON_VERSION ORACLE_GREPTILE_VERSION ORACLE_QMD_VERSION ORACLE_GIT_VERSION ORACLE_NPM_VERSION
+export ORACLE_NODE_VERSION ORACLE_BUN_VERSION ORACLE_PYTHON_VERSION ORACLE_GREPTILE_VERSION ORACLE_QMD_VERSION ORACLE_ATUIN_VERSION ORACLE_GIT_VERSION ORACLE_NPM_VERSION
 
 mkdir -p "$PREVIEW_REPO/bin/dotfiles" "$PREVIEW_REPO/config/toolchain" "$PREVIEW_REPO/config/mise"
 cp "$CLI" "$PREVIEW_CLI"
@@ -248,7 +222,7 @@ json="$(sed -n '2,$p' <<<"$result")"
 assert_equals '1' "$status" 'arbitrary fake Git path does not satisfy selected system ownership'
 assert_equals 'not_ready' "$(jq -r '.status' <<<"$json")" 'status distinguishes selected-owner mismatch'
 assert_equals 'not_qualified' "$(jq -r '.exact_reconstruction' <<<"$json")" 'source declarations do not claim exact reconstruction'
-for tool in node bun python greptile qmd git npm; do
+for tool in node bun python greptile qmd atuin git npm; do
 	assert_equals "$(oracle "$tool" 2)" "$(jq -r --arg tool "$tool" '.tools[] | select(.name == $tool) | .expected_version' <<<"$json")" "$tool expected version comes from the independent oracle"
 	assert_equals 'true' "$(jq -r --arg tool "$tool" '.tools[] | select(.name == $tool) | .version_matches' <<<"$json")" "$tool matching version is proved against the independent oracle"
 done
@@ -302,17 +276,17 @@ awk -F '|' -v version="$host_git_version" 'BEGIN { OFS = FS } $1 == "git" { $2 =
 	"$REPO_ROOT/config/toolchain/versions.tsv" >"$READY_REPO/config/toolchain/versions.tsv"
 chmod +x "$READY_CLI"
 mkdir -p "$READY_BIN"
-for tool in node bun python greptile qmd npm; do
+for tool in node bun python greptile qmd atuin npm; do
 	cp "$FAKE_BIN/$tool" "$READY_BIN/$tool"
 done
-chmod +x "$READY_BIN/node" "$READY_BIN/bun" "$READY_BIN/python" "$READY_BIN/greptile" "$READY_BIN/qmd" "$READY_BIN/npm"
+chmod +x "$READY_BIN/node" "$READY_BIN/bun" "$READY_BIN/python" "$READY_BIN/greptile" "$READY_BIN/qmd" "$READY_BIN/atuin" "$READY_BIN/npm"
 ready_result="$(MISE_TEST_RESULT_DIR="$READY_BIN" run_cli_in_path "$MISE_BIN:$READY_BIN" "$READY_CLI" status --json)"
 ready_status="$(sed -n '1p' <<<"$ready_result")"
 ready_json="$(sed -n '2,$p' <<<"$ready_result")"
 assert_equals '2' "$ready_status" 'ready but source-only status preserves the qualification exit'
 assert_equals 'ready' "$(jq -r '.status' <<<"$ready_json")" 'ready status is distinct from its qualification state'
 assert_equals 'not_qualified' "$(jq -r '.exact_reconstruction' <<<"$ready_json")" 'ready status retains the unqualified reconstruction state'
-for tool in node bun python greptile qmd npm; do
+for tool in node bun python greptile qmd atuin npm; do
 	assert_equals "$READY_BIN/$tool" "$(jq -r --arg tool "$tool" '.tools[] | select(.name == $tool) | .executable_path' <<<"$ready_json")" "$tool ready status reports its selected executable path"
 	assert_equals "$(oracle "$tool" 2)" "$(jq -r --arg tool "$tool" '.tools[] | select(.name == $tool) | .effective_version' <<<"$ready_json")" "$tool ready status reports its declared version"
 done
@@ -320,28 +294,34 @@ assert_equals '/usr/bin/git' "$(jq -r '.tools[] | select(.name == "git") | .exec
 assert_equals 'system' "$(jq -r '.tools[] | select(.name == "git") | .observed_owner' <<<"$ready_json")" 'ready status observes system Git ownership'
 assert_equals "$host_git_version" "$(jq -r '.tools[] | select(.name == "git") | .effective_version' <<<"$ready_json")" 'ready status reports the system Git version the host actually runs'
 
-MISSING_QMD_BIN="$TEST_ROOT/missing-qmd-bin"
-mkdir -p "$MISSING_QMD_BIN"
-for tool in node bun python greptile npm; do
-	cp "$FAKE_BIN/$tool" "$MISSING_QMD_BIN/$tool"
-done
-chmod +x "$MISSING_QMD_BIN/node" "$MISSING_QMD_BIN/bun" "$MISSING_QMD_BIN/python" "$MISSING_QMD_BIN/greptile" "$MISSING_QMD_BIN/npm"
-missing_qmd_result="$(MISE_TEST_RESULT_DIR="$MISSING_QMD_BIN" run_cli_in_path "$MISE_BIN:$MISSING_QMD_BIN" "$READY_CLI" status --json)"
-missing_qmd_status="$(sed -n '1p' <<<"$missing_qmd_result")"
-missing_qmd_json="$(sed -n '2,$p' <<<"$missing_qmd_result")"
-assert_equals '1' "$missing_qmd_status" 'missing QMD fails status'
-assert_equals 'not_ready' "$(jq -r '.status' <<<"$missing_qmd_json")" 'missing QMD makes status not ready'
-assert_equals 'missing' "$(jq -r '.tools[] | select(.name == "qmd") | .effective_version' <<<"$missing_qmd_json")" 'missing QMD reports missing effective version'
-assert_equals 'false' "$(jq -r '.tools[] | select(.name == "qmd") | .version_matches' <<<"$missing_qmd_json")" 'missing QMD fails version match'
-assert_equals 'unknown' "$(jq -r '.tools[] | select(.name == "qmd") | .observed_owner' <<<"$missing_qmd_json")" 'missing QMD reports unknown owner'
+assert_tool_drift() {
+	local tool="$1" label="$2" env_var="$3" wrong_version="$4" missing_bin result status json t
+	missing_bin="$TEST_ROOT/missing-$tool-bin"
+	mkdir -p "$missing_bin"
+	for t in node bun python greptile qmd atuin npm; do
+		[[ "$t" == "$tool" ]] && continue
+		cp "$FAKE_BIN/$t" "$missing_bin/$t"
+		chmod +x "$missing_bin/$t"
+	done
+	result="$(MISE_TEST_RESULT_DIR="$missing_bin" run_cli_in_path "$MISE_BIN:$missing_bin" "$READY_CLI" status --json)"
+	status="$(sed -n '1p' <<<"$result")"
+	json="$(sed -n '2,$p' <<<"$result")"
+	assert_equals '1' "$status" "missing $label fails status"
+	assert_equals 'not_ready' "$(jq -r '.status' <<<"$json")" "missing $label makes status not ready"
+	assert_equals 'missing' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .effective_version' <<<"$json")" "missing $label reports missing effective version"
+	assert_equals 'false' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .version_matches' <<<"$json")" "missing $label fails version match"
+	assert_equals 'unknown' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .observed_owner' <<<"$json")" "missing $label reports unknown owner"
 
-wrong_qmd_result="$(QMD_TEST_VERSION=2.8.0 MISE_TEST_RESULT_DIR="$READY_BIN" run_cli_in_path "$MISE_BIN:$READY_BIN" "$READY_CLI" status --json)"
-wrong_qmd_status="$(sed -n '1p' <<<"$wrong_qmd_result")"
-wrong_qmd_json="$(sed -n '2,$p' <<<"$wrong_qmd_result")"
-assert_equals '1' "$wrong_qmd_status" 'wrong QMD version fails status'
-assert_equals 'not_ready' "$(jq -r '.status' <<<"$wrong_qmd_json")" 'wrong QMD version makes status not ready'
-assert_equals '2.8.0' "$(jq -r '.tools[] | select(.name == "qmd") | .effective_version' <<<"$wrong_qmd_json")" 'wrong QMD version reports observed version'
-assert_equals 'false' "$(jq -r '.tools[] | select(.name == "qmd") | .version_matches' <<<"$wrong_qmd_json")" 'wrong QMD version fails version match'
+	result="$(env "$env_var=$wrong_version" MISE_TEST_RESULT_DIR="$READY_BIN" run_cli_in_path "$MISE_BIN:$READY_BIN" "$READY_CLI" status --json)"
+	status="$(sed -n '1p' <<<"$result")"
+	json="$(sed -n '2,$p' <<<"$result")"
+	assert_equals '1' "$status" "wrong $label version fails status"
+	assert_equals 'not_ready' "$(jq -r '.status' <<<"$json")" "wrong $label version makes status not ready"
+	assert_equals "$wrong_version" "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .effective_version' <<<"$json")" "wrong $label version reports observed version"
+	assert_equals 'false' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .version_matches' <<<"$json")" "wrong $label version fails version match"
+}
+assert_tool_drift qmd QMD QMD_TEST_VERSION 2.8.0
+assert_tool_drift atuin Atuin ATUIN_TEST_VERSION 18.25.1
 
 SPLIT_NODE_BIN="$TEST_ROOT/split-node/bin"
 SPLIT_NPM_BIN="$TEST_ROOT/split-npm/bin"
@@ -450,9 +430,10 @@ assert_equals 'blocked_exact_owner' "$(jq -r '.planned_actions[] | select(.tool 
 assert_equals "$(CDPATH='' cd "$PREVIEW_REPO" && pwd -P)/config/mise/source.toml" "$(jq -r '.planned_actions[] | select(.tool == "bun") | .source_path' <<<"$preview_json")" 'preview names the affected Mise source'
 assert_equals "$(CDPATH='' cd "$PREVIEW_REPO" && pwd -P)/config/mise/source.toml" "$(jq -r '.planned_actions[] | select(.tool == "greptile") | .source_path' <<<"$preview_json")" 'preview names the Greptile Mise source'
 assert_equals "$(CDPATH='' cd "$PREVIEW_REPO" && pwd -P)/config/mise/source.toml" "$(jq -r '.planned_actions[] | select(.tool == "qmd") | .source_path' <<<"$preview_json")" 'preview names the QMD Mise source'
+assert_equals "$(CDPATH='' cd "$PREVIEW_REPO" && pwd -P)/config/mise/source.toml" "$(jq -r '.planned_actions[] | select(.tool == "atuin") | .source_path' <<<"$preview_json")" 'preview names the Atuin Mise source'
 assert_equals "$(CDPATH='' cd "$PREVIEW_REPO" && pwd -P)/config/toolchain/versions.tsv" "$(jq -r '.planned_actions[] | select(.tool == "npm") | .source_path' <<<"$preview_json")" 'preview names the npm child-version source'
 assert_equals "$before_preview" "$after_preview" 'preview preserves path types, modes, bytes, Git state, and unrelated fixture state'
-assert_equals $'brew --prefix\nbun --version\ngit --version\ngreptile --version\nmise which bun\nmise which greptile\nmise which node\nmise which node\nmise which node\nmise which npm\nmise which npm\nmise which python\nmise which qmd\nnode --version\nnode --version\nnpm --version\nnpm --version\npython --version\nqmd --version' "$(LC_ALL=C sort "$LEDGER")" 'preview invokes only permitted read operations, including Greptile, QMD, and explicit npm routing observation'
+assert_equals $'atuin --version\nbrew --prefix\nbun --version\ngit --version\ngreptile --version\nmise which atuin\nmise which bun\nmise which greptile\nmise which node\nmise which node\nmise which node\nmise which npm\nmise which npm\nmise which python\nmise which qmd\nnode --version\nnode --version\nnpm --version\nnpm --version\npython --version\nqmd --version' "$(LC_ALL=C sort "$LEDGER")" 'preview invokes only permitted read operations, including Greptile, QMD, Atuin, and explicit npm routing observation'
 
 SPECIAL_REPO="$TEST_ROOT/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"$'source\n\t"\\'
 cp -R "$PREVIEW_REPO" "$SPECIAL_REPO"

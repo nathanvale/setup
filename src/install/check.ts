@@ -14,16 +14,17 @@ import {
   loadCodexMarketplaceSpecs,
 } from "../shared/codex-marketplaces.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
+import {
+  formatPiSettingsInspectFailure,
+  inspectInstructionOverrides,
+  inspectPiSkillPaths,
+} from "../shared/instruction-overrides.ts";
 import { resolveMiseHostDirs, withMiseScratchEnv } from "../shared/mise-env.ts";
 import { loadOwnedKeySpecs } from "../shared/owned-keys.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
-import {
-  type CheckToolResult,
-  isCheckStateInPlace,
-  resolveCheckDriftResult,
-} from "./check-drift.ts";
+import { evaluateCheckOutcome } from "./check-result.ts";
 import type { OwnedKeyFileSpec, Profile } from "./rules.ts";
 import { ownedKeyManifestsForProfile, profileOption } from "./rules.ts";
 import { checkStations } from "./stations.ts";
@@ -33,8 +34,15 @@ type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly xdgDataHome?: string;
+  readonly codexHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
+};
+
+type CheckToolResult = {
+  readonly status: "in-place" | "missing" | "different" | "skipped";
+  readonly exitCode: number | null;
+  readonly missingRuntimes?: readonly string[];
 };
 
 function formatRuntimeName(tool: string, entry: object): string {
@@ -253,18 +261,12 @@ export function createCheckCommand(options: CheckCommandOptions) {
       });
       const profileState = inspectProfileState(options.home, profile);
       const appRepos = inspectAppRepos(profile, options.home);
-      const baseData = {
-        profile,
-        profileState,
-        brew: brewCheck,
-        mise: miseCheck,
-        agentClis,
-        items,
-        seeds,
-        pointers,
-        ownedKeys,
-        appRepos,
-      };
+      const instructionOverrides = inspectInstructionOverrides({
+        home: options.home,
+        ...(options.codexHome === undefined
+          ? {}
+          : { codexHome: options.codexHome }),
+      });
       const codexMarketplacesInspect = await inspectCodexMarketplaces({
         profile,
         specs: loadedCodexMarketplaces.specs,
@@ -283,10 +285,21 @@ export function createCheckCommand(options: CheckCommandOptions) {
               codexMarketplacesInspect.failure,
             ),
             data: {
-              ...baseData,
+              profile,
               ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
               codexMarketplaces: [],
               codexMarketplacesError: codexMarketplacesInspect.failure,
+              instructionOverrides,
+              piSkillPaths: [],
             },
             effects: nothingChanged,
           },
@@ -309,33 +322,97 @@ export function createCheckCommand(options: CheckCommandOptions) {
               codexHookTrustInspect.failure,
             ),
             data: {
-              ...baseData,
+              profile,
               ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
               codexMarketplaces,
               codexHookTrust: [],
               codexHookTrustError: codexHookTrustInspect.failure,
+              instructionOverrides,
+              piSkillPaths: [],
             },
             effects: nothingChanged,
           },
         );
       }
       const codexHookTrust = codexHookTrustInspect.hooks;
-      const otherChecksOk = isCheckStateInPlace(baseData);
-      const codexMarketplacesOk = codexMarketplaces.every(
-        (item) => item.status === "in-place" || item.status === "skipped",
-      );
-      const codexHookTrustOk = codexHookTrust.every(
-        (item) => item.status === "trusted" || item.status === "skipped",
-      );
-      const ok = otherChecksOk && codexMarketplacesOk && codexHookTrustOk;
-      const outcome = resolveCheckDriftResult({
-        ...baseData,
-        otherChecksOk,
-        codexMarketplacesOk,
-        codexHookTrustOk,
+      const piSkillPathsInspect = inspectPiSkillPaths(options.home);
+      if (!piSkillPathsInspect.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE",
+          },
+          {
+            message: formatPiSettingsInspectFailure(
+              profile,
+              piSkillPathsInspect.failure,
+            ),
+            data: {
+              profile,
+              ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
+              codexMarketplaces,
+              codexHookTrust,
+              instructionOverrides,
+              piSkillPaths: [],
+              piSettingsError: piSkillPathsInspect.failure,
+            },
+            effects: nothingChanged,
+          },
+        );
+      }
+      const piSkillPaths = piSkillPathsInspect.skillPaths;
+      const outcome = evaluateCheckOutcome({
+        profile,
+        brewStatus: brewCheck.status,
+        miseStatus: miseCheck.status,
+        profileStateStatus: profileState.status,
+        items,
+        seeds,
+        pointers,
+        ownedKeys,
+        agentClis,
+        appRepos,
         codexMarketplaces,
         codexHookTrust,
+        instructionOverrides,
+        piSkillPaths,
       });
+
+      const data = {
+        profile,
+        ok: outcome.ok,
+        profileState,
+        brew: brewCheck,
+        mise: miseCheck,
+        agentClis,
+        items,
+        seeds,
+        pointers,
+        ownedKeys,
+        appRepos,
+        codexMarketplaces,
+        codexHookTrust,
+        instructionOverrides,
+        piSkillPaths,
+      };
 
       return context.result(
         {
@@ -344,7 +421,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         },
         {
           message: outcome.message,
-          data: { ...baseData, ok, codexMarketplaces, codexHookTrust },
+          data,
           effects: nothingChanged,
         },
       );

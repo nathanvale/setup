@@ -335,6 +335,9 @@ export function runSetupCli(
   if (!Object.hasOwn(env, "XDG_DATA_HOME")) {
     delete spawnEnv.XDG_DATA_HOME;
   }
+  if (!Object.hasOwn(env, "CODEX_HOME")) {
+    delete spawnEnv.CODEX_HOME;
+  }
   const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
     cwd: repoRoot,
     env: spawnEnv,

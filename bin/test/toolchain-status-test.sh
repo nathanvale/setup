@@ -312,7 +312,7 @@ assert_tool_drift() {
 	assert_equals 'false' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .version_matches' <<<"$json")" "missing $label fails version match"
 	assert_equals 'unknown' "$(jq -r --arg t "$tool" '.tools[] | select(.name == $t) | .observed_owner' <<<"$json")" "missing $label reports unknown owner"
 
-	result="$(env "$env_var=$wrong_version" MISE_TEST_RESULT_DIR="$READY_BIN" run_cli_in_path "$MISE_BIN:$READY_BIN" "$READY_CLI" status --json)"
+	result="$(export "$env_var=$wrong_version"; MISE_TEST_RESULT_DIR="$READY_BIN" run_cli_in_path "$MISE_BIN:$READY_BIN" "$READY_CLI" status --json)"
 	status="$(sed -n '1p' <<<"$result")"
 	json="$(sed -n '2,$p' <<<"$result")"
 	assert_equals '1' "$status" "wrong $label version fails status"

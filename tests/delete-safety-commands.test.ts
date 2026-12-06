@@ -1,12 +1,14 @@
 import { afterEach, describe, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import {
+  claudePostPayload,
   claudePrePayload,
   createSandbox,
   expectAllowed,
   expectClaudeOrCodexDeny,
   runDeleteSafety,
+  systemTmpRoot,
 } from "./support/delete-safety-fixture.ts";
 
 const tempDirs: string[] = [];
@@ -111,6 +113,198 @@ describe("delete-safety relative globs without a slash", () => {
         ),
       }),
       "unknown",
+    );
+  });
+});
+
+describe("delete-safety find action operands", () => {
+  test("refuses unrecorded temp targets passed as operands to find delete actions", () => {
+    const sandbox = createSandbox(tempDirs);
+    const unrecorded = join(sandbox.tmpDir, "unrecorded-find-target");
+    mkdirSync(unrecorded, { recursive: true });
+    const actions = [
+      `find /usr -maxdepth 0 -exec rm -rf ${unrecorded} \\;`,
+      `find /usr -maxdepth 0 -execdir rm -rf ${unrecorded} \\;`,
+      `find /usr -maxdepth 0 -ok rmdir ${unrecorded} \\;`,
+      `find /usr -maxdepth 0 -okdir trash ${unrecorded} +`,
+      `find /usr -maxdepth 0 -exec rm -f {} ${unrecorded} +`,
+    ];
+    for (const command of actions) {
+      expectClaudeOrCodexDeny(
+        runDeleteSafety({
+          sandbox,
+          payload: claudePrePayload(command, sandbox.workspaceCwd),
+        }),
+        "did not record",
+      );
+    }
+  });
+
+  test("allows find delete actions outside temp roots when operands only reference {}", () => {
+    const sandbox = createSandbox(tempDirs);
+    const outsideDir = join(sep, "workspace", "fake-repo");
+    expectAllowed(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `find ${outsideDir} -name '*.o' -exec rm -f {} +`,
+          sandbox.workspaceCwd,
+        ),
+      }),
+    );
+  });
+});
+
+describe("delete-safety positional and special shell parameters", () => {
+  test("refuses positional and special shell parameters under a recorded temp folder", () => {
+    const sandbox = createSandbox(tempDirs);
+    const recorded = join(sandbox.tmpDir, "setup-ds.param1");
+    mkdirSync(recorded, { recursive: true });
+    expectAllowed(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePostPayload(
+          "mktemp -d -t setup-ds.XXXXXX",
+          `${recorded}\n`,
+          sandbox.workspaceCwd,
+          "param-sess",
+        ),
+      }),
+    );
+
+    const parameters = [
+      "$0",
+      "$1",
+      "$2",
+      "$9",
+      "${10}",
+      "$@",
+      "$*",
+      "$#",
+      "$?",
+      "$$",
+      "$!",
+      "$-",
+      "$X",
+    ];
+    for (const param of parameters) {
+      expectClaudeOrCodexDeny(
+        runDeleteSafety({
+          sandbox,
+          payload: claudePrePayload(
+            `rm -rf "${recorded}/${param}"`,
+            sandbox.workspaceCwd,
+            "param-sess",
+          ),
+        }),
+        "unknown",
+      );
+    }
+
+    expectClaudeOrCodexDeny(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `bash -c 'rm -rf "$1"' _ x`,
+          sandbox.workspaceCwd,
+          "param-sess",
+        ),
+      }),
+      "unknown",
+    );
+
+    expectAllowed(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `rm -rf "${recorded}/sub"`,
+          sandbox.workspaceCwd,
+          "param-sess",
+        ),
+      }),
+    );
+  });
+});
+
+describe("delete-safety targets at or above temp roots", () => {
+  test("refuses delete targets and find search roots at or above any temp root", () => {
+    const sandbox = createSandbox(tempDirs);
+    const commands = [
+      "rm -rf /t*/victim",
+      "find / -name 'tmp.*' -delete",
+      "find /private/var -name 'tmp.*' -delete",
+      "rm -rf /var",
+    ];
+    for (const command of commands) {
+      expectClaudeOrCodexDeny(
+        runDeleteSafety({
+          sandbox,
+          payload: claudePrePayload(command, sandbox.workspaceCwd),
+        }),
+        "at or above a temp root",
+      );
+    }
+  });
+
+  test("allows deletes in repositories and paths unrelated to temp roots", () => {
+    const sandbox = createSandbox(tempDirs);
+    const commands = [
+      `rm -rf ${sandbox.workspaceCwd}/build/*`,
+      `find ${sandbox.workspaceCwd} -name '*.tmp' -delete`,
+      "rm -rf /usr/local/nothing-here",
+    ];
+    for (const command of commands) {
+      expectAllowed(
+        runDeleteSafety({
+          sandbox,
+          payload: claudePrePayload(command, sandbox.workspaceCwd),
+        }),
+      );
+    }
+  });
+});
+
+describe("delete-safety dot-dot prefixed entry names", () => {
+  test("refuses unrecorded ..hidden directly under a temp root and allows ..hidden inside a recorded folder", () => {
+    const sandbox = createSandbox(tempDirs);
+    const unrecordedDotDot = join(systemTmpRoot, "..hidden");
+    const recorded = join(sandbox.tmpDir, "setup-ds.dotdot");
+    const recordedDotDot = join(recorded, "..hidden");
+    mkdirSync(recordedDotDot, { recursive: true });
+
+    expectAllowed(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePostPayload(
+          "mktemp -d -t setup-ds.XXXXXX",
+          `${recorded}\n`,
+          sandbox.workspaceCwd,
+          "dotdot-sess",
+        ),
+      }),
+    );
+
+    expectClaudeOrCodexDeny(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `rm -rf ${unrecordedDotDot}`,
+          sandbox.workspaceCwd,
+          "dotdot-sess",
+        ),
+      }),
+      "did not record",
+    );
+
+    expectAllowed(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `rm -rf ${recordedDotDot}`,
+          sandbox.workspaceCwd,
+          "dotdot-sess",
+        ),
+      }),
     );
   });
 });

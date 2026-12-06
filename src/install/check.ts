@@ -252,6 +252,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
       });
       const codexMarketplacesInspect = await inspectCodexMarketplaces({
         profile,
+        home: options.home,
         specs: loadedCodexMarketplaces.specs,
         programs: context.programs,
         validatePath: options.validatePath,

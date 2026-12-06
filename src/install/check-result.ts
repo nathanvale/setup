@@ -3,7 +3,10 @@ import type { AgentCliCheckResult } from "../shared/agent-cli-check.ts";
 import type { AppRepoCheckResult } from "../shared/app-repos.ts";
 import {
   type CodexMarketplaceCheckResult,
+  codexMarketplacesCheckOk,
+  formatCodexMarketplacesGateMessage,
   formatCodexMarketplacesSourceDriftRepair,
+  formatDriftedCodexMarketplaces,
 } from "../shared/codex-marketplaces.ts";
 import {
   formatInstructionOverridesFinding,
@@ -22,18 +25,6 @@ import type {
   Profile,
   SeedCheckResult,
 } from "./rules.ts";
-
-function formatDriftedCodexMarketplaces(
-  codexMarketplaces: readonly CodexMarketplaceCheckResult[],
-): string {
-  const drifted = codexMarketplaces.filter(
-    (item) => item.status !== "in-place" && item.status !== "skipped",
-  );
-  if (drifted.length === 0) return "";
-  return ` Drifted Codex marketplace(s): ${drifted
-    .map((item) => `${item.name} (${item.status})`)
-    .join(", ")}.`;
-}
 
 function formatCheckDriftMessage(params: {
   readonly profile: Profile;
@@ -113,6 +104,7 @@ function formatCheckDriftMessage(params: {
 
 type CheckOutcomeCauseCode =
   | "SUCCESS_UNCHANGED"
+  | "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED"
   | "DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE"
   | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH"
   | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE"
@@ -168,11 +160,7 @@ function collectFailedDomains(
 ): readonly FailedCheckDomain[] {
   const failed: FailedCheckDomain[] = [];
   if (!areBaseChecksOk(params)) failed.push("base");
-  if (
-    !params.codexMarketplaces.every(
-      (item) => item.status === "in-place" || item.status === "skipped",
-    )
-  ) {
+  if (!codexMarketplacesCheckOk(params.codexMarketplaces)) {
     failed.push("codexMarketplaces");
   }
   if (!params.instructionOverrides.every((item) => item.status === "absent")) {
@@ -209,11 +197,21 @@ function classifyCodexMarketplaceDrift(
 export function evaluateCheckOutcome(params: CheckOutcomeParams): CheckOutcome {
   const failed = collectFailedDomains(params);
   if (failed.length === 0) {
-    return {
-      ok: true,
-      causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
-      message: `Setup check passed for ${params.profile} (${String(params.items.length)} links, ${String(params.seeds.length)} seeds, ${String(params.pointers.length)} pointers, ${String(params.ownedKeys.length)} owned-key files in place).`,
-    };
+    const passed = `Setup check passed for ${params.profile} (${String(params.items.length)} links, ${String(params.seeds.length)} seeds, ${String(params.pointers.length)} pointers, ${String(params.ownedKeys.length)} owned-key files in place).`;
+    const retireBlockedMessage = formatCodexMarketplacesGateMessage(
+      params.codexMarketplaces,
+    );
+    return retireBlockedMessage.length > 0
+      ? {
+          ok: true,
+          causeCode: "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED",
+          message: `${passed} ${retireBlockedMessage}`,
+        }
+      : {
+          ok: true,
+          causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+          message: passed,
+        };
   }
   if (failed.length === 1) {
     const only = failed[0];

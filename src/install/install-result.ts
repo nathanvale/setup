@@ -10,6 +10,7 @@ import {
   type CodexMarketplaceInstallResult,
   type CodexMarketplacesStepOutcome,
   formatCodexMarketplacesFailure,
+  formatCodexMarketplacesGateMessage,
   formatCodexMarketplacesTimeout,
   settledCodexMarketplacesOutcome,
 } from "../shared/codex-marketplaces.ts";
@@ -120,7 +121,10 @@ export function unconfirmedInstallMessage(
       ? null
       : formatCodexMarketplacesTimeout(profile, codexMarketplaces);
   if (codexMarketplacesTimeout !== null) return codexMarketplacesTimeout;
-  if (codexMarketplaces?.outputTruncated === true) {
+  if (
+    codexMarketplaces?.status === "failed" &&
+    codexMarketplaces.outputTruncated
+  ) {
     const truncatedMessage = formatCodexMarketplacesFailure(
       profile,
       codexMarketplaces,
@@ -193,7 +197,12 @@ export function buildInstallSuccessPayload(params: {
               `Skipped ${item.destination}: ${item.repair ?? "not available"}.`,
           )
           .join(" ")}`;
-  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).${skippedSuffix}`;
+  const retireBlockedMessage = formatCodexMarketplacesGateMessage(
+    appliedCodexMarketplaces,
+  );
+  const retireBlockedSuffix =
+    retireBlockedMessage.length === 0 ? "" : ` ${retireBlockedMessage}`;
+  const baseMessage = `Installed ${params.profile} (${String(changedCount)} changed, ${String(unchangedCount)} unchanged).${skippedSuffix}${retireBlockedSuffix}`;
   const data = {
     profile: params.profile,
     changedCount,

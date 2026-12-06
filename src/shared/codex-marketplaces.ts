@@ -313,16 +313,16 @@ function formatStderrSuffix(stderr: string): string {
   return stderr.length === 0 ? "" : ` stderr: ${stderr}`;
 }
 
+function formatExitDetail(exitCode: number | null): string {
+  return exitCode === null ? "no exit code" : `exit ${String(exitCode)}`;
+}
+
 export function formatCodexMarketplacesFailure(
   profile: Profile,
   outcome: CodexMarketplacesStepOutcome,
 ): string | null {
   if (outcome.failedMarketplace === null) return null;
-  const exitDetail =
-    outcome.failedExitCode === null
-      ? "no exit code"
-      : `exit ${String(outcome.failedExitCode)}`;
-  return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: ${exitDetail}).${formatStderrSuffix(outcome.failedStderr)}`;
+  return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)}`;
 }
 
 export function formatCodexMarketplacesTimeout(
@@ -330,5 +330,5 @@ export function formatCodexMarketplacesTimeout(
   outcome: CodexMarketplacesStepOutcome,
 ): string | null {
   if (outcome.timedOutMarketplace === null) return null;
-  return `Install step codex-marketplaces timed out for ${profile} (${outcome.timedOutMarketplace}).${formatStderrSuffix(outcome.failedStderr)}`;
+  return `Install step codex-marketplaces timed out for ${profile} (${outcome.timedOutMarketplace}: ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)}`;
 }

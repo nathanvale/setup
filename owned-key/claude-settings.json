@@ -19,11 +19,9 @@
         "repo": "mattpocock/skills"
       }
     },
-    "/extraKnownMarketplaces/nathanvale-vendored": {
-      "source": {
-        "source": "github",
-        "repo": "nathanvale/skills-vendored"
-      }
+    "/extraKnownMarketplaces/nathanvale-vendored/source": {
+      "source": "github",
+      "repo": "nathanvale/skills-vendored"
     },
     "/enabledPlugins/nathanvale-skills@nathanvale": true,
     "/enabledPlugins/nathanvale-skills-private@nathanvale-private": true,

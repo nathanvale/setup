@@ -59,8 +59,8 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       const codexCalls = calls.filter((line) => line.startsWith("codex "));
       expect(codexCalls).toEqual([
         "codex plugin marketplace list --json",
-        "codex plugin marketplace add git@github.com:nathanvale/skills-vendored.git",
-        "codex plugin marketplace add git@github.com:nathanvale/monash-plugins.git",
+        "codex plugin marketplace add git@github.com:nathanvale/skills-vendored.git --json",
+        "codex plugin marketplace add git@github.com:nathanvale/monash-plugins.git --json",
       ]);
 
       const lastToolCallIndex = Math.max(
@@ -349,7 +349,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
 
         const expectedAddCalls = expectedDeclaredCodexMarketplaces
           .filter((_spec, index) => testCase.states[index] === "absent")
-          .map((spec) => `codex plugin marketplace add ${spec.source}`);
+          .map((spec) => `codex plugin marketplace add ${spec.source} --json`);
         const actualAddCalls = readStubCalls(logFile).filter((line) =>
           line.startsWith("codex plugin marketplace add "),
         );

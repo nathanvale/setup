@@ -1,32 +1,32 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type {
   ProgramResult,
   ProgramsCapability,
   RecordedEffect,
 } from "agent-cli-kernel";
 import type { Profile } from "../install/rules.ts";
-import type { PathValidator } from "./programs.ts";
 import {
+  type CodexMarketplaceSpec,
+  formatCodexMarketplaceManifestError,
+  loadCodexMarketplaceSpecs,
+  parseCodexMarketplaceAddOutput,
+  parseCodexMarketplaceOutput,
+} from "./codex-marketplace-parse.ts";
+import {
+  gitProgramEnvOverrides,
   isConfirmedProgramResult,
+  type PathValidator,
   programTimedOut,
   resolveExecutable,
   runDomainProgram,
   runInspectProgram,
 } from "./programs.ts";
 
-export type CodexMarketplaceSpec = {
-  readonly name: string;
-  readonly source: string;
+export {
+  type CodexMarketplaceSpec,
+  formatCodexMarketplaceManifestError,
+  loadCodexMarketplaceSpecs,
+  parseCodexMarketplaceOutput,
 };
-
-type CodexMarketplaceLoadResult =
-  | { readonly ok: true; readonly specs: readonly CodexMarketplaceSpec[] }
-  | {
-      readonly ok: false;
-      readonly filePath: string;
-      readonly reason: string;
-    };
 
 type CodexMarketplaceInstallStatus = "added" | "present" | "skipped";
 
@@ -37,6 +37,12 @@ export type CodexMarketplaceInstallResult = {
   readonly changed: boolean;
 };
 
+type CodexMarketplaceNameMismatch = {
+  readonly declaredName: string;
+  readonly registeredName: string;
+  readonly source: string;
+};
+
 export type CodexMarketplacesStepOutcome = {
   readonly confirmed: boolean;
   readonly failedMarketplace: string | null;
@@ -44,6 +50,7 @@ export type CodexMarketplacesStepOutcome = {
   readonly failedStderr: string;
   readonly timedOutMarketplace: string | null;
   readonly outputTruncated: boolean;
+  readonly nameMismatch: CodexMarketplaceNameMismatch | null;
 };
 
 type CodexMarketplaceCheckStatus =
@@ -87,149 +94,15 @@ export const settledCodexMarketplacesOutcome: CodexMarketplacesStepOutcome = {
   failedStderr: "",
   timedOutMarketplace: null,
   outputTruncated: false,
+  nameMismatch: null,
 };
 
-const manifestRelativePath = "config/codex-marketplaces.json";
 const addFailureRepair =
   "Repair: fix the reported Codex, network or GitHub authentication error, then run setup install.";
 const truncatedFailureRepair =
   "Repair: reduce codex plugin marketplace output or inspect codex plugin marketplace list --json, then run setup install.";
 const inspectFailureRepair =
   "Repair: run codex plugin marketplace list --json to inspect the Codex error, fix Codex, then run setup check again.";
-
-function parseMarketplaceSpecEntry(
-  item: unknown,
-):
-  | { readonly ok: true; readonly spec: CodexMarketplaceSpec }
-  | { readonly ok: false; readonly reason: string } {
-  if (typeof item !== "object" || item === null || Array.isArray(item)) {
-    return { ok: false, reason: "entry must be an object" };
-  }
-  const name: unknown = Reflect.get(item, "name");
-  const source: unknown = Reflect.get(item, "source");
-  if (
-    typeof name !== "string" ||
-    name.trim().length === 0 ||
-    typeof source !== "string" ||
-    source.trim().length === 0
-  ) {
-    return { ok: false, reason: "entry requires non-empty name and source" };
-  }
-  if (name !== name.trim() || source !== source.trim()) {
-    return {
-      ok: false,
-      reason: "entry name and source must not have surrounding whitespace",
-    };
-  }
-  return { ok: true, spec: { name, source } };
-}
-
-function manifestError(reason: string): CodexMarketplaceLoadResult {
-  return { ok: false, filePath: manifestRelativePath, reason };
-}
-
-function parseCodexMarketplaceManifest(
-  raw: unknown,
-): CodexMarketplaceLoadResult {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return manifestError("manifest must be a JSON object");
-  }
-  const entries: unknown = Reflect.get(raw, "marketplaces");
-  if (!Array.isArray(entries)) {
-    return manifestError("manifest must contain a marketplaces array");
-  }
-  const seen = new Set<string>();
-  const specs: CodexMarketplaceSpec[] = [];
-  for (const item of entries) {
-    const parsedEntry = parseMarketplaceSpecEntry(item);
-    if (!parsedEntry.ok) return manifestError(parsedEntry.reason);
-    if (seen.has(parsedEntry.spec.name)) {
-      return manifestError(
-        `duplicate marketplace name: ${parsedEntry.spec.name}`,
-      );
-    }
-    seen.add(parsedEntry.spec.name);
-    specs.push(parsedEntry.spec);
-  }
-  return { ok: true, specs };
-}
-
-export function loadCodexMarketplaceSpecs(
-  repoRoot: string,
-): CodexMarketplaceLoadResult {
-  const manifestPath = join(repoRoot, "config", "codex-marketplaces.json");
-  let text: string;
-  try {
-    text = readFileSync(manifestPath, "utf8");
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return manifestError(`could not read file (${detail})`);
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return manifestError(`invalid JSON (${detail})`);
-  }
-  return parseCodexMarketplaceManifest(parsed);
-}
-
-export function formatCodexMarketplaceManifestError(
-  error: { readonly filePath: string; readonly reason: string },
-  commandName: "install" | "check",
-): string {
-  return `Refused: ${error.filePath} is invalid (${error.reason}). Repair: fix ${error.filePath}, then run setup ${commandName} again.`;
-}
-
-function parseListedSource(entry: object): string | null | undefined {
-  const rawSource: unknown = Reflect.get(entry, "marketplaceSource");
-  if (rawSource === undefined || rawSource === null) return null;
-  if (typeof rawSource !== "object" || Array.isArray(rawSource)) {
-    return undefined;
-  }
-  const sourceType: unknown = Reflect.get(rawSource, "sourceType");
-  if (
-    sourceType !== undefined &&
-    sourceType !== null &&
-    typeof sourceType !== "string"
-  ) {
-    return undefined;
-  }
-  const source: unknown = Reflect.get(rawSource, "source");
-  if (source === undefined || source === null) return null;
-  return typeof source === "string" ? source : undefined;
-}
-
-export function parseCodexMarketplaceOutput(
-  stdout: string,
-): ReadonlyMap<string, string | null> | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return null;
-  }
-  const entries: unknown = Reflect.get(parsed, "marketplaces");
-  if (!Array.isArray(entries)) return null;
-  const listed = new Map<string, string | null>();
-  for (const item of entries) {
-    const entry: unknown = item;
-    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
-      return null;
-    }
-    const name: unknown = Reflect.get(entry, "name");
-    if (typeof name !== "string" || name.length === 0) return null;
-    if (listed.has(name)) return null;
-    const source = parseListedSource(entry);
-    if (source === undefined) return null;
-    listed.set(name, source);
-  }
-  return listed;
-}
 
 function failedMarketplaceOutcome(
   name: string,
@@ -245,6 +118,7 @@ function failedMarketplaceOutcome(
     failedStderr: ran.stderr.trim(),
     timedOutMarketplace: programTimedOut(ran) ? name : null,
     outputTruncated: ran.outputTruncated,
+    nameMismatch: null,
   };
 }
 
@@ -314,6 +188,7 @@ export async function applyCodexMarketplacesStep<
         "codex plugin marketplace list --json returned invalid JSON or duplicate marketplace names",
       timedOutMarketplace: null,
       outputTruncated: false,
+      nameMismatch: null,
     };
   }
 
@@ -331,8 +206,8 @@ export async function applyCodexMarketplacesStep<
       params.programs,
       params.recorded,
       codexExecutable,
-      ["plugin", "marketplace", "add", spec.source],
-      undefined,
+      ["plugin", "marketplace", "add", spec.source, "--json"],
+      gitProgramEnvOverrides,
       params.validatePath,
       params.timeoutMilliseconds,
     );
@@ -342,6 +217,34 @@ export async function applyCodexMarketplacesStep<
       params.signal.aborted,
     );
     if (addFailure !== null) return addFailure;
+    const parsedAdd = parseCodexMarketplaceAddOutput(added.stdout);
+    if (parsedAdd === null) {
+      return {
+        confirmed: true,
+        failedMarketplace: spec.name,
+        failedExitCode: added.exitCode,
+        failedStderr:
+          "codex plugin marketplace add --json returned invalid JSON",
+        timedOutMarketplace: null,
+        outputTruncated: false,
+        nameMismatch: null,
+      };
+    }
+    if (parsedAdd.marketplaceName !== spec.name) {
+      return {
+        confirmed: true,
+        failedMarketplace: spec.name,
+        failedExitCode: added.exitCode,
+        failedStderr: "",
+        timedOutMarketplace: null,
+        outputTruncated: false,
+        nameMismatch: {
+          declaredName: spec.name,
+          registeredName: parsedAdd.marketplaceName,
+          source: spec.source,
+        },
+      };
+    }
     params.results.push({
       name: spec.name,
       source: spec.source,
@@ -466,6 +369,10 @@ export function formatCodexMarketplacesFailure(
   outcome: CodexMarketplacesStepOutcome,
 ): string | null {
   if (outcome.failedMarketplace === null) return null;
+  if (outcome.nameMismatch !== null) {
+    const { declaredName, registeredName, source } = outcome.nameMismatch;
+    return `Install step codex-marketplaces failed for ${profile} (declared ${declaredName} for ${source}, but Codex registered ${registeredName}). Repair: set the name in config/codex-marketplaces.json to ${registeredName}, or run codex plugin marketplace remove ${registeredName}, then setup install.`;
+  }
   if (outcome.outputTruncated) {
     return `Install step codex-marketplaces failed for ${profile} (${outcome.failedMarketplace}: output truncated, ${formatExitDetail(outcome.failedExitCode)}).${formatStderrSuffix(outcome.failedStderr)} ${truncatedFailureRepair}`;
   }

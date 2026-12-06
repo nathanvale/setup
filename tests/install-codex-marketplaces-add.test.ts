@@ -2,6 +2,11 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import {
+  gitHardening as runnerGitHardening,
+  repositoryLocation as runnerRepositoryLocation,
+} from "../scripts/process-runner.ts";
+import { gitProgramEnvOverrides } from "../src/shared/programs.ts";
+import {
   makeMarketplaceFixtureEnv,
   recordedCodexMarketplacePayload,
 } from "./support/codex-marketplace-fixture.ts";
@@ -224,5 +229,15 @@ describe("Codex marketplace add registered-name verification and Git environment
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  test("src/shared/programs.ts gitProgramEnvOverrides matches scripts/process-runner.ts repositoryLocation and gitHardening", () => {
+    const expected: Record<string, string | undefined> = {
+      ...Object.fromEntries(
+        runnerRepositoryLocation.map((name) => [name, undefined]),
+      ),
+      ...runnerGitHardening,
+    };
+    expect(gitProgramEnvOverrides).toEqual(expected);
   });
 });

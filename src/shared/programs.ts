@@ -8,6 +8,28 @@ import { programDetails } from "agent-cli-kernel/addons/programs";
 
 export type ExecutablePath = ProgramRequest["executable"];
 export type PathValidator = (value: string) => ExecutablePath;
+type EnvOverrides = Readonly<Record<string, string | undefined>>;
+
+const repositoryLocation: readonly string[] = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+];
+
+const gitHardening: Readonly<Record<string, string>> = {
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+};
+
+export const gitProgramEnvOverrides: EnvOverrides = {
+  ...Object.fromEntries(repositoryLocation.map((name) => [name, undefined])),
+  ...gitHardening,
+};
 
 const defaultTimeoutMilliseconds = 300_000;
 export const installToolsTimeoutMilliseconds = 7_200_000;
@@ -40,7 +62,7 @@ export function isConfirmedProgramResult(
 function resolveEnvCommand(
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides: Readonly<Record<string, string>> | undefined,
+  envOverrides: EnvOverrides | undefined,
   validatePath?: PathValidator,
 ): { readonly executable: ExecutablePath; readonly args: readonly string[] } {
   if (envOverrides === undefined) return { executable, args };
@@ -51,13 +73,18 @@ function resolveEnvCommand(
     return { executable, args };
   }
   const envExecutable = validatePath(envBinary);
+  const unsetArgs: string[] = [];
+  const setArgs: string[] = [];
+  for (const [key, value] of entries) {
+    if (value === undefined) {
+      unsetArgs.push("-u", key);
+    } else {
+      setArgs.push(`${key}=${value}`);
+    }
+  }
   return {
     executable: envExecutable,
-    args: [
-      ...entries.map(([key, value]) => `${key}=${value}`),
-      executable,
-      ...args,
-    ],
+    args: [...unsetArgs, ...setArgs, executable, ...args],
   };
 }
 
@@ -65,7 +92,7 @@ export function runInspectProgram(
   programs: ProgramsCapability,
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides?: Readonly<Record<string, string>>,
+  envOverrides?: EnvOverrides,
   validatePath?: PathValidator,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
@@ -88,7 +115,7 @@ export function runDomainProgram<Effect extends string>(
   recorded: RecordedEffect<Effect>,
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides?: Readonly<Record<string, string>>,
+  envOverrides?: EnvOverrides,
   validatePath?: PathValidator,
   timeoutMilliseconds: number = defaultTimeoutMilliseconds,
   outputLimitBytes: number = defaultOutputLimitBytes,

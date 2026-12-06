@@ -8,6 +8,28 @@ import { programDetails } from "agent-cli-kernel/addons/programs";
 
 export type ExecutablePath = ProgramRequest["executable"];
 export type PathValidator = (value: string) => ExecutablePath;
+type EnvOverrides = Readonly<Record<string, string | undefined>>;
+
+const repositoryLocation: readonly string[] = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_COMMON_DIR",
+];
+
+const gitHardening: Readonly<Record<string, string>> = {
+  GIT_OPTIONAL_LOCKS: "0",
+  GIT_NO_LAZY_FETCH: "1",
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_NO_REPLACE_OBJECTS: "1",
+};
+
+export const gitProgramEnvOverrides: EnvOverrides = {
+  ...Object.fromEntries(repositoryLocation.map((name) => [name, undefined])),
+  ...gitHardening,
+};
 
 const defaultTimeoutMilliseconds = 300_000;
 export const installToolsTimeoutMilliseconds = 7_200_000;
@@ -37,27 +59,63 @@ export function isConfirmedProgramResult(
   );
 }
 
-function resolveEnvCommand(
+type EnvCommandResolution =
+  | {
+      readonly ok: true;
+      readonly executable: ExecutablePath;
+      readonly args: readonly string[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
+function unavailableEnvCommandResult(reason: string): ProgramResult {
+  return {
+    stdout: "",
+    stderr: reason,
+    exitCode: null,
+    terminationConfirmed: false,
+    outputTruncated: false,
+  };
+}
+
+export function resolveEnvCommand(
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides: Readonly<Record<string, string>> | undefined,
+  envOverrides: EnvOverrides | undefined,
   validatePath?: PathValidator,
-): { readonly executable: ExecutablePath; readonly args: readonly string[] } {
-  if (envOverrides === undefined) return { executable, args };
+): EnvCommandResolution {
+  if (envOverrides === undefined) return { ok: true, executable, args };
   const entries = Object.entries(envOverrides);
-  if (entries.length === 0) return { executable, args };
+  if (entries.length === 0) return { ok: true, executable, args };
+  if (validatePath === undefined) {
+    return {
+      ok: false,
+      reason: "cannot apply environment overrides without a path validator",
+    };
+  }
   const envBinary = resolveExecutable("env");
-  if (envBinary === null || validatePath === undefined) {
-    return { executable, args };
+  if (envBinary === null) {
+    return {
+      ok: false,
+      reason: "cannot apply environment overrides because env is not on PATH",
+    };
   }
   const envExecutable = validatePath(envBinary);
+  const unsetArgs: string[] = [];
+  const setArgs: string[] = [];
+  for (const [key, value] of entries) {
+    if (value === undefined) {
+      unsetArgs.push("-u", key);
+    } else {
+      setArgs.push(`${key}=${value}`);
+    }
+  }
   return {
+    ok: true,
     executable: envExecutable,
-    args: [
-      ...entries.map(([key, value]) => `${key}=${value}`),
-      executable,
-      ...args,
-    ],
+    args: [...unsetArgs, ...setArgs, executable, ...args],
   };
 }
 
@@ -65,7 +123,7 @@ export function runInspectProgram(
   programs: ProgramsCapability,
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides?: Readonly<Record<string, string>>,
+  envOverrides?: EnvOverrides,
   validatePath?: PathValidator,
 ): Promise<ProgramResult> {
   const resolved = resolveEnvCommand(
@@ -74,6 +132,9 @@ export function runInspectProgram(
     envOverrides,
     validatePath,
   );
+  if (!resolved.ok) {
+    return Promise.resolve(unavailableEnvCommandResult(resolved.reason));
+  }
   return programs.inspect({
     executable: resolved.executable,
     args: resolved.args,
@@ -88,7 +149,7 @@ export function runDomainProgram<Effect extends string>(
   recorded: RecordedEffect<Effect>,
   executable: ExecutablePath,
   args: readonly string[],
-  envOverrides?: Readonly<Record<string, string>>,
+  envOverrides?: EnvOverrides,
   validatePath?: PathValidator,
   timeoutMilliseconds: number = defaultTimeoutMilliseconds,
   outputLimitBytes: number = defaultOutputLimitBytes,
@@ -99,6 +160,9 @@ export function runDomainProgram<Effect extends string>(
     envOverrides,
     validatePath,
   );
+  if (!resolved.ok) {
+    return Promise.resolve(unavailableEnvCommandResult(resolved.reason));
+  }
   return programs.domain(recorded).start({
     executable: resolved.executable,
     args: resolved.args,

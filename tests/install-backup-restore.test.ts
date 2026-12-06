@@ -21,7 +21,10 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
-import { runSetupCli } from "./support/install-fixture.ts";
+import {
+  makeMiseAgentStubHelpers,
+  runSetupCli,
+} from "./support/install-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
@@ -121,6 +124,7 @@ tool_bin() {
     aqua:google-antigravity/antigravity-cli) printf 'agy' ;;
   esac
 }
+${makeMiseAgentStubHelpers()}
 case "$*" in
   "install "*)
     shift
@@ -128,10 +132,10 @@ case "$*" in
       case "$spec" in
         aqua:*@*)
           tool="\${spec%@*}"; ver="\${spec#*@}"
+          bin_name="$(tool_bin "$tool")"
           target_dir="${fakeMiseInstalls}/$(tool_slug "$tool")/$ver"
           mkdir -p "$target_dir"
-          printf '#!/bin/sh\\nexit 0\\n' > "$target_dir/$(tool_bin "$tool")"
-          chmod +x "$target_dir/$(tool_bin "$tool")"
+          write_agent_cli_stub "$bin_name" "$target_dir/$bin_name"
           ;;
       esac
     done

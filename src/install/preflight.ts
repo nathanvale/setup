@@ -12,6 +12,11 @@ import {
 } from "../shared/backup.ts";
 import { resolveSafeBackupsRoot } from "../shared/backup-root.ts";
 import {
+  type CodexMarketplaceSpec,
+  formatCodexMarketplaceManifestError,
+  loadCodexMarketplaceSpecs,
+} from "../shared/codex-marketplaces.ts";
+import {
   hasDoneLayerCutoverLedger,
   hasOldCheckout,
 } from "../shared/filesystem.ts";
@@ -150,6 +155,7 @@ type InstallPreflightRefusal =
         | "DOMAIN_SETUP_AGENT_CLI_PIN_INVALID"
         | "DOMAIN_SETUP_AGENT_CLI_STATE_LINKED"
         | "DOMAIN_SETUP_OWNED_KEY_INVALID"
+        | "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID"
         | "DOMAIN_SETUP_HARNESS_LINKED"
         | "DOMAIN_SETUP_SEED_LINKED"
         | "DOMAIN_SETUP_BACKUP_LINKED"
@@ -164,6 +170,7 @@ type InstallPreflightReady = {
   readonly ok: true;
   readonly activePointers: readonly PointerEntry[];
   readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
+  readonly codexMarketplaceSpecs: readonly CodexMarketplaceSpec[];
   readonly backupCandidates: readonly BackupCandidate[];
   readonly agentCliBackupCandidates: readonly AgentCliBackupCandidate[];
   readonly brewPath: string | null;
@@ -231,6 +238,24 @@ export function runInstallPreflight(params: {
     };
   }
   const ownedKeySpecs = loadedOwnedKeys.specs;
+
+  const loadedCodexMarketplaces = loadCodexMarketplaceSpecs(repoRoot);
+  if (!loadedCodexMarketplaces.ok) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID",
+      message: formatCodexMarketplaceManifestError(
+        loadedCodexMarketplaces,
+        "install",
+      ),
+      data: {
+        profile,
+        filePath: loadedCodexMarketplaces.filePath,
+        reason: loadedCodexMarketplaces.reason,
+      },
+    };
+  }
+  const codexMarketplaceSpecs = loadedCodexMarketplaces.specs;
   const activePointers = pointersForProfile(profile);
 
   const linkedHarnesses = [
@@ -360,6 +385,7 @@ export function runInstallPreflight(params: {
     ok: true,
     activePointers,
     ownedKeySpecs,
+    codexMarketplaceSpecs,
     ...selectBackupCandidates(
       backup,
       linkConflictScan.regularFiles,

@@ -1,0 +1,24 @@
+{
+  "marketplaces": [
+    {
+      "name": "nathanvale",
+      "source": "git@github.com:nathanvale/skills.git"
+    },
+    {
+      "name": "nathanvale-private",
+      "source": "git@github.com:nathanvale/skills-private.git"
+    },
+    {
+      "name": "nathanvale-vendored",
+      "source": "git@github.com:nathanvale/skills-vendored.git"
+    },
+    {
+      "name": "mattpocock",
+      "source": "https://github.com/mattpocock/skills.git"
+    },
+    {
+      "name": "monash-plugins",
+      "source": "git@github.com:nathanvale/monash-plugins.git"
+    }
+  ]
+}

@@ -27,6 +27,47 @@ function quotePosixShell(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+const codexStubScriptLines = [
+  "#!/bin/sh",
+  'if [ "${1:-}" = "plugin" ] && [ "${2:-}" = "marketplace" ] && [ "${3:-}" = "list" ]; then',
+  `  printf '{"marketplaces":[]}\\n'`,
+  "  exit 0",
+  "fi",
+  'if [ "${1:-}" = "plugin" ] && [ "${2:-}" = "marketplace" ] && [ "${3:-}" = "add" ]; then',
+  '  case "${4:-}" in',
+  "    git@github.com:nathanvale/skills.git) name=nathanvale ;;",
+  "    git@github.com:nathanvale/skills-private.git) name=nathanvale-private ;;",
+  "    git@github.com:nathanvale/skills-vendored.git) name=nathanvale-vendored ;;",
+  "    https://github.com/mattpocock/skills.git) name=mattpocock ;;",
+  "    git@github.com:nathanvale/monash-plugins.git) name=monash-plugins ;;",
+  "    *) name=unknown ;;",
+  "  esac",
+  `  printf '{"marketplaceName":"%s","installedRoot":"/private<CODEX_HOME>/.tmp/marketplaces/%s","alreadyAdded":false}\\n' "$name" "$name"`,
+  "  exit 0",
+  "fi",
+  "exit 0",
+] as const;
+
+export function makeMiseAgentStubHelpers(): string {
+  const quotedCodexLines = codexStubScriptLines
+    .map((line) => quotePosixShell(line))
+    .join(" \\\n      ");
+  return `write_agent_cli_stub() {
+  bin_name="$1"
+  target_path="$2"
+  ver="\${3:-}"
+  if [ "$bin_name" = "codex" ]; then
+    printf '%s\\n' \\
+      ${quotedCodexLines} > "$target_path"
+  elif [ -n "$ver" ]; then
+    printf '#!/bin/sh\\nprintf "%s %s\\\\n" "%s" "%s"\\n' "$bin_name" "$ver" "$bin_name" "$ver" > "$target_path"
+  else
+    printf '#!/bin/sh\\nexit 0\\n' > "$target_path"
+  fi
+  chmod +x "$target_path"
+}`;
+}
+
 export function makeInstallStubBin(
   root: string,
   options: InstallStubOptions = {},
@@ -86,6 +127,7 @@ tool_bin() {
     *) printf '%s' "\${1##*/}" ;;
   esac
 }
+${makeMiseAgentStubHelpers()}
 case "$*" in
   *-C*--json*)
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
@@ -138,8 +180,7 @@ case "$*" in
           bin_name="$(tool_bin "$tool")"
           target_dir="$installs_root/$slug/$ver"
           mkdir -p "$target_dir"
-          printf '#!/bin/sh\\nprintf "%s %s\\\\n" "%s" "%s"\\n' "$bin_name" "$ver" "$bin_name" "$ver" > "$target_dir/$bin_name"
-          chmod +x "$target_dir/$bin_name"
+          write_agent_cli_stub "$bin_name" "$target_dir/$bin_name" "$ver"
           ;;
       esac
     done

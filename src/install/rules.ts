@@ -221,6 +221,7 @@ export function plannedStepsForProfile(profile: Profile): readonly string[] {
         "seeds",
         "pointers",
         "owned-keys",
+        "codex-marketplaces",
         "instruction-repos",
         "app-repos",
       ];

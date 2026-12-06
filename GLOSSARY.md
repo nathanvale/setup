@@ -22,6 +22,12 @@ One of the named intermediate filesystem states at which a migration ledger acti
 
 The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
 
+## Drift
+
+**Drift**:
+
+A mismatch reported by `setup check` when an installed link, seed, instruction pointer, owned key, agent CLI, app repository, or declared Codex marketplace is missing or differs from the repository's declaration. Each drift kind carries its own cause code and repair text so the operator knows which action reconciles it.
+
 ## Fallow gate
 
 The `PreToolUse` hook script carried at `bin/fallow-gate/fallow-gate.sh` and wired as an Owned hook in `owned-key/claude-settings.json` and `owned-key/codex-hooks.json`. Before `git commit` or `git push`, each harness sources `$HOME/.config/mise/bootstrap.sh` so `node` is on `PATH` and runs the gate; `verdict fail` from `fallow audit` (including merge-in-progress audits against the default branch) exits 2 to block the command.
@@ -70,6 +76,12 @@ The non-agent scripts and credential helpers in this repository that connect mac
 
 The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
 
+## Marketplace
+
+**Marketplace**:
+
+A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and `setup check` reads Codex state through `codex plugin marketplace list --json` without writing `~/.codex/config.toml`; undeclared marketplaces belong to the harness.
+
 ## Migration
 
 The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
@@ -82,6 +94,12 @@ A test gate in `tests/support/zsh-host-layout-probe.ts` that checks the host zsh
 
 The retired `dotfiles-private` checkout at `$HOME/code/dotfiles` (or `$HOME/code/dotfiles-graveyard`). While `$HOME/code/dotfiles` exists without a `done` `layer-cutover` ledger, `setup install` refuses to act and directs the operator to the gated migration steps. `setup migration scan` checks symlinks, ledgers, startup files, harness configs, `PATH`, crontab, and route files for any remaining references into either path.
 
+## Override
+
+**Override**:
+
+A harness-local instruction file such as `~/.codex/AGENTS.override.md` or `~/.pi/agent/AGENTS.override.md` that a harness reads before `AGENTS.md`, silently shadowing setup's instruction pointer.
+
 ## Owned hook
 
 A harness hook entry declared in an `owned-key/*.json` file by its event name, optional tool `matcher`, and command string, plus an optional `replaces` list of superseded commands. `setup install` keeps the owned hook present exactly once (scoped to `matcher` when declared) while leaving every other tool's hooks untouched; only `harness-cutover` acts on `replaces`.
@@ -93,6 +111,12 @@ A single JSON Pointer path declared in an `owned-key/*.json` file whose exact va
 ## Profile
 
 The machine target selected by `--profile` (`desktop`, `server`, or `shell`) that determines which tools and link-map entries `setup install`, `setup check`, and `setup plan` apply. Defaults to `desktop` on macOS and `shell` on Linux; `server` targets the Mac Mini.
+
+## Repair
+
+**Repair**:
+
+The concrete next action reported alongside a refusal, skip, or drift finding so an operator or agent can reconcile the state without reading the source. Every station and refusal message in `setup` states its repair directly.
 
 ## Route file
 
@@ -109,3 +133,9 @@ A starter file or folder declared in `config/seeds.json` for an application that
 ## Shell layer
 
 The cross-platform subset of the Mac layer selected by `--profile shell` (zsh startup files, Git configuration, Bun configuration, mise configuration with pinned agent CLIs, instruction pointers, owned keys, and instruction repositories). Used on Linux and Dev Containers via `install.sh` without calling Homebrew.
+
+## Untrusted
+
+**Untrusted**:
+
+The Codex hook state in which a user hook in `~/.codex/hooks.json` is ignored until reviewed in `/hooks` and recorded under `[hooks.state.*]` in `~/.codex/config.toml` with a matching `trusted_hash` and `enabled = true`.

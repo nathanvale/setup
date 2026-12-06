@@ -83,6 +83,7 @@ type SetupCliOptions = {
   readonly onBackupProgress?: BackupProgressHook;
   readonly now?: () => Date;
   readonly installToolsTimeoutMilliseconds?: number;
+  readonly codexMarketplaceTimeoutMilliseconds?: number;
 };
 
 export function setupCli(options: SetupCliOptions) {
@@ -190,6 +191,12 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.installToolsTimeoutMilliseconds === undefined
       ? {}
       : { toolsTimeoutMilliseconds: options.installToolsTimeoutMilliseconds }),
+    ...(options.codexMarketplaceTimeoutMilliseconds === undefined
+      ? {}
+      : {
+          codexMarketplaceTimeoutMilliseconds:
+            options.codexMarketplaceTimeoutMilliseconds,
+        }),
     ...(options.onBeforeSeedPublish === undefined
       ? {}
       : { onBeforeSeedPublish: options.onBeforeSeedPublish }),

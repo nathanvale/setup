@@ -132,6 +132,7 @@ describe("copy-when-missing seeds (MAG-227)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "codex-marketplaces",
               "instruction-repos",
               "app-repos",
             ],

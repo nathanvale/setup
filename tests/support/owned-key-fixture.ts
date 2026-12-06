@@ -28,10 +28,12 @@ export function makeOwnedKeyFixtureEnv(root: string) {
   mkdirSync(stateHome, { recursive: true });
   seedPointerTargets(home);
   seedAppRepoCommands(home);
-  const { binDir } = makeInstallStubBin(root);
+  const { binDir, logFile } = makeInstallStubBin(root);
   return {
     home,
     stateHome,
+    binDir,
+    logFile,
     env: {
       HOME: home,
       XDG_STATE_HOME: stateHome,

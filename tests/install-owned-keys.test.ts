@@ -143,12 +143,16 @@ describe("owned settings keys and hooks (AC-05)", () => {
         mattpocock: {
           source: { source: "github", repo: "mattpocock/skills" },
         },
+        "nathanvale-vendored": {
+          source: { source: "github", repo: "nathanvale/skills-vendored" },
+        },
       });
       expect(Reflect.get(mergedClaude, "enabledPlugins")).toEqual({
         ...initialClaude.enabledPlugins,
         "nathanvale-skills@nathanvale": true,
         "nathanvale-skills-private@nathanvale-private": true,
         "mattpocock-skills@mattpocock": true,
+        "nathanvale-skills-vendored@nathanvale-vendored": true,
       });
       expect(
         countHookCommand(mergedClaude, "SessionStart", ownedDiskHygieneCommand),

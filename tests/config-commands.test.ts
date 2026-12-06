@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseLinkMap } from "../src/install/rules.ts";
 import {
@@ -79,11 +79,6 @@ describe("kept config command references", () => {
       "config/vscode/tasks.json",
       "config/yazi/keymap.toml",
     ];
-    for (const name of readdirSync(join(repoRoot, "config/launchd"))) {
-      if (name.endsWith(".plist")) {
-        configFiles.push(`config/launchd/${name}`);
-      }
-    }
 
     const missing: string[] = [];
     for (const relPath of configFiles) {

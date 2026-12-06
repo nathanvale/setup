@@ -73,11 +73,6 @@
     },
     {
       "profiles": ["desktop", "server"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-gui-server.plist",
-      "source": "config/launchd/com.nathanvale.herdr-gui-server.plist"
-    },
-    {
-      "profiles": ["desktop", "server"],
       "destination": "~/.config/aerospace",
       "source": "config/aerospace"
     },
@@ -207,39 +202,9 @@
       "source": "config/vscode/mcp.json"
     },
     {
-      "profiles": ["desktop"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.disk-hygiene.plist",
-      "source": "config/launchd/com.nathanvale.disk-hygiene.plist"
-    },
-    {
-      "profiles": ["desktop"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward.plist",
-      "source": "config/launchd/com.nathanvale.herdr-report-forward.plist"
-    },
-    {
-      "profiles": ["desktop"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.raycast-restart.plist",
-      "source": "config/launchd/com.nathanvale.raycast-restart.plist"
-    },
-    {
-      "profiles": ["desktop"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward-51012.plist",
-      "source": "config/launchd/com.nathanvale.herdr-report-forward-51012.plist"
-    },
-    {
-      "profiles": ["desktop"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.herdr-report-forward-52079.plist",
-      "source": "config/launchd/com.nathanvale.herdr-report-forward-52079.plist"
-    },
-    {
       "profiles": ["server"],
       "destination": "~/.local/bin/lm-studio-ensure.sh",
       "source": "bin/system/lm-studio-ensure.sh"
-    },
-    {
-      "profiles": ["server"],
-      "destination": "~/Library/LaunchAgents/com.nathanvale.lm-studio-ensure.plist",
-      "source": "config/launchd/com.nathanvale.lm-studio-ensure.plist"
     }
   ]
 }

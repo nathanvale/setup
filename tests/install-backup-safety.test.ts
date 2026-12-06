@@ -334,22 +334,23 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
     const root = testFolder("backup-linked-ancestor-");
     try {
       const { home, stateHome, env } = makeBackupTestFixture(root);
-      const outsideLaunchAgents = join(root, "outside-launch-agents");
-      mkdirSync(outsideLaunchAgents, { recursive: true });
-      const originalContent =
-        "<!-- custom plist under linked LaunchAgents -->\n";
-      const outsidePlistFile = join(
-        outsideLaunchAgents,
-        "com.nathanvale.herdr-gui-server.plist",
+      const outsideVscodeUser = join(root, "outside-vscode-user");
+      mkdirSync(outsideVscodeUser, { recursive: true });
+      const originalContent = '{"editor.tabSize": 4}\n';
+      const outsideSettingsFile = join(outsideVscodeUser, "settings.json");
+      writeFileSync(outsideSettingsFile, originalContent, { mode: 0o640 });
+      chmodSync(outsideSettingsFile, 0o640);
+      mkdirSync(join(home, "Library", "Application Support", "Code"), {
+        recursive: true,
+      });
+      symlinkSync(
+        outsideVscodeUser,
+        join(home, "Library", "Application Support", "Code", "User"),
       );
-      writeFileSync(outsidePlistFile, originalContent, { mode: 0o640 });
-      chmodSync(outsidePlistFile, 0o640);
-      mkdirSync(join(home, "Library"), { recursive: true });
-      symlinkSync(outsideLaunchAgents, join(home, "Library", "LaunchAgents"));
 
       const beforeHome = captureFingerprint(home);
       const beforeState = captureFingerprint(stateHome);
-      const beforeOutside = captureFingerprint(outsideLaunchAgents);
+      const beforeOutside = captureFingerprint(outsideVscodeUser);
 
       const planned = runSetupCli(
         ["plan", "--profile", "desktop", "--json"],
@@ -381,10 +382,10 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
         },
       });
 
-      expect(lstatSync(outsidePlistFile).isFile()).toBe(true);
-      expect(lstatSync(outsidePlistFile).isSymbolicLink()).toBe(false);
-      expect(readFileSync(outsidePlistFile, "utf8")).toBe(originalContent);
-      expect(lstatSync(outsidePlistFile).mode & 0o777).toBe(0o640);
+      expect(lstatSync(outsideSettingsFile).isFile()).toBe(true);
+      expect(lstatSync(outsideSettingsFile).isSymbolicLink()).toBe(false);
+      expect(readFileSync(outsideSettingsFile, "utf8")).toBe(originalContent);
+      expect(lstatSync(outsideSettingsFile).mode & 0o777).toBe(0o640);
       expect(
         listBackupRuns(
           join(home, ".local", "share", "my-agent-dojo", "setup", "backups"),
@@ -399,7 +400,7 @@ describe("backup path link safety and read-back confirmation (issue 15)", () => 
       expect(
         compareFingerprints(
           beforeOutside,
-          captureFingerprint(outsideLaunchAgents),
+          captureFingerprint(outsideVscodeUser),
         ).equal,
       ).toBe(true);
     } finally {

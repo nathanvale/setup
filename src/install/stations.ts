@@ -357,6 +357,36 @@ export function checkStations() {
     station(causes, {
       ...stationWords,
       commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED",
+      trigger:
+        "One or more setup-owned Codex hooks are absent, modified, or disabled in ~/.codex/config.toml.",
+      repairAction: "Open codex, run /hooks and review the setup hooks",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Open codex, run /hooks and review the setup hooks",
+        },
+      },
+      independentObservable: "setup.check:codex-hook-untrusted",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_TRUST_UNREADABLE",
+      trigger: "~/.codex/config.toml is unreadable, linked, or not valid TOML.",
+      repairAction:
+        "Repair or restore ~/.codex/config.toml so it is a readable regular TOML file, then run setup check again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Repair or restore ~/.codex/config.toml so it is a readable regular TOML file, then run setup check again.",
+        },
+      },
+      independentObservable: "setup.check:codex-hook-trust-unreadable",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
       causeCode: "DOMAIN_SETUP_CODEX_MARKETPLACE_INVALID",
       trigger:
         "config/codex-marketplaces.json is missing, unreadable, invalid JSON, or has invalid or duplicate entries.",

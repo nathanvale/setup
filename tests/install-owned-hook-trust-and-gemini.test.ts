@@ -28,6 +28,33 @@ const eventLabels: Readonly<Record<string, string>> = {
   Stop: "stop",
 };
 
+function findHookKeyInGroups(
+  groups: readonly unknown[],
+  hooksFilePath: string,
+  label: string,
+  command: string,
+): string | null {
+  let foundKey: string | null = null;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const group = groups[groupIndex];
+    if (typeof group !== "object" || group === null) continue;
+    const entries: unknown = Reflect.get(group, "hooks");
+    if (!Array.isArray(entries)) continue;
+    const entryList: readonly unknown[] = entries;
+    for (let hookIndex = 0; hookIndex < entryList.length; hookIndex += 1) {
+      const entry = entryList[hookIndex];
+      if (
+        typeof entry === "object" &&
+        entry !== null &&
+        Reflect.get(entry, "command") === command
+      ) {
+        foundKey = `${hooksFilePath}:${label}:${String(groupIndex)}:${String(hookIndex)}`;
+      }
+    }
+  }
+  return foundKey;
+}
+
 function computeCodexStateKeysFromDisk(
   hooksFilePath: string,
   commands: readonly { readonly event: string; readonly command: string }[],
@@ -37,39 +64,23 @@ function computeCodexStateKeysFromDisk(
   if (typeof hooksObj !== "object" || hooksObj === null) {
     throw new Error("Expected hooks object in hooks.json");
   }
-  const keys: string[] = [];
-  for (const target of commands) {
+  return commands.map((target) => {
     const groups: unknown = Reflect.get(hooksObj, target.event);
-    if (!Array.isArray(groups)) {
+    const label = eventLabels[target.event];
+    if (!Array.isArray(groups) || label === undefined) {
       throw new Error(`Missing event ${target.event} in hooks.json`);
     }
-    const label = eventLabels[target.event];
-    if (label === undefined) {
-      throw new Error(`Unknown event label for ${target.event}`);
-    }
-    let foundKey: string | null = null;
-    for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
-      const group: unknown = groups[groupIndex];
-      if (typeof group !== "object" || group === null) continue;
-      const entries: unknown = Reflect.get(group, "hooks");
-      if (!Array.isArray(entries)) continue;
-      for (let hookIndex = 0; hookIndex < entries.length; hookIndex += 1) {
-        const entry: unknown = entries[hookIndex];
-        if (
-          typeof entry === "object" &&
-          entry !== null &&
-          Reflect.get(entry, "command") === target.command
-        ) {
-          foundKey = `${hooksFilePath}:${label}:${String(groupIndex)}:${String(hookIndex)}`;
-        }
-      }
-    }
+    const foundKey = findHookKeyInGroups(
+      groups,
+      hooksFilePath,
+      label,
+      target.command,
+    );
     if (foundKey === null) {
       throw new Error(`Hook not found: ${target.event} ${target.command}`);
     }
-    keys.push(foundKey);
-  }
-  return keys;
+    return foundKey;
+  });
 }
 
 const trackedSetupCodexHooks = [

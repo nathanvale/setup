@@ -13,6 +13,14 @@
           ]
         }
       ]
+    },
+    "/disk-hygiene": {
+      "SessionStart": [
+        {
+          "type": "command",
+          "command": "bash \"$HOME/code/setup/bin/system/disk_hygiene.sh\" --hook"
+        }
+      ]
     }
   },
   "hooks": []

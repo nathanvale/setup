@@ -198,28 +198,166 @@ function hasCompatibleHooksShape(doc: object, hook: OwnedHookSpec): boolean {
   return groups === undefined || Array.isArray(groups);
 }
 
-function filterGroupHooks(
-  group: object,
-  entries: unknown[],
+type HookOccurrence = {
+  readonly groupIndex: number;
+  readonly hookIndex: number | null;
+};
+
+function isCommandEntryMatch(entry: unknown, command: string): boolean {
+  return (
+    typeof entry === "object" &&
+    entry !== null &&
+    !Array.isArray(entry) &&
+    Reflect.get(entry, "command") === command
+  );
+}
+
+function collectGroupOccurrences(
+  group: unknown,
+  groupIndex: number,
   command: string,
-  state: { kept: boolean },
-): object | null {
-  const filtered = entries.filter((entry) => {
+  matcher: string | undefined,
+): readonly HookOccurrence[] {
+  if (
+    typeof group !== "object" ||
+    group === null ||
+    Array.isArray(group) ||
+    !groupMatchesMatcher(group, matcher)
+  ) {
+    return [];
+  }
+  const entries: unknown = Reflect.get(group, "hooks");
+  if (!Array.isArray(entries)) {
+    return Reflect.get(group, "command") === command
+      ? [{ groupIndex, hookIndex: null }]
+      : [];
+  }
+  const found: HookOccurrence[] = [];
+  for (let hookIndex = 0; hookIndex < entries.length; hookIndex += 1) {
+    if (isCommandEntryMatch(entries[hookIndex], command)) {
+      found.push({ groupIndex, hookIndex });
+    }
+  }
+  return found;
+}
+
+function findHookOccurrences(
+  groups: readonly unknown[],
+  command: string,
+  matcher: string | undefined,
+): readonly HookOccurrence[] {
+  const occurrences: HookOccurrence[] = [];
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    occurrences.push(
+      ...collectGroupOccurrences(
+        groups[groupIndex],
+        groupIndex,
+        command,
+        matcher,
+      ),
+    );
+  }
+  return occurrences;
+}
+
+function dedupeNestedGroup(
+  group: object,
+  entries: readonly unknown[],
+  groupIndex: number,
+  newGroupIndex: number,
+  command: string,
+  keep: HookOccurrence,
+): { readonly keptGroup: object | null; readonly shiftedOtherCount: number } {
+  const keptEntries: unknown[] = [];
+  let shiftedOtherCount = 0;
+  for (let hookIndex = 0; hookIndex < entries.length; hookIndex += 1) {
+    const entry = entries[hookIndex];
+    const isMatch = isCommandEntryMatch(entry, command);
     if (
-      typeof entry !== "object" ||
-      entry === null ||
-      Array.isArray(entry) ||
-      Reflect.get(entry, "command") !== command
+      isMatch &&
+      !(keep.groupIndex === groupIndex && keep.hookIndex === hookIndex)
     ) {
-      return true;
+      continue;
     }
-    if (!state.kept) {
-      state.kept = true;
-      return true;
+    if (
+      !isMatch &&
+      (newGroupIndex !== groupIndex || keptEntries.length !== hookIndex)
+    ) {
+      shiftedOtherCount += 1;
     }
-    return false;
-  });
-  return filtered.length > 0 ? { ...group, hooks: filtered } : null;
+    keptEntries.push(entry);
+  }
+  return {
+    keptGroup: keptEntries.length > 0 ? { ...group, hooks: keptEntries } : null,
+    shiftedOtherCount,
+  };
+}
+
+function dedupeSingleGroup(
+  group: unknown,
+  groupIndex: number,
+  newGroupIndex: number,
+  command: string,
+  matcher: string | undefined,
+  keep: HookOccurrence,
+): {
+  readonly keptGroup: unknown;
+  readonly keepSlot: boolean;
+  readonly shiftedOtherCount: number;
+} {
+  const shifted = newGroupIndex !== groupIndex ? 1 : 0;
+  if (
+    typeof group !== "object" ||
+    group === null ||
+    Array.isArray(group) ||
+    !groupMatchesMatcher(group, matcher)
+  ) {
+    return { keptGroup: group, keepSlot: true, shiftedOtherCount: shifted };
+  }
+  const entries: unknown = Reflect.get(group, "hooks");
+  if (Array.isArray(entries)) {
+    const deduped = dedupeNestedGroup(
+      group,
+      entries,
+      groupIndex,
+      newGroupIndex,
+      command,
+      keep,
+    );
+    return {
+      keptGroup: deduped.keptGroup,
+      keepSlot: deduped.keptGroup !== null,
+      shiftedOtherCount: deduped.shiftedOtherCount,
+    };
+  }
+  if (Reflect.get(group, "command") === command) {
+    const keepThis = keep.groupIndex === groupIndex && keep.hookIndex === null;
+    return { keptGroup: group, keepSlot: keepThis, shiftedOtherCount: 0 };
+  }
+  return { keptGroup: group, keepSlot: true, shiftedOtherCount: shifted };
+}
+
+function applyDeduplicationKeeping(
+  groups: readonly unknown[],
+  command: string,
+  matcher: string | undefined,
+  keep: HookOccurrence,
+): { readonly result: unknown[]; readonly shiftedOtherCount: number } {
+  const result: unknown[] = [];
+  let shiftedOtherCount = 0;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex += 1) {
+    const step = dedupeSingleGroup(
+      groups[groupIndex],
+      groupIndex,
+      result.length,
+      command,
+      matcher,
+      keep,
+    );
+    shiftedOtherCount += step.shiftedOtherCount;
+    if (step.keepSlot) result.push(step.keptGroup);
+  }
+  return { result, shiftedOtherCount };
 }
 
 function deduplicateHookEntries(
@@ -227,34 +365,22 @@ function deduplicateHookEntries(
   command: string,
   matcher: string | undefined,
 ): unknown[] {
-  const state = { kept: false };
-  const result: unknown[] = [];
-  for (const group of groups) {
-    if (
-      typeof group !== "object" ||
-      group === null ||
-      Array.isArray(group) ||
-      !groupMatchesMatcher(group, matcher)
-    ) {
-      result.push(group);
-      continue;
+  const occurrences = findHookOccurrences(groups, command, matcher);
+  const [first, ...rest] = occurrences;
+  if (first === undefined || rest.length === 0) return groups;
+  let best = applyDeduplicationKeeping(groups, command, matcher, first);
+  for (const occurrence of rest) {
+    const candidate = applyDeduplicationKeeping(
+      groups,
+      command,
+      matcher,
+      occurrence,
+    );
+    if (candidate.shiftedOtherCount < best.shiftedOtherCount) {
+      best = candidate;
     }
-    const entries: unknown = Reflect.get(group, "hooks");
-    if (Array.isArray(entries)) {
-      const updated = filterGroupHooks(group, entries, command, state);
-      if (updated !== null) result.push(updated);
-      continue;
-    }
-    if (Reflect.get(group, "command") === command) {
-      if (!state.kept) {
-        state.kept = true;
-        result.push(group);
-      }
-      continue;
-    }
-    result.push(group);
   }
-  return result;
+  return best.result;
 }
 
 function applyOwnedHook(doc: object, hook: OwnedHookSpec): boolean {

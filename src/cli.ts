@@ -13,12 +13,14 @@ const stateBase =
     ? xdgStateHome
     : join(home, ".local", "state");
 const xdgDataHome = process.env.XDG_DATA_HOME;
+const codexHome = process.env.CODEX_HOME;
 
 const { contract, setup } = setupCli({
   repoRoot: join(import.meta.dir, ".."),
   home,
   stateRoot: join(stateBase, "setup"),
   ...(xdgDataHome === undefined ? {} : { xdgDataHome }),
+  ...(codexHome === undefined ? {} : { codexHome }),
   platform: process.platform,
 });
 

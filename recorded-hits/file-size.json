@@ -22,7 +22,7 @@
   "bin/README.md": {
     "lifetime": "temporary",
     "reason": "over the limit before the template upgrade to 499548a",
-    "tokens": 8075
+    "tokens": 8027
   },
   "bin/dotfiles/toolchain": {
     "lifetime": "temporary",
@@ -52,7 +52,7 @@
   "bin/test/disk-hygiene-test.sh": {
     "lifetime": "temporary",
     "reason": "over the limit before the template upgrade to 499548a",
-    "tokens": 8232
+    "tokens": 8119
   },
   "bin/test/fallow-gate-test.sh": {
     "lifetime": "temporary",

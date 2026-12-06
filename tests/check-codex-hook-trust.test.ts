@@ -1,7 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { createHash } from "node:crypto";
 import {
-  cpSync,
   mkdirSync,
   readFileSync,
   rmSync,
@@ -11,10 +9,20 @@ import {
 import { join } from "node:path";
 import { runInProcess } from "agent-cli-kernel";
 import { setupCli } from "../src/commands.ts";
+import {
+  buildConfigToml,
+  canonicalVectorCommand,
+  canonicalVectorExpectedHash,
+  createCanonicalVectorFixtureRepo,
+  expectedRepairText,
+  expectedSetupHookEntries,
+  hookTrustClassCases,
+  malformedHookFieldCases,
+  replaceSessionStartHookEntry,
+} from "./support/codex-hook-trust-fixture.ts";
 import { runSetupCli } from "./support/install-fixture.ts";
 import {
   makeOwnedKeyFixtureEnv,
-  ownedCodexFallowGateCommand,
   ownedDiskHygieneCommand,
   readJsonObject,
   runWithoutMutation,
@@ -22,149 +30,6 @@ import {
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
-const ownedGitSafetyCommand =
-  'CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
-const expectedRepairText = "Open codex, run /hooks and review the setup hooks";
-const canonicalVectorCommand =
-  'bash "$HOME/.codex/herdr-agent-state.sh" session';
-const canonicalVectorExpectedHash =
-  "sha256:341f095eb06db5b52fa3c919f6e3ba2ada4c63883b73a18707a760623a7fc589";
-
-type HookStateMode = "trusted" | "absent" | "stale-hash" | "disabled";
-
-function independentSha256(canonicalJson: string): string {
-  return `sha256:${createHash("sha256").update(canonicalJson, "utf8").digest("hex")}`;
-}
-
-function expectedCanonicalHashForSetupHook(spec: {
-  readonly eventLabel: string;
-  readonly matcher?: string;
-  readonly command: string;
-  readonly timeout?: number;
-}): string {
-  const handler = {
-    async: false,
-    command: spec.command,
-    timeout: spec.timeout ?? 600,
-    type: "command",
-  };
-  const payload =
-    spec.matcher !== undefined
-      ? {
-          event_name: spec.eventLabel,
-          hooks: [handler],
-          matcher: spec.matcher,
-        }
-      : {
-          event_name: spec.eventLabel,
-          hooks: [handler],
-        };
-  return independentSha256(JSON.stringify(payload));
-}
-
-function expectedSetupHookEntries(home: string) {
-  const hooksFile = join(home, ".codex", "hooks.json");
-  return [
-    {
-      event: "SessionStart",
-      eventLabel: "session_start",
-      command: ownedDiskHygieneCommand,
-      key: `${hooksFile}:session_start:0:0`,
-      hash: expectedCanonicalHashForSetupHook({
-        eventLabel: "session_start",
-        command: ownedDiskHygieneCommand,
-      }),
-    },
-    {
-      event: "PreToolUse",
-      eventLabel: "pre_tool_use",
-      matcher: "Bash",
-      command: ownedGitSafetyCommand,
-      key: `${hooksFile}:pre_tool_use:0:0`,
-      hash: expectedCanonicalHashForSetupHook({
-        eventLabel: "pre_tool_use",
-        matcher: "Bash",
-        command: ownedGitSafetyCommand,
-      }),
-    },
-    {
-      event: "PreToolUse",
-      eventLabel: "pre_tool_use",
-      matcher: "Bash",
-      command: ownedCodexFallowGateCommand,
-      key: `${hooksFile}:pre_tool_use:1:0`,
-      hash: expectedCanonicalHashForSetupHook({
-        eventLabel: "pre_tool_use",
-        matcher: "Bash",
-        command: ownedCodexFallowGateCommand,
-      }),
-    },
-  ] as const;
-}
-
-function buildConfigToml(
-  home: string,
-  modes: readonly [HookStateMode, HookStateMode, HookStateMode],
-): string {
-  const entries = expectedSetupHookEntries(home);
-  const blocks: string[] = [];
-  for (let index = 0; index < entries.length; index += 1) {
-    const entry = entries[index];
-    const mode = modes[index];
-    if (entry === undefined || mode === undefined || mode === "absent") {
-      continue;
-    }
-    const hash =
-      mode === "stale-hash"
-        ? "sha256:0000000000000000000000000000000000000000000000000000000000000000"
-        : entry.hash;
-    const enabled = mode === "disabled" ? "false" : "true";
-    blocks.push(
-      `[hooks.state.${JSON.stringify(entry.key)}]\ntrusted_hash = ${JSON.stringify(hash)}\nenabled = ${enabled}\n`,
-    );
-  }
-  return blocks.length === 0 ? 'model = "gpt-5"\n' : blocks.join("\n");
-}
-
-function createCanonicalVectorFixtureRepo(root: string): string {
-  const fixtureRepo = join(root, "fixture-repo");
-  mkdirSync(join(fixtureRepo, "config", "brew"), { recursive: true });
-  mkdirSync(join(fixtureRepo, "config", "mise"), { recursive: true });
-  mkdirSync(join(fixtureRepo, "owned-key"), { recursive: true });
-  const writeJson = (rel: string, value: unknown) =>
-    writeFileSync(join(fixtureRepo, rel), JSON.stringify(value));
-  writeJson("config/links.json", { version: 1, links: [] });
-  writeJson("config/seeds.json", { version: 1, seeds: [] });
-  writeJson("config/codex-marketplaces.json", { version: 1, marketplaces: [] });
-  writeFileSync(join(fixtureRepo, "config", "brew", "Brewfile"), "\n");
-  cpSync(
-    join(repoRoot, "config", "mise", "source.toml"),
-    join(fixtureRepo, "config", "mise", "source.toml"),
-  );
-  cpSync(join(repoRoot, "pointer"), join(fixtureRepo, "pointer"), {
-    recursive: true,
-  });
-  writeJson("owned-key/claude-settings.json", {
-    file: "~/.claude/settings.json",
-    keys: {},
-    hooks: [],
-  });
-  writeJson("owned-key/codex-hooks.json", {
-    file: "~/.codex/hooks.json",
-    keys: {},
-    hooks: [
-      { event: "SessionStart", command: canonicalVectorCommand, replaces: [] },
-    ],
-  });
-  writeJson("owned-key/gemini-hooks.json", {
-    file: "~/.gemini/config/hooks.json",
-    keys: {},
-    hooks: [],
-  });
-  return fixtureRepo;
-}
 
 describe("Codex hook trust check (AC-5)", () => {
   test("reports absent, stale trusted_hash, and enabled = false as Untrusted with /hooks repair, while trusted hooks report clean", () => {
@@ -370,27 +235,7 @@ describe("Codex hook trust check (AC-5)", () => {
     }
   });
 
-  const classCases: readonly {
-    readonly label: string;
-    readonly modes: readonly [HookStateMode, HookStateMode, HookStateMode];
-  }[] = [
-    { label: "all absent", modes: ["absent", "absent", "absent"] },
-    { label: "all trusted", modes: ["trusted", "trusted", "trusted"] },
-    {
-      label: "single disabled among trusted",
-      modes: ["trusted", "disabled", "trusted"],
-    },
-    {
-      label: "single stale hash among trusted",
-      modes: ["trusted", "trusted", "stale-hash"],
-    },
-    {
-      label: "mixed absent and trusted",
-      modes: ["absent", "trusted", "trusted"],
-    },
-  ];
-
-  for (const testCase of classCases) {
+  for (const testCase of hookTrustClassCases) {
     test(`class property: ${testCase.label} classifies every setup hook without mutating config.toml`, () => {
       const root = testFolder("setup-73-class-");
       try {
@@ -491,6 +336,153 @@ describe("Codex hook trust check (AC-5)", () => {
         expect(message).toContain("Repair:");
         const hooksDoc = readJsonObject(join(home, ".codex", "hooks.json"));
         expect(Object.hasOwn(hooksDoc, "hooks")).toBe(true);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  test("ignores CODEX_HOME and still reads hook trust from ~/.codex where install writes", () => {
+    const root = testFolder("setup-73-codex-home-");
+    try {
+      const { home, stateHome, env } = makeOwnedKeyFixtureEnv(root);
+      const otherCodexHome = join(root, "other-codex-home");
+      mkdirSync(otherCodexHome, { recursive: true });
+      expect(
+        runSetupCli(["install", "--profile", "desktop", "--json"], env)
+          .exitCode,
+      ).toBe(0);
+      const configPath = join(home, ".codex", "config.toml");
+      writeFileSync(
+        configPath,
+        buildConfigToml(home, ["absent", "trusted", "trusted"]),
+      );
+      const envWithCodexHome = { ...env, CODEX_HOME: otherCodexHome };
+      const untrusted = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        envWithCodexHome,
+      );
+      const entries = expectedSetupHookEntries(home);
+      expect(untrusted.exitCode).toBe(3);
+      expect(untrusted.parsed).toMatchObject({
+        result: {
+          causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED",
+          data: {
+            ok: false,
+            codexHookTrust: [
+              { key: entries[0].key, status: "untrusted", reason: "absent" },
+              { key: entries[1].key, status: "trusted", reason: null },
+              { key: entries[2].key, status: "trusted", reason: null },
+            ],
+          },
+        },
+      });
+      writeFileSync(
+        configPath,
+        buildConfigToml(home, ["trusted", "trusted", "trusted"]),
+      );
+      const trusted = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        envWithCodexHome,
+      );
+      expect(trusted.exitCode).toBe(0);
+      expect(trusted.parsed).toMatchObject({
+        result: { causeCode: "SUCCESS_UNCHANGED", data: { ok: true } },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("applies Codex defaults when optional hook fields are absent", () => {
+    const root = testFolder("setup-73-absent-fields-");
+    try {
+      const { home, stateHome, env } = makeOwnedKeyFixtureEnv(root);
+      expect(
+        runSetupCli(["install", "--profile", "desktop", "--json"], env)
+          .exitCode,
+      ).toBe(0);
+      replaceSessionStartHookEntry(home, { command: ownedDiskHygieneCommand });
+      writeFileSync(
+        join(home, ".codex", "config.toml"),
+        buildConfigToml(home, ["trusted", "trusted", "trusted"]),
+      );
+      const checked = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(checked.exitCode).toBe(0);
+      expect(checked.parsed).toMatchObject({
+        result: {
+          causeCode: "SUCCESS_UNCHANGED",
+          data: {
+            ok: true,
+            codexHookTrust: [
+              { status: "trusted", reason: null },
+              { status: "trusted", reason: null },
+              { status: "trusted", reason: null },
+            ],
+          },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test.each(malformedHookFieldCases)(
+    "reports Untrusted with malformed reason when hook field has $label",
+    ({ field, value }) => {
+      const root = testFolder("setup-73-malformed-field-");
+      try {
+        const { home, stateHome, env } = makeOwnedKeyFixtureEnv(root);
+        expect(
+          runSetupCli(["install", "--profile", "desktop", "--json"], env)
+            .exitCode,
+        ).toBe(0);
+        replaceSessionStartHookEntry(home, {
+          type: "command",
+          command: ownedDiskHygieneCommand,
+          [field]: value,
+        });
+        writeFileSync(
+          join(home, ".codex", "config.toml"),
+          buildConfigToml(home, ["trusted", "trusted", "trusted"]),
+        );
+        const checked = runWithoutMutation(
+          ["check", "--profile", "desktop", "--json"],
+          home,
+          stateHome,
+          env,
+        );
+        const entries = expectedSetupHookEntries(home);
+        expect(checked.exitCode).toBe(3);
+        expect(checked.parsed).toMatchObject({
+          result: {
+            causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED",
+            data: {
+              ok: false,
+              codexHookTrust: [
+                {
+                  event: "SessionStart",
+                  command: ownedDiskHygieneCommand,
+                  key: entries[0].key,
+                  expectedHash: null,
+                  status: "untrusted",
+                  reason: "malformed",
+                },
+                { status: "trusted", reason: null },
+                { status: "trusted", reason: null },
+              ],
+            },
+          },
+        });
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

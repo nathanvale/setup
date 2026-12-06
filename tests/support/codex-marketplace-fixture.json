@@ -1,0 +1,96 @@
+{
+  "marketplaces": [
+    {
+      "name": "openai-primary-runtime",
+      "root": "/Users/example/.cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime",
+      "marketplaceSource": {
+        "sourceType": "local",
+        "source": "/Users/example/.cache/codex-runtimes/codex-primary-runtime/plugins/openai-primary-runtime"
+      }
+    },
+    {
+      "name": "openai-bundled",
+      "root": "/Users/example/.codex/.tmp/bundled-marketplaces/openai-bundled",
+      "marketplaceSource": {
+        "sourceType": "local",
+        "source": "/Users/example/.codex/.tmp/bundled-marketplaces/openai-bundled"
+      }
+    },
+    {
+      "name": "cursor-plugins",
+      "root": "/Users/example/.codex/.tmp/marketplaces/cursor-plugins",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "https://github.com/cursor/plugins.git"
+      }
+    },
+    {
+      "name": "mattpocock",
+      "root": "/Users/example/.codex/.tmp/marketplaces/mattpocock",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "https://github.com/mattpocock/skills.git"
+      }
+    },
+    {
+      "name": "monash-plugins",
+      "root": "/Users/example/.codex/.tmp/marketplaces/monash-plugins",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "git@github.com:nathanvale/monash-plugins.git"
+      }
+    },
+    {
+      "name": "nathanvale",
+      "root": "/Users/example/.codex/.tmp/marketplaces/nathanvale",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "git@github.com:nathanvale/skills.git"
+      }
+    },
+    {
+      "name": "nathanvale-private",
+      "root": "/Users/example/.codex/.tmp/marketplaces/nathanvale-private",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "git@github.com:nathanvale/skills-private.git"
+      }
+    },
+    {
+      "name": "nathanvale-vendored",
+      "root": "/Users/example/.codex/.tmp/marketplaces/nathanvale-vendored",
+      "marketplaceSource": {
+        "sourceType": "git",
+        "source": "git@github.com:nathanvale/skills-vendored.git"
+      }
+    },
+    {
+      "name": "openai-curated",
+      "root": "/Users/example/.codex/.tmp/plugins"
+    },
+    {
+      "name": "linear-pinned",
+      "root": "/Users/example/.local/share/claude-plugin-packages/linear/73c8cf3ea7e2/marketplace",
+      "marketplaceSource": {
+        "sourceType": "local",
+        "source": "/Users/example/.local/share/claude-plugin-packages/linear/73c8cf3ea7e2/marketplace"
+      }
+    },
+    {
+      "name": "pstack-codex-compat",
+      "root": "/Users/example/.local/state/codex/plugin-compat/pstack/0.15.48-codex.1/marketplace",
+      "marketplaceSource": {
+        "sourceType": "local",
+        "source": "/Users/example/.local/state/codex/plugin-compat/pstack/0.15.48-codex.1/marketplace"
+      }
+    },
+    {
+      "name": "personal",
+      "root": "/Users/example/code/dotfiles/config/agents/plugins",
+      "marketplaceSource": {
+        "sourceType": "local",
+        "source": "/Users/example/code/dotfiles/config/agents/plugins"
+      }
+    }
+  ]
+}

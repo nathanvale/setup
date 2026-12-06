@@ -1,0 +1,176 @@
+import { statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
+import {
+	detectHarnessFromRawText,
+	detectHarnessFromValue,
+	formatDenyJson,
+	type HookHarness,
+	type HookIo,
+	parseHookInput,
+} from '../hook-payload'
+import { checkDeleteCommand, findMktempDirHosts } from './delete-command'
+import {
+	appendSessionLedgerEntries,
+	type LedgerEntry,
+	readSessionLedger,
+	resolveSessionsDir,
+	toSessionSlug,
+} from './session-ledger'
+import {
+	collectTempRoots,
+	isStrictlyInTempRoot,
+	resolveLocalCanonicalPath,
+	resolveRemoteCanonicalPath,
+} from './temp-root'
+
+const REPAIR_LINE =
+	'Repair: Delete the exact path mktemp -d printed for this session, or create and delete in one command with D=$(mktemp -d -t <prefix>.XXXXXX) && ... && rm -rf "$D".'
+
+export interface DeleteSafetyRuntimeDeps {
+	readonly readStdin?: () => Promise<string>
+	readonly writeStdout?: (text: string) => void
+	readonly writeStderr?: (text: string) => void
+	readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+function emitRefusal(
+	cause: string,
+	harness: HookHarness,
+	io: HookIo,
+): number {
+	const message = `${cause}\n${REPAIR_LINE}`
+	io.writeStderr(`${message}\n`)
+	io.writeStdout(`${formatDenyJson(message, harness)}\n`)
+	return harness === 'antigravity' ? 0 : 2
+}
+
+function isExistingDirectory(pathValue: string): boolean {
+	try {
+		return statSync(pathValue).isDirectory()
+	} catch {
+		return false
+	}
+}
+
+function recordPostToolUse(params: {
+	readonly command: string
+	readonly sessionId: string | undefined
+	readonly toolResponseStdout: string | undefined
+	readonly env: Readonly<Record<string, string | undefined>>
+}): void {
+	const slug = toSessionSlug(params.sessionId)
+	if (slug === null) return
+	if (typeof params.toolResponseStdout !== 'string') return
+	const hosts = findMktempDirHosts(params.command)
+	if (hosts.length === 0) return
+
+	const tempRoots = collectTempRoots(params.env)
+	const entries: LedgerEntry[] = []
+	for (const rawLine of params.toolResponseStdout.split('\n')) {
+		const candidate = rawLine.trim()
+		if (candidate.length === 0 || !isAbsolute(candidate)) continue
+		for (const host of hosts) {
+			if (host === 'local') {
+				if (!isExistingDirectory(candidate)) continue
+				const canonical = resolveLocalCanonicalPath(candidate)
+				if (!isStrictlyInTempRoot(canonical, tempRoots)) continue
+				entries.push({ host, path: canonical })
+			} else {
+				const canonical = resolveRemoteCanonicalPath(candidate)
+				if (!isStrictlyInTempRoot(canonical, tempRoots)) continue
+				entries.push({ host, path: canonical })
+			}
+		}
+	}
+
+	if (entries.length === 0) return
+	appendSessionLedgerEntries(resolveSessionsDir(params.env), slug, entries)
+}
+
+export async function runDeleteSafetyHook(
+	deps: DeleteSafetyRuntimeDeps = {},
+): Promise<number> {
+	const readStdin = deps.readStdin ?? (() => Bun.stdin.text())
+	const io: HookIo = {
+		writeStdout: deps.writeStdout ?? ((text) => process.stdout.write(text)),
+		writeStderr: deps.writeStderr ?? ((text) => process.stderr.write(text)),
+	}
+	const env = deps.env ?? process.env
+	let harness: HookHarness = 'claude-or-codex'
+
+	try {
+		const rawText = await readStdin()
+		harness = detectHarnessFromRawText(rawText)
+
+		let raw: unknown
+		try {
+			raw = JSON.parse(rawText)
+		} catch {
+			return emitRefusal(
+				'Refused malformed hook payload: delete-safety fails closed.',
+				harness,
+				io,
+			)
+		}
+
+		harness = detectHarnessFromValue(raw)
+		const input = parseHookInput(raw)
+		if (input === null) {
+			return emitRefusal(
+				'Refused malformed hook payload: delete-safety fails closed.',
+				harness,
+				io,
+			)
+		}
+		harness = input.harness
+
+		if (input.kind !== 'shell' || typeof input.command !== 'string') {
+			return 0
+		}
+
+		if (input.eventName === 'PostToolUse') {
+			recordPostToolUse({
+				command: input.command,
+				sessionId: input.sessionId,
+				toolResponseStdout: input.toolResponseStdout,
+				env,
+			})
+			return 0
+		}
+
+		if (
+			input.eventName !== undefined &&
+			input.eventName !== 'PreToolUse'
+		) {
+			return 0
+		}
+
+		const slug = toSessionSlug(input.sessionId)
+		const recordedEntries =
+			slug === null
+				? []
+				: readSessionLedger(resolveSessionsDir(env), slug)
+
+		const verdict = checkDeleteCommand({
+			command: input.command,
+			cwd: input.cwd ?? null,
+			env,
+			recordedEntries,
+		})
+		if (verdict.decision === 'refuse') {
+			return emitRefusal(verdict.cause, harness, io)
+		}
+		return 0
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error)
+		return emitRefusal(
+			`Refused due to delete-safety internal error (${detail}).`,
+			harness,
+			io,
+		)
+	}
+}
+
+if (import.meta.main) {
+	process.exitCode = await runDeleteSafetyHook()
+}

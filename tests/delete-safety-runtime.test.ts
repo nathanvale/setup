@@ -297,10 +297,9 @@ describe("delete-safety positive controls and macOS link resolution", () => {
     const sandbox = createSandbox(tempDirs);
     const validDir = join(sandbox.tmpDir, "codex-dir");
     const regularFile = join(sandbox.tmpDir, "codex-file.txt");
-    const outsideDir = join(sandbox.root, "outside-dir");
+    const outsideDir = process.cwd();
     mkdirSync(validDir, { recursive: true });
     writeFileSync(regularFile, "not a directory\n");
-    mkdirSync(outsideDir, { recursive: true });
 
     expectAllowed(
       runDeleteSafety({
@@ -378,6 +377,17 @@ describe("delete-safety positive controls and macOS link resolution", () => {
 
     const macAliasDir = join(systemTmpRoot, "mac-alias-dir");
     const macPrivateAliasDir = join(macPrivateTmpRoot, "mac-alias-dir");
+    expectClaudeOrCodexDeny(
+      runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(
+          `ssh mac-mini 'rm -rf ${macPrivateAliasDir}'`,
+          sandbox.workspaceCwd,
+          "mac-sess",
+        ),
+      }),
+      "did not record",
+    );
     expectAllowed(
       runDeleteSafety({
         sandbox,

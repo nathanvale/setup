@@ -2,6 +2,12 @@ import type { commonCauses } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
 import { causes, handoffGuidance, stationWords } from "../shared/causes.ts";
 import { codexMarketplaceGateRepair } from "../shared/codex-marketplaces.ts";
+import {
+  instructionOverrideRepair,
+  piSettingsRepair,
+  piSkillPathRepair,
+  piSkillPathResolveRepair,
+} from "../shared/instruction-overrides.ts";
 import { formatSupersededToolsNextText } from "./steps.ts";
 
 const unresolvedRepair =
@@ -369,6 +375,66 @@ export function checkStations() {
         },
       },
       independentObservable: "setup.check:codex-marketplace-unreadable",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE",
+      trigger:
+        "An AGENTS.override.md file is present in the Codex home or ~/.pi/agent, shadowing setup's instruction pointer.",
+      repairAction: instructionOverrideRepair,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: instructionOverrideRepair,
+        },
+      },
+      independentObservable: "setup.check:instruction-override",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH",
+      trigger:
+        "One or more Pi settings.json skills entries resolve inside ~/code/dotfiles/.",
+      repairAction: piSkillPathRepair,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: piSkillPathRepair,
+        },
+      },
+      independentObservable: "setup.check:pi-skill-path",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE",
+      trigger:
+        "One or more Pi settings.json skills entries could not be resolved (such as a symlink loop or permission error).",
+      repairAction: piSkillPathResolveRepair,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: piSkillPathResolveRepair,
+        },
+      },
+      independentObservable: "setup.check:pi-skill-path-unresolvable",
+    }),
+    station(causes, {
+      ...stationWords,
+      commandIdentity: "setup.check",
+      causeCode: "DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE",
+      trigger:
+        "~/.pi/agent/settings.json is unreadable, invalid JSON, not a JSON object, or has a non-string[] skills field.",
+      repairAction: piSettingsRepair,
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: piSettingsRepair,
+        },
+      },
+      independentObservable: "setup.check:pi-settings-unreadable",
     }),
     station(causes, {
       ...stationWords,

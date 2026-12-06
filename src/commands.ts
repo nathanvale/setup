@@ -75,6 +75,7 @@ type SetupCliOptions = {
   readonly home: string;
   readonly stateRoot: string;
   readonly xdgDataHome?: string;
+  readonly codexHome?: string;
   readonly platform: string;
   readonly onMigrationApplyProgress?: ApplyProgressHook;
   readonly onMigrationRevertProgress?: RevertProgressHook;
@@ -215,6 +216,9 @@ export function setupCli(options: SetupCliOptions) {
     repoRoot: options.repoRoot,
     home: options.home,
     ...xdgDataHomeOption,
+    ...(options.codexHome === undefined
+      ? {}
+      : { codexHome: options.codexHome }),
     platform: options.platform,
     validatePath,
   });

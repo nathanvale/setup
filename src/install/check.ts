@@ -1,37 +1,26 @@
 import type { commonCauses, ProgramsCapability } from "agent-cli-kernel";
 import { command } from "agent-cli-kernel";
-import {
-  type AgentCliCheckResult,
-  inspectAgentClis,
-} from "../shared/agent-cli-check.ts";
-import { resolveMiseHostDirs, withMiseScratchEnv } from "../shared/mise-env.ts";
-import {
-  type AppRepoCheckResult,
-  inspectAppRepos,
-} from "../shared/app-repos.ts";
+import { inspectAgentClis } from "../shared/agent-cli-check.ts";
+import { inspectAppRepos } from "../shared/app-repos.ts";
 import { nothingChanged } from "../shared/causes.ts";
 import {
-  type CodexMarketplaceCheckResult,
-  codexMarketplacesCheckOk,
   formatCodexMarketplaceManifestError,
-  formatCodexMarketplacesGateMessage,
   formatCodexMarketplacesInspectFailure,
-  formatCodexMarketplacesSourceDriftRepair,
-  formatDriftedCodexMarketplaces,
   inspectCodexMarketplaces,
   loadCodexMarketplaceSpecs,
 } from "../shared/codex-marketplaces.ts";
 import { inspectProfileState, loadProfilePlan } from "../shared/filesystem.ts";
+import {
+  formatPiSettingsInspectFailure,
+  inspectInstructionOverrides,
+  inspectPiSkillPaths,
+} from "../shared/instruction-overrides.ts";
+import { resolveMiseHostDirs, withMiseScratchEnv } from "../shared/mise-env.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
-import type {
-  CheckItemResult,
-  OwnedKeyCheckResult,
-  PointerCheckResult,
-  Profile,
-  SeedCheckResult,
-} from "./rules.ts";
+import { evaluateCheckOutcome } from "./check-result.ts";
+import type { Profile } from "./rules.ts";
 import { profileOption } from "./rules.ts";
 import { checkStations } from "./stations.ts";
 import { inspectProfileItems } from "./steps.ts";
@@ -40,6 +29,7 @@ type CheckCommandOptions = {
   readonly repoRoot: string;
   readonly home: string;
   readonly xdgDataHome?: string;
+  readonly codexHome?: string;
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
@@ -158,87 +148,6 @@ async function checkRepoMise(params: {
   );
 }
 
-function formatCheckDriftMessage(params: {
-  readonly profile: Profile;
-  readonly items: readonly CheckItemResult[];
-  readonly seeds: readonly SeedCheckResult[];
-  readonly pointers: readonly PointerCheckResult[];
-  readonly ownedKeys: readonly OwnedKeyCheckResult[];
-  readonly agentClis: readonly AgentCliCheckResult[];
-  readonly appRepos: readonly AppRepoCheckResult[];
-  readonly codexMarketplaces: readonly CodexMarketplaceCheckResult[];
-}): string {
-  const driftedLinks = params.items.filter(
-    (item) => item.status !== "in-place",
-  );
-  const driftedSeeds = params.seeds.filter((item) => item.status !== "present");
-  const driftedPointers = params.pointers.filter(
-    (item) => item.status !== "in-place",
-  );
-  const driftedOwned = params.ownedKeys.filter(
-    (item) => item.status !== "in-place",
-  );
-  const driftedAgentClis = params.agentClis.filter(
-    (item) => item.status !== "in-place",
-  );
-  const missingPointerTargets = Array.from(
-    new Set(driftedPointers.flatMap((item) => item.missingTargets ?? [])),
-  );
-  const missingTargetsSuffix =
-    missingPointerTargets.length === 0
-      ? ""
-      : ` Missing pointer target(s): ${missingPointerTargets.join(", ")}.`;
-  const driftedAgentClisSuffix =
-    driftedAgentClis.length === 0
-      ? ""
-      : ` Drifted agent CLI(s): ${driftedAgentClis
-          .map((item) =>
-            item.expectedVersion === null
-              ? `${item.binary} (${item.tool}: ${item.status})`
-              : `${item.binary} (${item.tool}@${item.expectedVersion}: ${item.status})`,
-          )
-          .join(", ")}.`;
-  const missingAppRepoCommands = params.appRepos
-    .filter((item) => item.status !== "in-place")
-    .map((item) => item.command);
-  const missingAppReposSuffix =
-    missingAppRepoCommands.length === 0
-      ? ""
-      : ` Missing app repository command(s): ${missingAppRepoCommands.join(", ")}.`;
-  const driftedMarketplacesSuffix = formatDriftedCodexMarketplaces(
-    params.codexMarketplaces,
-  );
-  const codexMarketplacesRepairSuffix =
-    driftedMarketplacesSuffix.length === 0
-      ? ""
-      : ` Repair: ${formatCodexMarketplacesSourceDriftRepair(params.codexMarketplaces)}.`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}`;
-}
-
-function areOtherChecksOk(
-  brewCheck: CheckToolResult,
-  miseCheck: CheckToolResult,
-  agentClis: readonly AgentCliCheckResult[],
-  items: readonly CheckItemResult[],
-  seeds: readonly SeedCheckResult[],
-  pointers: readonly PointerCheckResult[],
-  ownedKeys: readonly OwnedKeyCheckResult[],
-  appRepos: readonly AppRepoCheckResult[],
-  profileStateStatus: string,
-): boolean {
-  return (
-    (brewCheck.status === "in-place" || brewCheck.status === "skipped") &&
-    miseCheck.status === "in-place" &&
-    agentClis.every((item) => item.status === "in-place") &&
-    items.every((item) => item.status === "in-place") &&
-    seeds.every((item) => item.status === "present") &&
-    pointers.every((item) => item.status === "in-place") &&
-    ownedKeys.every((item) => item.status === "in-place") &&
-    appRepos.every((item) => item.status === "in-place") &&
-    profileStateStatus === "in-place"
-  );
-}
-
 export function createCheckCommand(options: CheckCommandOptions) {
   return command({
     identity: "setup.check",
@@ -335,6 +244,12 @@ export function createCheckCommand(options: CheckCommandOptions) {
       });
       const profileState = inspectProfileState(options.home, profile);
       const appRepos = inspectAppRepos(profile, options.home);
+      const instructionOverrides = inspectInstructionOverrides({
+        home: options.home,
+        ...(options.codexHome === undefined
+          ? {}
+          : { codexHome: options.codexHome }),
+      });
       const codexMarketplacesInspect = await inspectCodexMarketplaces({
         profile,
         home: options.home,
@@ -367,29 +282,67 @@ export function createCheckCommand(options: CheckCommandOptions) {
               appRepos,
               codexMarketplaces: [],
               codexMarketplacesError: codexMarketplacesInspect.failure,
+              instructionOverrides,
+              piSkillPaths: [],
             },
             effects: nothingChanged,
           },
         );
       }
       const codexMarketplaces = codexMarketplacesInspect.marketplaces;
-      const otherChecksOk = areOtherChecksOk(
-        brewCheck,
-        miseCheck,
-        agentClis,
+      const piSkillPathsInspect = inspectPiSkillPaths(options.home);
+      if (!piSkillPathsInspect.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CHECK_PI_SETTINGS_UNREADABLE",
+          },
+          {
+            message: formatPiSettingsInspectFailure(
+              profile,
+              piSkillPathsInspect.failure,
+            ),
+            data: {
+              profile,
+              ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
+              codexMarketplaces,
+              instructionOverrides,
+              piSkillPaths: [],
+              piSettingsError: piSkillPathsInspect.failure,
+            },
+            effects: nothingChanged,
+          },
+        );
+      }
+      const piSkillPaths = piSkillPathsInspect.skillPaths;
+      const outcome = evaluateCheckOutcome({
+        profile,
+        brewStatus: brewCheck.status,
+        miseStatus: miseCheck.status,
+        profileStateStatus: profileState.status,
         items,
         seeds,
         pointers,
         ownedKeys,
+        agentClis,
         appRepos,
-        profileState.status,
-      );
-      const codexMarketplacesOk = codexMarketplacesCheckOk(codexMarketplaces);
-      const ok = otherChecksOk && codexMarketplacesOk;
+        codexMarketplaces,
+        instructionOverrides,
+        piSkillPaths,
+      });
 
       const data = {
         profile,
-        ok,
+        ok: outcome.ok,
         profileState,
         brew: brewCheck,
         mise: miseCheck,
@@ -400,75 +353,17 @@ export function createCheckCommand(options: CheckCommandOptions) {
         ownedKeys,
         appRepos,
         codexMarketplaces,
+        instructionOverrides,
+        piSkillPaths,
       };
-
-      if (ok) {
-        const base = `Setup check passed for ${profile} (${String(items.length)} links, ${String(seeds.length)} seeds, ${String(pointers.length)} pointers, ${String(ownedKeys.length)} owned-key files in place).`;
-        const retireBlockedMessage =
-          formatCodexMarketplacesGateMessage(codexMarketplaces);
-        const causeCode =
-          retireBlockedMessage.length > 0
-            ? "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED"
-            : ("SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses);
-        return context.result(
-          { commandIdentity: "setup.check", causeCode },
-          {
-            message:
-              retireBlockedMessage.length > 0
-                ? `${base} ${retireBlockedMessage}`
-                : base,
-            data,
-            effects: nothingChanged,
-          },
-        );
-      }
-
-      if (!codexMarketplacesOk && otherChecksOk) {
-        const hasSourceDrift = codexMarketplaces.some(
-          (item) => item.status === "different",
-        );
-        if (hasSourceDrift) {
-          return context.result(
-            {
-              commandIdentity: "setup.check",
-              causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT",
-            },
-            {
-              message: `Setup check found Codex marketplace source drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)} Repair: ${formatCodexMarketplacesSourceDriftRepair(codexMarketplaces)}.`,
-              data,
-              effects: nothingChanged,
-            },
-          );
-        }
-        return context.result(
-          {
-            commandIdentity: "setup.check",
-            causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
-          },
-          {
-            message: `Setup check found Codex marketplace drift for ${profile}.${formatDriftedCodexMarketplaces(codexMarketplaces)} Repair: run setup install.`,
-            data,
-            effects: nothingChanged,
-          },
-        );
-      }
 
       return context.result(
         {
           commandIdentity: "setup.check",
-          causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
+          causeCode: outcome.causeCode,
         },
         {
-          message: formatCheckDriftMessage({
-            profile,
-            items,
-            seeds,
-            pointers,
-            ownedKeys,
-            agentClis,
-            appRepos,
-            codexMarketplaces,
-          }),
+          message: outcome.message,
           data,
           effects: nothingChanged,
         },

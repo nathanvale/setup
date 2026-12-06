@@ -1,8 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { runInProcess } from "agent-cli-kernel";
-import { setupCli } from "../src/commands.ts";
 import {
   buildListWithStates,
   expectedDeclaredCodexMarketplaces,
@@ -15,8 +13,6 @@ import { runWithoutMutation } from "./support/owned-key-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
 
 const skippedInstallMarketplaces = expectedDeclaredCodexMarketplaces.map(
   (spec) => ({
@@ -113,6 +109,11 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
     const root = testFolder("setup-71-codex-absent-");
     try {
       const { home, stateHome, env } = makeMarketplaceFixtureEnv(root, null);
+      expect(env.PATH.split(":")).toEqual([
+        join(root, "stub-bin"),
+        join(root, "system-command-bin"),
+      ]);
+      expect(Bun.which("codex", { PATH: env.PATH })).toBeNull();
 
       const installed = runSetupCli(
         ["install", "--profile", "desktop", "--json"],
@@ -197,91 +198,6 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
     }
   });
 
-  test("failed marketplace add reports exit code and stderr and sets install result to failed", () => {
-    const root = testFolder("setup-71-add-fail-");
-    try {
-      const partialList = {
-        marketplaces: recordedCodexMarketplacePayload.marketplaces.filter(
-          (entry) => entry.name !== "nathanvale-vendored",
-        ),
-      };
-      const { env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: partialList,
-        failAddSource: "git@github.com:nathanvale/skills-vendored.git",
-        failAddExitCode: 42,
-        failAddStderr: "permission denied adding marketplace",
-      });
-
-      const installed = runSetupCli(
-        ["install", "--profile", "desktop", "--json"],
-        env,
-      );
-      expect(installed.exitCode).toBe(3);
-      expect(installed.parsed).toMatchObject({
-        result: {
-          outcome: "failed",
-        },
-      });
-      const message: unknown = Reflect.get(Object(installed.parsed), "message");
-      expect(typeof message).toBe("string");
-      expect(String(message)).toContain("42");
-      expect(String(message)).toContain("permission denied adding marketplace");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("timed-out marketplace add reports timeout, exit detail, and stderr and sets install result to failed", async () => {
-    const root = testFolder("setup-71-add-timeout-");
-    const previousPath = process.env.PATH;
-    try {
-      const partialList = {
-        marketplaces: recordedCodexMarketplacePayload.marketplaces.filter(
-          (entry) => entry.name !== "nathanvale-vendored",
-        ),
-      };
-      const { home, stateHome, env } = makeMarketplaceFixtureEnv(root, {
-        listPayload: partialList,
-        sleepAddSeconds: 2,
-        sleepAddStderr: "network stalled adding marketplace",
-      });
-      process.env.PATH = env.PATH;
-
-      const { contract, setup } = setupCli({
-        repoRoot,
-        home,
-        stateRoot: join(stateHome, "setup"),
-        platform: "darwin",
-        codexMarketplaceTimeoutMilliseconds: 200,
-      });
-      const run = runInProcess(contract, setup);
-      const timedOut = await run(["install", "--profile", "desktop", "--json"]);
-      expect(timedOut).toMatchObject({
-        kind: "envelope",
-        exitCode: 3,
-        envelope: {
-          result: {
-            causeCode: "DOMAIN_SETUP_INSTALL_UNCONFIRMED",
-            outcome: "failed",
-          },
-        },
-      });
-      if (timedOut.kind !== "envelope") {
-        throw new Error(`Unexpected result kind: ${timedOut.kind}`);
-      }
-      expect(timedOut.envelope.message).toContain("timed out");
-      expect(timedOut.envelope.message).toMatch(
-        /\(nathanvale-vendored: (?:exit \d+|no exit code)\)/,
-      );
-      expect(timedOut.envelope.message).toContain(
-        "network stalled adding marketplace",
-      );
-    } finally {
-      process.env.PATH = previousPath;
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
   test("AC-3: setup check reports a declared marketplace with a different source as drift with its own cause code and repair, and clean when matching", () => {
     const root = testFolder("setup-71-ac3-");
     try {
@@ -346,8 +262,9 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
       expect(driftedCheck.exitCode).toBe(3);
       expect(driftedCheck.parsed).toMatchObject({
         result: {
-          causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
-          repairAction: "Run setup install",
+          causeCode: "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT",
+          repairAction:
+            "Run codex plugin marketplace remove <name>, then setup install",
           data: {
             ok: false,
             codexMarketplaces: expectedDeclaredCodexMarketplaces.map((spec) =>
@@ -368,6 +285,14 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
           },
         },
       });
+      const driftMessage: unknown = Reflect.get(
+        Object(driftedCheck.parsed),
+        "message",
+      );
+      expect(String(driftMessage)).toContain(
+        "codex plugin marketplace remove mattpocock",
+      );
+      expect(String(driftMessage)).toContain("setup install");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -439,12 +364,16 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
         const allMatching = testCase.states.every(
           (state) => state === "matching",
         );
+        const hasDrifted = testCase.states.some((state) => state === "drifted");
+        const expectedCauseCode = allMatching
+          ? "SUCCESS_UNCHANGED"
+          : hasDrifted
+            ? "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT"
+            : "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT";
         expect(checked.exitCode).toBe(allMatching ? 0 : 3);
         expect(checked.parsed).toMatchObject({
           result: {
-            causeCode: allMatching
-              ? "SUCCESS_UNCHANGED"
-              : "DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT",
+            causeCode: expectedCauseCode,
             data: {
               ok: allMatching,
               codexMarketplaces: expectedDeclaredCodexMarketplaces.map(

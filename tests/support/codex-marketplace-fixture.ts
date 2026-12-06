@@ -1,5 +1,6 @@
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { makeSystemCommandBin } from "./install-fixture.ts";
 import { makeOwnedKeyFixtureEnv } from "./owned-key-fixture.ts";
 
 type DeclaredCodexMarketplace = {
@@ -107,9 +108,14 @@ const recordedCodexMarketplaceAddOutput = {
 
 type FakeCodexOptions = {
   readonly listPayload?: RecordedCodexMarketplacePayload;
+  readonly rawListStdout?: string;
+  readonly listExitCode?: number;
+  readonly listStderr?: string;
+  readonly listPadStderr?: boolean;
   readonly failAddSource?: string;
   readonly failAddExitCode?: number;
   readonly failAddStderr?: string;
+  readonly addPadStderr?: boolean;
   readonly sleepAddSeconds?: number;
   readonly sleepAddStderr?: string;
 };
@@ -118,26 +124,45 @@ function quotePosixShell(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
+const emitOverflowStderrLines = `emit_overflow_stderr() {
+  i=0
+  while [ "$i" -lt 1000 ]; do
+    printf '0123456789012345678901234567890123456789012345678901234567890123456789\\n' >&2
+    i=$((i + 1))
+  done
+}`;
+
 export function writeFakeCodexBinary(
   binDir: string,
   logFile: string,
   options: FakeCodexOptions = {},
 ): void {
-  const listJson = JSON.stringify(
-    options.listPayload ?? recordedCodexMarketplacePayload,
-  );
+  const listStdout =
+    options.rawListStdout ??
+    JSON.stringify(options.listPayload ?? recordedCodexMarketplacePayload);
+  const listExitCode = options.listExitCode ?? 0;
+  const listStderr = options.listStderr ?? "";
+  const listPadStderr = options.listPadStderr === true ? 1 : 0;
   const addJson = JSON.stringify(recordedCodexMarketplaceAddOutput);
   const failSource = options.failAddSource ?? "";
   const failExitCode = options.failAddExitCode ?? 1;
   const failStderr = options.failAddStderr ?? "";
+  const addPadStderr = options.addPadStderr === true ? 1 : 0;
   const sleepSeconds = options.sleepAddSeconds ?? 0;
   const sleepStderr = options.sleepAddStderr ?? "";
 
   const script = `#!/bin/sh
 printf 'codex %s\\n' "$*" >> ${quotePosixShell(logFile)}
+${emitOverflowStderrLines}
 if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "list" ]; then
-  printf '%s\\n' ${quotePosixShell(listJson)}
-  exit 0
+  if [ -n ${quotePosixShell(listStderr)} ]; then
+    printf '%s\\n' ${quotePosixShell(listStderr)} >&2
+  fi
+  if [ ${String(listPadStderr)} -eq 1 ]; then
+    emit_overflow_stderr
+  fi
+  printf '%s\\n' ${quotePosixShell(listStdout)}
+  exit ${String(listExitCode)}
 fi
 if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "add" ]; then
   source_arg="\${4:-}"
@@ -153,6 +178,9 @@ if [ "\${1:-}" = "plugin" ] && [ "\${2:-}" = "marketplace" ] && [ "\${3:-}" = "a
       printf '%s\\n' ${quotePosixShell(failStderr)} >&2
     fi
     exit ${String(failExitCode)}
+  fi
+  if [ ${String(addPadStderr)} -eq 1 ]; then
+    emit_overflow_stderr
   fi
   printf '%s\\n' ${quotePosixShell(addJson)}
   exit 0
@@ -180,9 +208,19 @@ export function makeMarketplaceFixtureEnv(
   codexOptions?: FakeCodexOptions | null,
 ): MarketplaceFixtureEnv {
   const fixture = makeOwnedKeyFixtureEnv(root);
-  if (codexOptions !== null) {
-    writeFakeCodexBinary(fixture.binDir, fixture.logFile, codexOptions);
+  if (codexOptions === null) {
+    const { binDir: systemBinDir } = makeSystemCommandBin(root);
+    return {
+      home: fixture.home,
+      stateHome: fixture.stateHome,
+      logFile: fixture.logFile,
+      env: {
+        ...fixture.env,
+        PATH: `${fixture.binDir}:${systemBinDir}`,
+      },
+    };
   }
+  writeFakeCodexBinary(fixture.binDir, fixture.logFile, codexOptions);
   return {
     home: fixture.home,
     stateHome: fixture.stateHome,

@@ -120,6 +120,7 @@ describe("harness instruction pointers (AC-04)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "codex-marketplaces",
               "instruction-repos",
               "app-repos",
             ],

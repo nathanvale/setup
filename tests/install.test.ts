@@ -301,6 +301,7 @@ describe("setup install, check, and plan (AC-02)", () => {
               "seeds",
               "pointers",
               "owned-keys",
+              "codex-marketplaces",
               "instruction-repos",
               "app-repos",
             ],

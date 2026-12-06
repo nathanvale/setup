@@ -15,7 +15,7 @@ describe("Claude vendored marketplace and plugin owned keys (AC-1)", () => {
   test("install adds nathanvale-vendored marketplace and enabled plugin with only source owned, and second install changes no byte", () => {
     const root = testFolder("setup-71-ac1-");
     try {
-      const { home, env } = makeMarketplaceFixtureEnv(root, null);
+      const { home, stateHome, env } = makeMarketplaceFixtureEnv(root, null);
       const claudeDir = join(home, ".claude");
       const claudeSettingsPath = join(claudeDir, "settings.json");
       mkdirSync(claudeDir, { recursive: true });
@@ -57,10 +57,25 @@ describe("Claude vendored marketplace and plugin owned keys (AC-1)", () => {
           source: "github",
           repo: "nathanvale/skills-vendored",
         },
+        autoUpdate: true,
       });
       const enabledPlugins: unknown = Reflect.get(merged, "enabledPlugins");
       expect(enabledPlugins).toMatchObject({
         "nathanvale-skills-vendored@nathanvale-vendored": true,
+      });
+
+      const checked = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(checked.exitCode).toBe(0);
+      expect(checked.parsed).toMatchObject({
+        result: {
+          causeCode: "SUCCESS_UNCHANGED",
+          data: { ok: true },
+        },
       });
 
       const bytesAfterFirst = readFileSync(claudeSettingsPath);
@@ -122,7 +137,9 @@ describe("Claude vendored marketplace and plugin owned keys (AC-1)", () => {
               {
                 destination: "~/.claude/settings.json",
                 status: "different",
-                driftedKeys: ["/extraKnownMarketplaces/nathanvale-vendored"],
+                driftedKeys: [
+                  "/extraKnownMarketplaces/nathanvale-vendored/source",
+                ],
               },
               {
                 destination: "~/.codex/hooks.json",

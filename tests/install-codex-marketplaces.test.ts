@@ -181,7 +181,7 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
     }
   });
 
-  test("timed-out marketplace add reports timeout and stderr and sets install result to failed", async () => {
+  test("timed-out marketplace add reports timeout, exit detail, and stderr and sets install result to failed", async () => {
     const root = testFolder("setup-71-add-timeout-");
     const previousPath = process.env.PATH;
     try {
@@ -220,6 +220,9 @@ describe("Codex marketplaces install and check (AC-2, AC-3)", () => {
         throw new Error(`Unexpected result kind: ${timedOut.kind}`);
       }
       expect(timedOut.envelope.message).toContain("timed out");
+      expect(timedOut.envelope.message).toMatch(
+        /\(nathanvale-vendored: (?:exit \d+|no exit code)\)/,
+      );
       expect(timedOut.envelope.message).toContain(
         "network stalled adding marketplace",
       );

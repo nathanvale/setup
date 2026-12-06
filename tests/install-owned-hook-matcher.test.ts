@@ -6,6 +6,7 @@ import {
   countHookCommand,
   makeOwnedKeyFixtureEnv,
   ownedCodexFallowGateCommand,
+  ownedDiskHygieneCommand,
   readJsonObject,
   runWithoutMutation,
 } from "./support/owned-key-fixture.ts";
@@ -70,6 +71,14 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
             {
               matcher: "run_command",
               hooks: [{ type: "command", command: ownedGitSafetyCommand }],
+            },
+          ],
+        },
+        "disk-hygiene": {
+          SessionStart: [
+            {
+              type: "command",
+              command: ownedDiskHygieneCommand,
             },
           ],
         },

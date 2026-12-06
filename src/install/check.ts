@@ -4,6 +4,10 @@ import { inspectAgentClis } from "../shared/agent-cli-check.ts";
 import { inspectAppRepos } from "../shared/app-repos.ts";
 import { nothingChanged } from "../shared/causes.ts";
 import {
+  formatCodexHookTrustReadFailure,
+  inspectCodexHookTrust,
+} from "../shared/codex-hook-trust.ts";
+import {
   formatCodexMarketplaceManifestError,
   formatCodexMarketplacesInspectFailure,
   inspectCodexMarketplaces,
@@ -16,12 +20,13 @@ import {
   inspectPiSkillPaths,
 } from "../shared/instruction-overrides.ts";
 import { resolveMiseHostDirs, withMiseScratchEnv } from "../shared/mise-env.ts";
+import { loadOwnedKeySpecs } from "../shared/owned-keys.ts";
 import type { PathValidator } from "../shared/programs.ts";
 import { resolveExecutable, runInspectProgram } from "../shared/programs.ts";
 import { formatSeedValidationMessage } from "../shared/seeds.ts";
 import { evaluateCheckOutcome } from "./check-result.ts";
-import type { Profile } from "./rules.ts";
-import { profileOption } from "./rules.ts";
+import type { OwnedKeyFileSpec, Profile } from "./rules.ts";
+import { ownedKeyManifestsForProfile, profileOption } from "./rules.ts";
 import { checkStations } from "./stations.ts";
 import { inspectProfileItems } from "./steps.ts";
 
@@ -146,6 +151,18 @@ async function checkRepoMise(params: {
       return evaluateMiseListOutput(ran.exitCode, ran.stdout);
     },
   );
+}
+
+function loadCodexOwnedSpec(
+  repoRoot: string,
+  profile: Profile,
+): OwnedKeyFileSpec | null {
+  const loaded = loadOwnedKeySpecs(
+    repoRoot,
+    ownedKeyManifestsForProfile(profile),
+  );
+  if (!loaded.ok) return null;
+  return loaded.specs.find((spec) => spec.harness === "codex") ?? null;
 }
 
 export function createCheckCommand(options: CheckCommandOptions) {
@@ -290,6 +307,44 @@ export function createCheckCommand(options: CheckCommandOptions) {
         );
       }
       const codexMarketplaces = codexMarketplacesInspect.marketplaces;
+      const codexHookTrustInspect = inspectCodexHookTrust({
+        home: options.home,
+        codexSpec: loadCodexOwnedSpec(options.repoRoot, profile),
+      });
+      if (!codexHookTrustInspect.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.check",
+            causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_TRUST_UNREADABLE",
+          },
+          {
+            message: formatCodexHookTrustReadFailure(
+              profile,
+              codexHookTrustInspect.failure,
+            ),
+            data: {
+              profile,
+              ok: false,
+              profileState,
+              brew: brewCheck,
+              mise: miseCheck,
+              agentClis,
+              items,
+              seeds,
+              pointers,
+              ownedKeys,
+              appRepos,
+              codexMarketplaces,
+              codexHookTrust: [],
+              codexHookTrustError: codexHookTrustInspect.failure,
+              instructionOverrides,
+              piSkillPaths: [],
+            },
+            effects: nothingChanged,
+          },
+        );
+      }
+      const codexHookTrust = codexHookTrustInspect.hooks;
       const piSkillPathsInspect = inspectPiSkillPaths(options.home);
       if (!piSkillPathsInspect.ok) {
         return context.result(
@@ -315,6 +370,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
               ownedKeys,
               appRepos,
               codexMarketplaces,
+              codexHookTrust,
               instructionOverrides,
               piSkillPaths: [],
               piSettingsError: piSkillPathsInspect.failure,
@@ -336,6 +392,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         agentClis,
         appRepos,
         codexMarketplaces,
+        codexHookTrust,
         instructionOverrides,
         piSkillPaths,
       });
@@ -353,6 +410,7 @@ export function createCheckCommand(options: CheckCommandOptions) {
         ownedKeys,
         appRepos,
         codexMarketplaces,
+        codexHookTrust,
         instructionOverrides,
         piSkillPaths,
       };

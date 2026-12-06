@@ -49,6 +49,10 @@ export function handoffGuidance(reason: string) {
   } as const;
 }
 
+export function instructionGuidance(text: string) {
+  return { next: { kind: "instruction", text } } as const;
+}
+
 export const causes = {
   ...commonCauses,
   SUCCESS_SETUP_INSTALL_SUPERSEDED_TOOLS: {
@@ -80,6 +84,8 @@ export const causes = {
   DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_DRIFT: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_SOURCE_DRIFT: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_CODEX_MARKETPLACE_UNREADABLE: refusalWithDataRow,
+  DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED: refusalWithDataRow,
+  DOMAIN_SETUP_CHECK_CODEX_HOOK_TRUST_UNREADABLE: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_PI_SKILL_PATH: refusalWithDataRow,
   DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE: refusalWithDataRow,

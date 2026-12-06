@@ -2,6 +2,11 @@ import type { commonCauses } from "agent-cli-kernel";
 import type { AgentCliCheckResult } from "../shared/agent-cli-check.ts";
 import type { AppRepoCheckResult } from "../shared/app-repos.ts";
 import {
+  type CodexHookTrustCheckResult,
+  codexHookTrustRepair,
+  formatUntrustedCodexHooks,
+} from "../shared/codex-hook-trust.ts";
+import {
   type CodexMarketplaceCheckResult,
   codexMarketplacesCheckOk,
   formatCodexMarketplacesGateMessage,
@@ -35,6 +40,7 @@ function formatCheckDriftMessage(params: {
   readonly agentClis: readonly AgentCliCheckResult[];
   readonly appRepos: readonly AppRepoCheckResult[];
   readonly codexMarketplaces: readonly CodexMarketplaceCheckResult[];
+  readonly codexHookTrust: readonly CodexHookTrustCheckResult[];
   readonly instructionOverrides: readonly InstructionOverrideCheckResult[];
   readonly piSkillPaths: readonly PiSkillPathCheckResult[];
 }): string {
@@ -99,12 +105,20 @@ function formatCheckDriftMessage(params: {
     unresolvablePiSkillPathsSuffix.length === 0
       ? ""
       : ` Repair: ${piSkillPathResolveRepair}`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}${unresolvablePiSkillPathsSuffix}${unresolvablePiSkillPathsRepairSuffix}`;
+  const untrustedCodexHooksSuffix = formatUntrustedCodexHooks(
+    params.codexHookTrust,
+  );
+  const codexHookTrustRepairSuffix =
+    untrustedCodexHooksSuffix.length === 0
+      ? ""
+      : ` Repair: ${codexHookTrustRepair}.`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${untrustedCodexHooksSuffix}${codexHookTrustRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}${unresolvablePiSkillPathsSuffix}${unresolvablePiSkillPathsRepairSuffix}`;
 }
 
 type CheckOutcomeCauseCode =
   | "SUCCESS_UNCHANGED"
   | "SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED"
+  | "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED"
   | "DOMAIN_SETUP_CHECK_INSTRUCTION_OVERRIDE"
   | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH"
   | "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE"
@@ -130,6 +144,7 @@ type CheckOutcomeParams = {
   readonly agentClis: readonly AgentCliCheckResult[];
   readonly appRepos: readonly AppRepoCheckResult[];
   readonly codexMarketplaces: readonly CodexMarketplaceCheckResult[];
+  readonly codexHookTrust: readonly CodexHookTrustCheckResult[];
   readonly instructionOverrides: readonly InstructionOverrideCheckResult[];
   readonly piSkillPaths: readonly PiSkillPathCheckResult[];
 };
@@ -151,6 +166,7 @@ function areBaseChecksOk(params: CheckOutcomeParams): boolean {
 type FailedCheckDomain =
   | "base"
   | "codexMarketplaces"
+  | "codexHookTrust"
   | "instructionOverrides"
   | "piSkillPaths"
   | "piSkillPathsUnresolvable";
@@ -162,6 +178,13 @@ function collectFailedDomains(
   if (!areBaseChecksOk(params)) failed.push("base");
   if (!codexMarketplacesCheckOk(params.codexMarketplaces)) {
     failed.push("codexMarketplaces");
+  }
+  if (
+    !params.codexHookTrust.every(
+      (item) => item.status === "trusted" || item.status === "skipped",
+    )
+  ) {
+    failed.push("codexHookTrust");
   }
   if (!params.instructionOverrides.every((item) => item.status === "absent")) {
     failed.push("instructionOverrides");
@@ -234,6 +257,13 @@ export function evaluateCheckOutcome(params: CheckOutcomeParams): CheckOutcome {
         ok: false,
         causeCode: "DOMAIN_SETUP_CHECK_PI_SKILL_PATH_UNRESOLVABLE",
         message: `Setup check could not resolve Pi skill path(s) for ${params.profile}.${formatPiSkillPathResolveFinding(params.piSkillPaths)} Repair: ${piSkillPathResolveRepair}`,
+      };
+    }
+    if (only === "codexHookTrust") {
+      return {
+        ok: false,
+        causeCode: "DOMAIN_SETUP_CHECK_CODEX_HOOK_UNTRUSTED",
+        message: `Setup check found untrusted Codex hooks for ${params.profile}.${formatUntrustedCodexHooks(params.codexHookTrust)} Repair: ${codexHookTrustRepair}.`,
       };
     }
     if (only === "codexMarketplaces") {

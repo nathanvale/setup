@@ -1,7 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseLinkMap, parseSeedMap } from "../src/install/rules.ts";
+import {
+  linkGroups,
+  linkGroupWatchedPlaces,
+  parseLinkMap,
+  parseSeedMap,
+} from "../src/install/rules.ts";
 
 const repoRoot = join(import.meta.dir, "..");
 const linksJsonPath = join(repoRoot, "config", "links.json");
@@ -166,5 +171,9 @@ describe("link map rows for layer-cutover (AC-01)", () => {
       ],
     });
     expect(parsedSeeds).toHaveLength(1);
+    expect([...linkGroups]).toEqual([...closedGroups]);
+    for (const group of closedGroups) {
+      expect(Array.isArray(linkGroupWatchedPlaces[group])).toBe(true);
+    }
   });
 });

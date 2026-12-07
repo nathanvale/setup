@@ -50,6 +50,12 @@ A read-only preflight check that must pass before a migration step makes its fir
 
 The post-gate local rename target for the retired checkout at `$HOME/code/dotfiles-graveyard`. `setup migration scan` treats the graveyard path as an old-checkout root so nothing can silently depend on it after rename.
 
+## Group check
+
+**Group check**:
+
+The read-only command (`setup migration check layer-cutover --group <name>`) that lists every path a Link group claims (and, once watched places are added, watches) that still resolves into the old checkout or graveyard. It writes nothing, scan log included, and exits non-zero with `DOMAIN_MIGRATION_GROUP_NOT_CLEAR` while any matching path remains.
+
 ## Harness
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
@@ -66,13 +72,25 @@ A small real file copied from `pointer/` into a harness's global instruction des
 
 One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched. See also App repository, which is a repository that holds an app rather than instructions.
 
+## Layer cutover
+
+**Layer cutover**:
+
+The gated, group-scoped migration step (`setup migration plan|apply|revert layer-cutover --group <name>`) that re-points one Link group's symlinks from the old checkout or graveyard to the setup checkout. `plan` writes nothing; `apply` writes a per-group Ledger before its first change and re-points each link atomically via a temporary symlink and rename; `revert` undoes that group only from any interruption boundary.
+
 ## Ledger
 
-A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, or `done`). `setup install` checks for a `done` `layer-cutover` ledger before acting when an old checkout is present.
+A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run, or `$XDG_STATE_HOME/setup/migration/layer-cutover-<group>-<run>/` for each group-scoped Layer cutover run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, `done`, `reverting`, or `reverted`). `setup install` checks that every Link group used by the active profile has a latest un-reverted `done` `layer-cutover` ledger before acting when an old checkout is present.
+
+## Link group
+
+**Link group**:
+
+A named, closed set of Link map rows (`shell`, `app-config`, `vscode`, or `local-bin`) plus the Watched places for links the Link map does not yet claim. Every Link map row declares a required `group` from this closed list so each Layer cutover run moves one reviewable, independently revertible group at a time.
 
 ## Link map
 
-The tracked manifest at `config/links.json` that maps repository source paths to home-directory symlink destinations for each profile. It owns Mac-layer and shell-layer links only and never targets `~/.config` as a whole or any agent harness folder.
+The tracked manifest at `config/links.json` that maps repository source paths to home-directory symlink destinations for each profile, with a required `group` field naming its Link group from the closed list (`shell`, `app-config`, `vscode`, or `local-bin`). It owns Mac-layer and shell-layer links only and never targets `~/.config` as a whole or any agent harness folder.
 
 ## Mac bridge
 
@@ -158,8 +176,20 @@ The cross-platform subset of the Mac layer selected by `--profile shell` (zsh st
 
 A system temporary directory root guarded by Delete safety (`$TMPDIR`, `/tmp`, `/private/tmp`, `/var/folders`, and `/private/var/folders`), compared after resolving real paths and macOS `/private` aliases so linked and canonical paths match as the same target. See also Delete safety, Session ledger.
 
+## Unchanged row
+
+**Unchanged row**:
+
+A Layer cutover ledger row whose destination already resolves into the setup checkout or is missing on disk. Its `before` entry state equals its `after` entry state and its state starts as `done`, so `setup migration revert` skips modifying it on disk and a Link group with nothing left to re-point still records a non-empty done ledger.
+
 ## Untrusted
 
 **Untrusted**:
 
 The Codex hook state in which a user hook in `~/.codex/hooks.json` is ignored until reviewed in `/hooks` and recorded under `[hooks.state.*]` in `~/.codex/config.toml` with a matching `trusted_hash` and `enabled = true`.
+
+## Watched place
+
+**Watched place**:
+
+A home-directory folder or path declared beside a Link group (`~/.config`, `~/Documents/superwhisper`, `~/Library/Application Support/Code/User`, `~/.vscode/extensions`, or `~/.local/bin`) that Group check and Layer cutover watch for links into the old checkout or graveyard that no Link map row yet claims.

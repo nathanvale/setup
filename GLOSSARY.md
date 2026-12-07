@@ -192,4 +192,4 @@ The Codex hook state in which a user hook in `~/.codex/hooks.json` is ignored un
 
 **Watched place**:
 
-A home-directory folder or path declared beside a Link group (`~/.config`, `~/Documents/superwhisper`, `~/Library/Application Support/Code/User`, `~/.vscode/extensions`, or `~/.local/bin`) that Group check and Layer cutover watch for links into the old checkout or graveyard that no Link map row yet claims.
+A home-directory folder or path listed in code beside the Link group list (`~/.config`, `~/Documents/superwhisper`, `~/Library/Application Support/Code/User`, `~/.vscode/extensions`, or `~/.local/bin`) for links into the old checkout or graveyard that no Link map row yet claims. Ticket 02 makes the Group check read watched places; today the check reads only claimed rows.

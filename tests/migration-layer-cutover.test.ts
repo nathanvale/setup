@@ -10,6 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { runInProcess } from "agent-cli-kernel";
+import { setupCli } from "../src/commands.ts";
 import { readLedgerRows } from "./support/config-split-fixture.ts";
 import {
   captureFingerprint,
@@ -425,6 +427,68 @@ describe("layer-cutover walking skeleton (AC-02, AC-03, AC-04, AC-05, AC-08)", (
       expect(checkHelp.stdout).toContain("--group");
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test("fixture shellLinkDestinations includes ~/.config/tmux on darwin and matches plan and check for both darwin and linux", async () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      const fixture = createLayerCutoverFixture(
+        `setup-81-platform-${platform}-`,
+        platform,
+      );
+      try {
+        const tmuxDest = join(fixture.home, ".config", "tmux");
+        const gitDest = join(fixture.home, ".config", "git");
+        expect(fixture.shellLinkDestinations).toContain(gitDest);
+        if (platform === "darwin") {
+          expect(fixture.shellLinkDestinations).toContain(tmuxDest);
+        } else {
+          expect(fixture.shellLinkDestinations).not.toContain(tmuxDest);
+        }
+
+        const { contract, setup } = setupCli({
+          repoRoot,
+          home: fixture.home,
+          stateRoot: fixture.stateRoot,
+          platform,
+        });
+        const run = runInProcess(contract, setup);
+
+        const planned = await run([
+          "migration",
+          "plan",
+          "layer-cutover",
+          "--group",
+          "shell",
+          "--json",
+        ]);
+        expect(planned.kind).toBe("envelope");
+        if (planned.kind !== "envelope") continue;
+        expect(planned.exitCode).toBe(0);
+        const repointDests = readResultDataList(planned.envelope, "rows")
+          .filter((row) => row.unchanged === false)
+          .map((row) => String(row.destination))
+          .sort();
+        expect(repointDests).toEqual([...fixture.shellLinkDestinations].sort());
+
+        const checked = await run([
+          "migration",
+          "check",
+          "layer-cutover",
+          "--group",
+          "shell",
+          "--json",
+        ]);
+        expect(checked.kind).toBe("envelope");
+        if (checked.kind !== "envelope") continue;
+        expect(checked.exitCode).toBe(3);
+        const findingPaths = readResultDataList(checked.envelope, "findings")
+          .map((item) => String(item.path))
+          .sort();
+        expect(findingPaths).toEqual([...fixture.shellLinkDestinations].sort());
+      } finally {
+        rmSync(fixture.root, { recursive: true, force: true });
+      }
     }
   });
 });

@@ -5,13 +5,21 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
-import { type CliRun, runSetupCli } from "./install-fixture.ts";
+import { dirname, join, resolve } from "node:path";
+import {
+  expandHomePath,
+  linksForProfile,
+  resolveProfile,
+} from "../../src/install/rules.ts";
+import { readLinkMapFile } from "../../src/shared/filesystem.ts";
 import {
   type ConfigSplitFixture,
   createConfigSplitFixture,
   runMigration,
 } from "./config-split-fixture.ts";
+import { type CliRun, runSetupCli } from "./install-fixture.ts";
+
+const repoRoot = join(import.meta.dir, "..", "..");
 
 type LayerCutoverFixture = ConfigSplitFixture & {
   readonly stateRoot: string;
@@ -50,8 +58,21 @@ function seedOldTarget(
   return full;
 }
 
+function expectedShellLinkDestinations(
+  home: string,
+  platform: string,
+): readonly string[] {
+  const profile = resolveProfile(undefined, platform);
+  const allLinks = readLinkMapFile(repoRoot);
+  return linksForProfile(allLinks, profile)
+    .filter((entry) => entry.group === "shell")
+    .map((entry) => resolve(expandHomePath(entry.destination, home)))
+    .filter((dest) => existsSync(dest));
+}
+
 export function createLayerCutoverFixture(
   prefix = "setup-81-cutover-",
+  platform: string = process.platform,
 ): LayerCutoverFixture {
   const split = createConfigSplitFixture(prefix);
   const appliedSplit = runMigration(split, "apply");
@@ -61,7 +82,6 @@ export function createLayerCutoverFixture(
     );
   }
 
-  const shellLinkDestinations: string[] = [];
   for (const item of shellFixtureLinks) {
     const oldTarget = seedOldTarget(
       split.checkout,
@@ -71,13 +91,12 @@ export function createLayerCutoverFixture(
     const dest = join(split.home, item.relDest);
     mkdirSync(dirname(dest), { recursive: true });
     symlinkSync(oldTarget, dest);
-    shellLinkDestinations.push(dest);
   }
 
-  const configGitDest = join(split.home, ".config", "git");
-  if (existsSync(configGitDest)) {
-    shellLinkDestinations.push(configGitDest);
-  }
+  const shellLinkDestinations = expectedShellLinkDestinations(
+    split.home,
+    platform,
+  );
 
   const appConfigTarget = seedOldTarget(split.checkout, "config/bat", true);
   const appConfigLinkDestination = join(split.home, ".config", "bat");

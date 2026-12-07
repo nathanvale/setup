@@ -1,6 +1,14 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path'
+import {
+	detectHarnessFromRawText,
+	detectHarnessFromValue,
+	formatDenyJson,
+	type HookHarness,
+	type HookIo,
+	parseHookInput,
+} from '../hook-payload'
 import { PROTECTED_BRANCHES } from './git-policy'
 import { getCurrentBranch, runGit } from './git-utils'
 import {
@@ -14,107 +22,7 @@ import {
 	splitShellWords,
 } from './shell-tokenizer'
 
-export type HookHarness = 'claude-or-codex' | 'antigravity'
-
-interface ParsedHookInput {
-	readonly harness: HookHarness
-	readonly kind: 'shell' | 'file' | 'other'
-	readonly command?: string | undefined
-	readonly filePath?: string | undefined
-	readonly cwd?: string | undefined
-}
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function parseAntigravityInput(
-	value: Record<string, unknown>,
-): ParsedHookInput | null {
-	const toolCall = value.toolCall
-	if (!isPlainRecord(toolCall)) return null
-	if (typeof toolCall.name !== 'string') return null
-	const cwd = value.cwd
-	if (cwd !== undefined && typeof cwd !== 'string') return null
-	if (toolCall.name !== 'run_command') {
-		return { harness: 'antigravity', kind: 'other', cwd }
-	}
-	const args = toolCall.args
-	if (!isPlainRecord(args) || typeof args.CommandLine !== 'string') {
-		return { harness: 'antigravity', kind: 'other', cwd }
-	}
-	return {
-		harness: 'antigravity',
-		kind: 'shell',
-		command: args.CommandLine,
-		cwd,
-	}
-}
-
-function parseClaudeOrCodexInput(
-	value: Record<string, unknown>,
-): ParsedHookInput | null {
-	if (typeof value.tool_name !== 'string') return null
-	const toolInput = value.tool_input
-	if (toolInput !== undefined && !isPlainRecord(toolInput)) return null
-	const cwd = value.cwd
-	if (cwd !== undefined && typeof cwd !== 'string') return null
-	if (value.tool_name === 'Bash') {
-		const command = toolInput?.command
-		if (typeof command !== 'string') {
-			return { harness: 'claude-or-codex', kind: 'other', cwd }
-		}
-		return { harness: 'claude-or-codex', kind: 'shell', command, cwd }
-	}
-	if (value.tool_name === 'Write' || value.tool_name === 'Edit') {
-		const filePath = toolInput?.file_path
-		if (typeof filePath !== 'string') {
-			return { harness: 'claude-or-codex', kind: 'other', cwd }
-		}
-		return { harness: 'claude-or-codex', kind: 'file', filePath, cwd }
-	}
-	return { harness: 'claude-or-codex', kind: 'other', cwd }
-}
-
-export function parseHookInput(value: unknown): ParsedHookInput | null {
-	if (!isPlainRecord(value)) return null
-	if (Object.hasOwn(value, 'toolCall')) {
-		return parseAntigravityInput(value)
-	}
-	return parseClaudeOrCodexInput(value)
-}
-
-const ANTIGRAVITY_PAYLOAD_KEYS = [
-	'toolCall',
-	'hookEventName',
-	'conversationId',
-	'workspacePaths',
-] as const
-
-function detectHarnessFromValue(value: unknown): HookHarness {
-	if (!isPlainRecord(value)) return 'claude-or-codex'
-	if (ANTIGRAVITY_PAYLOAD_KEYS.some((key) => Object.hasOwn(value, key))) {
-		return 'antigravity'
-	}
-	return 'claude-or-codex'
-}
-
-function detectHarnessFromRawText(rawText: string): HookHarness {
-	if (
-		/"(?:toolCall|hookEventName|conversationId|workspacePaths)"\s*:/.test(
-			rawText,
-		)
-	) {
-		return 'antigravity'
-	}
-	return 'claude-or-codex'
-}
-
-interface PreToolUseDenyHookSpecificOutput {
-	hookEventName: 'PreToolUse'
-	permissionDecision: 'deny'
-	permissionDecisionReason?: string
-}
+export { type HookHarness, parseHookInput }
 
 interface PreToolUseWarningHookSpecificOutput {
 	hookEventName: 'PreToolUse'
@@ -1807,11 +1715,6 @@ export function checkCloneOrWorktreeTargetWarnings(
 	)
 }
 
-interface HookIo {
-	readonly writeStdout: (text: string) => void
-	readonly writeStderr: (text: string) => void
-}
-
 export interface HookRuntimeDeps {
 	readonly readStdin?: () => Promise<string>
 	readonly writeStdout?: (text: string) => void
@@ -1819,18 +1722,6 @@ export interface HookRuntimeDeps {
 	readonly timeoutMs?: number
 	readonly env?: Record<string, string | undefined>
 	readonly getBranch?: (cwd: string) => Promise<string | null>
-}
-
-function formatDenyJson(reason: string, harness: HookHarness): string {
-	if (harness === 'antigravity') {
-		return JSON.stringify({ decision: 'deny', reason })
-	}
-	const hookSpecificOutput: PreToolUseDenyHookSpecificOutput = {
-		hookEventName: 'PreToolUse',
-		permissionDecision: 'deny',
-		permissionDecisionReason: reason,
-	}
-	return JSON.stringify({ hookSpecificOutput })
 }
 
 function emitWarnings(

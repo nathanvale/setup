@@ -1191,7 +1191,7 @@ validate_mise_lock() {
 		function observed(value) { return value == "" ? "absent" : substr(value, index(value, ":") + 1) }
 		$1 == "key" && $2 == "" && $3 == "lockfile_version" { format = $4 ":" $5 }
 		END {
-			if (format != "bare:2" && format != "bare:3" && format != "bare:4") { printf "mise_lock_format_unsupported\tlockfile_version %s\n", observed(format); exit }
+			if (format !~ /^bare:[2345]$/) { printf "mise_lock_format_unsupported\tlockfile_version %s\n", observed(format); exit }
 			print "ok"
 		}
 	')" || { mise_lock_failure mise_lock_toml_invalid 'lock records could not be evaluated'; return 1; }

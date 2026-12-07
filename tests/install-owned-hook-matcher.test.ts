@@ -6,6 +6,7 @@ import {
   countHookCommand,
   makeOwnedKeyFixtureEnv,
   ownedCodexFallowGateCommand,
+  ownedDeleteSafetyCommand,
   ownedDiskHygieneCommand,
   readJsonObject,
   runWithoutMutation,
@@ -65,12 +66,32 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
       expect(
         countHookCommand(codexDoc, "PreToolUse", oldGitSafetyCommand),
       ).toBe(0);
+      expect(
+        countHookCommand(claudeDoc, "PreToolUse", ownedDeleteSafetyCommand),
+      ).toBe(1);
+      expect(
+        countHookCommand(claudeDoc, "PostToolUse", ownedDeleteSafetyCommand),
+      ).toBe(1);
+      expect(
+        countHookCommand(codexDoc, "PreToolUse", ownedDeleteSafetyCommand),
+      ).toBe(1);
+      expect(
+        countHookCommand(codexDoc, "PostToolUse", ownedDeleteSafetyCommand),
+      ).toBe(1);
       expect(geminiDoc).toEqual({
         "git-safety": {
           PreToolUse: [
             {
               matcher: "run_command",
               hooks: [{ type: "command", command: ownedGitSafetyCommand }],
+            },
+          ],
+        },
+        "delete-safety": {
+          PreToolUse: [
+            {
+              matcher: "run_command",
+              hooks: [{ type: "command", command: ownedDeleteSafetyCommand }],
             },
           ],
         },
@@ -137,6 +158,7 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
                 driftedHooks: [
                   `PreToolUse: ${ownedGitSafetyCommand}`,
                   `PreToolUse: ${ownedCodexFallowGateCommand}`,
+                  `PreToolUse: ${ownedDeleteSafetyCommand}`,
                 ],
               },
               {

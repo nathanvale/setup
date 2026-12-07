@@ -3,12 +3,18 @@ import { changing, station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
+import { runLayerCutoverApply } from "../cutover/apply.ts";
+import { runLayerCutoverRevert } from "../cutover/revert.ts";
 import { type BeforeTransactionHook, runMigrationApply } from "./apply.ts";
 import {
   configSplitGateStations,
-  configSplitStepArgument,
+  layerCutoverGateStations,
+  migrationGroupOption,
   migrationHandoffGuidance,
+  migrationNothingChanged,
   migrationStationWords,
+  migrationStepArgument,
+  resolveStepGroup,
 } from "./command-shared.ts";
 import type { ApplyProgressHook } from "./executor.ts";
 import { runMigrationRevert } from "./revert.ts";
@@ -20,8 +26,10 @@ const unresolvedRepair =
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
 type MigrationCommandOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly platform: string;
   readonly state: SetupStateAddon;
   readonly validatePath: PathValidator;
   readonly onProgress?: ApplyProgressHook;
@@ -48,8 +56,8 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
     route: ["migration"],
     summary: "Apply or revert a gated migration step with a durable ledger.",
     input: {
-      arguments: [migrationActionArgument, configSplitStepArgument],
-      options: [],
+      arguments: [migrationActionArgument, migrationStepArgument],
+      options: [migrationGroupOption],
       constraints: [],
       deadlineSupported: false,
       additionalArguments: false,
@@ -57,7 +65,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
     },
     capabilities: { programs: true },
     effectClass: "external",
-    effects: ["migration.config-split"],
+    effects: ["migration.step"],
     ifNoResult: options.state.descriptor.ifNoResult,
     heldLockCause: "DOMAIN_MIGRATION_HELD",
     unresolvedCaseCause: "DOMAIN_MIGRATION_UNRESOLVED",
@@ -72,6 +80,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
         independentObservable: "setup.migration:completed",
       }),
       ...configSplitGateStations("setup.migration"),
+      ...layerCutoverGateStations("setup.migration"),
       station(causes, {
         ...migrationStationWords,
         commandIdentity: "setup.migration",
@@ -192,6 +201,43 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
       }),
     ],
     run: async (input, context) => {
+      const checkedGroup = resolveStepGroup(input.step, input["--group"]);
+      if (!checkedGroup.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.migration",
+            causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+          },
+          {
+            message: checkedGroup.message,
+            data: { step: input.step, detail: checkedGroup.detail },
+            effects: migrationNothingChanged,
+          },
+        );
+      }
+
+      if (input.step === "layer-cutover" && checkedGroup.group !== null) {
+        const outcome =
+          input.action === "apply"
+            ? await runLayerCutoverApply(
+                checkedGroup.group,
+                options,
+                context.state,
+              )
+            : await runLayerCutoverRevert(
+                checkedGroup.group,
+                options,
+                context.state,
+              );
+        return context.result(
+          {
+            commandIdentity: "setup.migration",
+            causeCode: outcome.causeCode,
+          },
+          outcome.facts,
+        );
+      }
+
       const outcome =
         input.action === "apply"
           ? await runMigrationApply(input.step, options, {

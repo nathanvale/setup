@@ -5,6 +5,7 @@ import type { BeforeTransactionHook } from "./apply.ts";
 import {
   migrationNothingChanged,
   nonCompletedTransactionResult,
+  unconfirmedMigrationResult,
 } from "./command-shared.ts";
 import type { RevertValidationFailure } from "./revert-confinement.ts";
 import {
@@ -29,7 +30,7 @@ type MigrationRevertRunOptions = {
 export async function runMigrationRevert(
   step: string,
   options: MigrationRevertRunOptions,
-  stateCapability: StateCapability<"migration.config-split">,
+  stateCapability: StateCapability<"migration.step">,
 ) {
   const validated = validateConfigSplitRevert(options.home, options.stateRoot);
   if (!validated.ok) {
@@ -79,7 +80,7 @@ export async function runMigrationRevert(
       }
       validatedBox.value = validatedInside;
       summaryBox.value = await transaction.record(
-        "migration.config-split",
+        "migration.step",
         () =>
           Promise.resolve(
             executeConfigSplitRevert(validatedInside, options.onRevertProgress),
@@ -111,14 +112,7 @@ export async function runMigrationRevert(
     completedSummary === null ||
     validatedInside === null
   ) {
-    return {
-      causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
-      facts: {
-        message: `Migration revert for ${step} was not confirmed.`,
-        data: null,
-        ...(outcome.kind === "ran" ? { transaction: outcome.proof } : {}),
-      },
-    };
+    return unconfirmedMigrationResult("revert", step, outcome);
   }
 
   return {

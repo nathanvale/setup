@@ -7,6 +7,7 @@ import { createCheckCommand } from "./install/check.ts";
 import { createInstallCommand } from "./install/install.ts";
 import { createPlanCommand } from "./install/plan.ts";
 import { createRestoreCommand } from "./install/restore.ts";
+import { createMigrationCheckCommand } from "./migration/cutover/check.ts";
 import { createMigrationScanCommand } from "./migration/scan.ts";
 import type { BeforeTransactionHook } from "./migration/split/apply.ts";
 import type { ApplyProgressHook } from "./migration/split/executor.ts";
@@ -231,14 +232,18 @@ export function setupCli(options: SetupCliOptions) {
   });
 
   const migrationPlan = createMigrationPlanCommand({
+    repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
+    platform: options.platform,
     validatePath,
   });
 
   const migration = createMigrationCommand({
+    repoRoot: options.repoRoot,
     home: options.home,
     stateRoot: options.stateRoot,
+    platform: options.platform,
     state,
     validatePath,
     ...(options.onMigrationApplyProgress === undefined
@@ -250,6 +255,12 @@ export function setupCli(options: SetupCliOptions) {
     ...(options.onMigrationBeforeTransaction === undefined
       ? {}
       : { onBeforeTransaction: options.onMigrationBeforeTransaction }),
+  });
+
+  const migrationCheck = createMigrationCheckCommand({
+    repoRoot: options.repoRoot,
+    home: options.home,
+    platform: options.platform,
   });
 
   const migrationScan = createMigrationScanCommand({
@@ -271,6 +282,7 @@ export function setupCli(options: SetupCliOptions) {
       plan,
       migrationPlan,
       migration,
+      migrationCheck,
       migrationScan,
     ],
     causes,

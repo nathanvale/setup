@@ -11,6 +11,7 @@ import {
   gateFailureFacts,
   nonCompletedTransactionResult,
   prepareConfigSplit,
+  unconfirmedMigrationResult,
 } from "./command-shared.ts";
 import {
   type ApplyExecutionResult,
@@ -38,7 +39,7 @@ export async function runMigrationApply(
   options: MigrationApplyRunOptions,
   capabilities: {
     readonly programs: ProgramsCapability;
-    readonly state: StateCapability<"migration.config-split">;
+    readonly state: StateCapability<"migration.step">;
   },
 ) {
   const prepared = await prepareConfigSplit(options, capabilities.programs);
@@ -78,7 +79,7 @@ export async function runMigrationApply(
       }
       planBox.value = preparedInside.plan;
       executionBox.value = await transaction.record(
-        "migration.config-split",
+        "migration.step",
         () =>
           Promise.resolve(
             executeConfigSplitApply(
@@ -112,14 +113,7 @@ export async function runMigrationApply(
     execution === null ||
     plan === null
   ) {
-    return {
-      causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
-      facts: {
-        message: `Migration apply for ${step} was not confirmed.`,
-        data: null,
-        ...(outcome.kind === "ran" ? { transaction: outcome.proof } : {}),
-      },
-    };
+    return unconfirmedMigrationResult("apply", step, outcome);
   }
 
   if (!execution.ok) {

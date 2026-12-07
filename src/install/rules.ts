@@ -278,7 +278,7 @@ const validLinkGroupMap = new Map<string, LinkGroup>(
   linkGroups.map((group) => [group, group]),
 );
 
-function toLinkGroup(value: unknown): LinkGroup | null {
+export function toLinkGroup(value: unknown): LinkGroup | null {
   if (typeof value !== "string") return null;
   return validLinkGroupMap.get(value) ?? null;
 }

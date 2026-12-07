@@ -1,5 +1,10 @@
 import type { ProgramsCapability } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
+import {
+  type LinkGroup,
+  linkGroups,
+  toLinkGroup,
+} from "../../install/rules.ts";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
 import {
@@ -68,6 +73,28 @@ export function nonCompletedTransactionResult(
   return null;
 }
 
+export function unconfirmedMigrationResult(
+  action: "apply" | "revert",
+  label: string,
+  outcome:
+    | {
+        readonly kind: "ran";
+        readonly proof: { readonly transactionState: string };
+      }
+    | { readonly kind: string },
+) {
+  return {
+    causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
+    facts: {
+      message: `Migration ${action} for ${label} was not confirmed.`,
+      data: null,
+      ...(outcome.kind === "ran" && "proof" in outcome
+        ? { transaction: outcome.proof }
+        : {}),
+    },
+  };
+}
+
 type ConfigSplitReadOptions = {
   readonly home: string;
   readonly stateRoot: string;
@@ -101,7 +128,7 @@ export const migrationNothingChanged = {
   inventoryComplete: true,
 } as const;
 
-export const configSplitStepArgument = {
+export const migrationStepArgument = {
   name: "step",
   summary: "Migration step name.",
   required: true,
@@ -109,10 +136,93 @@ export const configSplitStepArgument = {
     kind: "string",
     minLength: 1,
     maxLength: 32,
-    choices: ["config-split"],
+    choices: ["config-split", "layer-cutover"],
     pattern: null,
   },
 } as const;
+
+export const migrationGroupOption = {
+  name: "--group",
+  aliases: [],
+  summary:
+    "Link group name (required for layer-cutover, refused for config-split).",
+  required: false,
+  repeatable: false,
+  value: {
+    kind: "string",
+    minLength: 1,
+    maxLength: 32,
+    choices: linkGroups,
+    pattern: null,
+  },
+} as const;
+
+export function resolveStepGroup(
+  step: "config-split" | "layer-cutover",
+  rawGroup: string | undefined,
+):
+  | { readonly ok: true; readonly group: LinkGroup | null }
+  | { readonly ok: false; readonly message: string; readonly detail: string } {
+  if (step === "config-split") {
+    if (rawGroup !== undefined) {
+      return {
+        ok: false,
+        message:
+          "Refused: --group is only valid for layer-cutover, not config-split. Remove --group and run again.",
+        detail: "--group",
+      };
+    }
+    return { ok: true, group: null };
+  }
+  const group = toLinkGroup(rawGroup);
+  if (group === null) {
+    return {
+      ok: false,
+      message: `Refused: layer-cutover requires --group <name> (${linkGroups.join(", ")}). Pass --group and run again.`,
+      detail: "--group",
+    };
+  }
+  return { ok: true, group };
+}
+
+export function layerCutoverGateStations<Id extends string>(
+  commandIdentity: Id,
+) {
+  return [
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_MIGRATION_CONFIG_SPLIT_NOT_DONE",
+      trigger:
+        "No done, un-reverted config-split ledger exists before running layer-cutover.",
+      repairAction:
+        "Run setup migration apply config-split before running layer-cutover.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Run setup migration apply config-split, then run layer-cutover again.",
+        },
+      },
+      independentObservable: `${commandIdentity}:config-split-not-done`,
+    }),
+    station(causes, {
+      ...migrationStationWords,
+      commandIdentity,
+      causeCode: "DOMAIN_MIGRATION_DESTINATION_REAL",
+      trigger:
+        "A link-map destination is a real file or directory, or links outside the old checkout, graveyard, and setup checkout.",
+      repairAction:
+        "Inspect the reported destination path and reconcile it before running layer-cutover again.",
+      guidance: {
+        next: {
+          kind: "instruction",
+          text: "Inspect and reconcile the reported destination path, then run layer-cutover again.",
+        },
+      },
+      independentObservable: `${commandIdentity}:destination-real`,
+    }),
+  ] as const;
+}
 
 export function migrationHandoffGuidance(reason: string) {
   return {

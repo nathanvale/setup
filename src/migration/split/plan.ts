@@ -2,18 +2,24 @@ import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
+import { isUnchangedRow, prepareLayerCutover } from "../cutover/plan.ts";
 import {
   configSplitGateStations,
-  configSplitStepArgument,
   gateFailureFacts,
+  layerCutoverGateStations,
+  migrationGroupOption,
   migrationNothingChanged,
   migrationStationWords,
+  migrationStepArgument,
   prepareConfigSplit,
+  resolveStepGroup,
 } from "./command-shared.ts";
 
 type MigrationPlanCommandOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
+  readonly platform: string;
   readonly validatePath: PathValidator;
 };
 
@@ -25,8 +31,8 @@ export function createMigrationPlanCommand(
     route: ["migration", "plan"],
     summary: "Plan a gated migration step without changing anything.",
     input: {
-      arguments: [configSplitStepArgument],
-      options: [],
+      arguments: [migrationStepArgument],
+      options: [migrationGroupOption],
       constraints: [],
       deadlineSupported: false,
       additionalArguments: false,
@@ -44,8 +50,75 @@ export function createMigrationPlanCommand(
         independentObservable: "setup.migration.plan:planned",
       }),
       ...configSplitGateStations("setup.migration.plan"),
+      ...layerCutoverGateStations("setup.migration.plan"),
     ],
     run: async (input, context) => {
+      const checkedGroup = resolveStepGroup(input.step, input["--group"]);
+      if (!checkedGroup.ok) {
+        return context.result(
+          {
+            commandIdentity: "setup.migration.plan",
+            causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+          },
+          {
+            message: checkedGroup.message,
+            data: { step: input.step, detail: checkedGroup.detail },
+            effects: migrationNothingChanged,
+          },
+        );
+      }
+
+      if (input.step === "layer-cutover" && checkedGroup.group !== null) {
+        const prepared = prepareLayerCutover({
+          home: options.home,
+          stateRoot: options.stateRoot,
+          repoRoot: options.repoRoot,
+          platform: options.platform,
+          group: checkedGroup.group,
+        });
+        if (!prepared.ok) {
+          return context.result(
+            {
+              commandIdentity: "setup.migration.plan",
+              causeCode: prepared.causeCode,
+            },
+            {
+              message: prepared.message,
+              data: {
+                step: input.step,
+                group: checkedGroup.group,
+                detail: prepared.detail,
+              },
+              effects: migrationNothingChanged,
+            },
+          );
+        }
+        return context.result(
+          {
+            commandIdentity: "setup.migration.plan",
+            causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: `Planned ${input.step} for group ${prepared.group}: ${String(prepared.counts.repoint)} re-point, ${String(prepared.counts.unchanged)} unchanged.`,
+            data: {
+              step: input.step,
+              group: prepared.group,
+              counts: prepared.counts,
+              rowCount: prepared.rows.length,
+              rows: prepared.rows.map((row) => ({
+                action: row.action,
+                destination: row.destination,
+                unchanged: isUnchangedRow(row),
+                beforeTarget: row.before.linkTarget,
+                afterTarget: row.after.linkTarget,
+                state: row.state,
+              })),
+            },
+            effects: migrationNothingChanged,
+          },
+        );
+      }
+
       const prepared = await prepareConfigSplit(options, context.programs);
       if (!prepared.ok) {
         return context.result(

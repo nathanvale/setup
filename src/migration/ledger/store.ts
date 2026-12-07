@@ -1,6 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import {
+  type LinkGroup,
+  parseLayerCutoverLedgerGroup,
+} from "../../install/rules.ts";
 import {
   defaultLedgerFs,
   ensureDirectoryDurable,
@@ -60,16 +64,41 @@ export function findStepLedgerDirs(
   }
 }
 
+export function findGroupLedgerDirs(
+  stateRoot: string,
+  group: LinkGroup,
+): readonly string[] {
+  return findStepLedgerDirs(stateRoot, "layer-cutover").filter(
+    (dir) => parseLayerCutoverLedgerGroup(basename(dir)) === group,
+  );
+}
+
 export function createLedgerDir(
   stateRoot: string,
   step: MigrationStep,
+  fs: LedgerFs = defaultLedgerFs,
+): LedgerHandle {
+  return createNamedLedgerDir(stateRoot, step, fs);
+}
+
+export function createGroupLedgerDir(
+  stateRoot: string,
+  group: LinkGroup,
+  fs: LedgerFs = defaultLedgerFs,
+): LedgerHandle {
+  return createNamedLedgerDir(stateRoot, `layer-cutover-${group}`, fs);
+}
+
+function createNamedLedgerDir(
+  stateRoot: string,
+  prefix: string,
   fs: LedgerFs = defaultLedgerFs,
 ): LedgerHandle {
   const parent = migrationStateDir(stateRoot);
   ensureDirectoryDurable(parent, 0o700, fs);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const suffix = randomBytes(4).toString("hex");
-  const dir = join(parent, `${step}-${stamp}-${suffix}`);
+  const dir = join(parent, `${prefix}-${stamp}-${suffix}`);
   fs.mkdirSync(dir, { recursive: false, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
   fsyncDirectory(dir, fs);

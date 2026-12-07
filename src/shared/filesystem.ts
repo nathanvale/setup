@@ -126,7 +126,7 @@ export function loadProfilePlan(
   return { profile, activeLinks, activeSeeds, seedErrors, brewfilePath };
 }
 
-function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {
+export function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {
   const raw: unknown = JSON.parse(
     readFileSync(join(repoRoot, "config", "links.json"), "utf8"),
   );

@@ -374,7 +374,7 @@ describe("layer-cutover walking skeleton (AC-02, AC-03, AC-04, AC-05, AC-08)", (
       const afterHome = captureFingerprint(fixture.home);
       const diff = compareFingerprints(beforeHome, afterHome, {
         afterRevert: true,
-        allowLedgerFolder: join(fixture.stateRoot, "migration"),
+        allowLedgerFolder: fixture.stateRoot,
       });
       expect(diff.equal).toBe(true);
       expect(

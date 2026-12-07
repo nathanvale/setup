@@ -172,7 +172,7 @@ export async function runLayerCutoverApply(
     {
       command: "setup.migration",
       scope: {
-        resources: [{ resource: "migration", key: `layer-cutover:${group}` }],
+        resources: [{ resource: "migration", key: `layer-cutover-${group}` }],
       },
       facts: { action: "apply", step: "layer-cutover", group },
     },

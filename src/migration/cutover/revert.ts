@@ -292,7 +292,7 @@ export async function runLayerCutoverRevert(
     {
       command: "setup.migration",
       scope: {
-        resources: [{ resource: "migration", key: `layer-cutover:${group}` }],
+        resources: [{ resource: "migration", key: `layer-cutover-${group}` }],
       },
       facts: { action: "revert", step: "layer-cutover", group },
       supersedeUnresolved: true,

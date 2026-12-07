@@ -1,0 +1,149 @@
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { type CliRun, runSetupCli } from "./install-fixture.ts";
+import {
+  type ConfigSplitFixture,
+  createConfigSplitFixture,
+  runMigration,
+} from "./config-split-fixture.ts";
+
+type LayerCutoverFixture = ConfigSplitFixture & {
+  readonly stateRoot: string;
+  readonly shellLinkDestinations: readonly string[];
+  readonly appConfigLinkDestination: string;
+  readonly appConfigLedgerDir: string;
+};
+
+const shellFixtureLinks: readonly {
+  readonly relDest: string;
+  readonly relOldTarget: string;
+  readonly isDir?: boolean;
+}[] = [
+  { relDest: ".zshenv", relOldTarget: ".zshenv" },
+  { relDest: ".zshrc", relOldTarget: ".zshrc" },
+  { relDest: ".zprofile", relOldTarget: ".zprofile" },
+  { relDest: ".gitconfig", relOldTarget: ".gitconfig" },
+  { relDest: ".gitignore_global", relOldTarget: ".gitignore_global" },
+  { relDest: ".gitmessage", relOldTarget: ".gitmessage" },
+  { relDest: ".bunfig.toml", relOldTarget: "config/bun/bunfig.toml" },
+];
+
+function seedOldTarget(
+  checkout: string,
+  relOldTarget: string,
+  isDir?: boolean,
+): string {
+  const full = join(checkout, relOldTarget);
+  if (isDir === true) {
+    mkdirSync(full, { recursive: true });
+    writeFileSync(join(full, "placeholder"), "synthetic\n", "utf8");
+  } else {
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, "synthetic\n", "utf8");
+  }
+  return full;
+}
+
+export function createLayerCutoverFixture(
+  prefix = "setup-81-cutover-",
+): LayerCutoverFixture {
+  const split = createConfigSplitFixture(prefix);
+  const appliedSplit = runMigration(split, "apply");
+  if (appliedSplit.exitCode !== 0) {
+    throw new Error(
+      `Fixture config-split apply failed: ${appliedSplit.stdout} ${appliedSplit.stderr}`,
+    );
+  }
+
+  const shellLinkDestinations: string[] = [];
+  for (const item of shellFixtureLinks) {
+    const oldTarget = seedOldTarget(
+      split.checkout,
+      item.relOldTarget,
+      item.isDir,
+    );
+    const dest = join(split.home, item.relDest);
+    mkdirSync(dirname(dest), { recursive: true });
+    symlinkSync(oldTarget, dest);
+    shellLinkDestinations.push(dest);
+  }
+
+  const configGitDest = join(split.home, ".config", "git");
+  if (existsSync(configGitDest)) {
+    shellLinkDestinations.push(configGitDest);
+  }
+
+  const appConfigTarget = seedOldTarget(split.checkout, "config/bat", true);
+  const appConfigLinkDestination = join(split.home, ".config", "bat");
+  symlinkSync(appConfigTarget, appConfigLinkDestination);
+
+  const stateRoot = join(split.stateHome, "setup");
+  const appConfigLedgerDir = join(
+    stateRoot,
+    "migration",
+    "layer-cutover-app-config-2026-12-07T00-00-00-000Z-aaaa1111",
+  );
+  mkdirSync(appConfigLedgerDir, { recursive: true });
+  writeFileSync(
+    join(appConfigLedgerDir, "ledger.jsonl"),
+    `${JSON.stringify({
+      step: "layer-cutover",
+      action: "link",
+      destination: appConfigLinkDestination,
+      before: {
+        kind: "symlink",
+        linkTarget: appConfigTarget,
+        mode: 0o777,
+        owner: "0:0",
+        inode: "1",
+        size: "0",
+        loaded: false,
+      },
+      after: {
+        kind: "symlink",
+        linkTarget: appConfigTarget,
+        mode: 0o777,
+        owner: "0:0",
+        inode: "1",
+        size: "0",
+        loaded: false,
+      },
+      state: "done",
+    })}\n`,
+    { mode: 0o600 },
+  );
+
+  return {
+    ...split,
+    stateRoot,
+    shellLinkDestinations,
+    appConfigLinkDestination,
+    appConfigLedgerDir,
+  };
+}
+
+export function runLayerCutoverCli(
+  fixture: ConfigSplitFixture,
+  args: readonly string[],
+): CliRun {
+  return runSetupCli(args, fixture.env);
+}
+
+export function findGroupLedgerDirsInFixture(
+  stateHome: string,
+  group: string,
+): readonly string[] {
+  const migrationDir = join(stateHome, "setup", "migration");
+  if (!existsSync(migrationDir)) return [];
+  const prefix = `layer-cutover-${group}-`;
+  return readdirSync(migrationDir)
+    .filter((name) => name.startsWith(prefix) && name.length > prefix.length)
+    .sort()
+    .map((name) => join(migrationDir, name));
+}

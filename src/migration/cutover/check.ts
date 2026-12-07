@@ -184,7 +184,7 @@ export function createMigrationCheckCommand(
           causeCode: "DOMAIN_MIGRATION_GROUP_NOT_CLEAR",
         },
         {
-          message: `Link group ${group} still has ${String(findings.length)} path(s) resolving into the old checkout or graveyard: ${findings.map((item) => item.path).join(", ")}.`,
+          message: `Link group ${group} still has ${String(findings.length)} path(s) resolving into the old checkout or graveyard: ${findings.map((item) => item.path).join(", ")}. Repair: run setup migration plan layer-cutover --group ${group} then setup migration apply layer-cutover --group ${group}; for a path no row claims, add a row in config/links.json.`,
           data: { step: input.step, group, findings },
           effects: migrationNothingChanged,
         },

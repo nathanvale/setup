@@ -144,7 +144,9 @@ describe("link map rows for layer-cutover (AC-01)", () => {
           },
         ],
       }),
-    ).toThrow(/group/i);
+    ).toThrow(
+      /Repair: set "group" to one of shell, app-config, vscode, local-bin for this row in config\/links\.json\./,
+    );
 
     expect(() =>
       parseLinkMap({
@@ -158,7 +160,9 @@ describe("link map rows for layer-cutover (AC-01)", () => {
           },
         ],
       }),
-    ).toThrow(/group/i);
+    ).toThrow(
+      /Repair: set "group" to one of shell, app-config, vscode, local-bin for this row in config\/links\.json\./,
+    );
 
     const parsedSeeds = parseSeedMap({
       version: 1,

@@ -285,7 +285,7 @@ export function resolveStepGroup(
       return {
         ok: false,
         message:
-          "Refused: --group is only valid for layer-cutover, not config-split. Remove --group and run again.",
+          "Refused: --group is only valid for layer-cutover, not config-split. Repair: remove --group and run again.",
         detail: "--group",
       };
     }
@@ -295,7 +295,7 @@ export function resolveStepGroup(
   if (group === null) {
     return {
       ok: false,
-      message: `Refused: layer-cutover requires --group <name> (${linkGroups.join(", ")}). Pass --group and run again.`,
+      message: `Refused: layer-cutover requires --group <name> (${linkGroups.join(", ")}). Repair: pass --group <name> and run again.`,
       detail: "--group",
     };
   }

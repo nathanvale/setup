@@ -25,6 +25,12 @@ import {
 
 const repoRoot = join(import.meta.dir, "..");
 
+function readEnvelopeMessage(parsed: unknown): string {
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const message: unknown = Reflect.get(parsed, "message");
+  return typeof message === "string" ? message : "";
+}
+
 function readResultDataList(
   parsed: unknown,
   key: string,
@@ -132,6 +138,14 @@ describe("layer-cutover walking skeleton (AC-02, AC-03, AC-04, AC-05, AC-08)", (
           },
         },
       });
+      const checkBeforeMessage = readEnvelopeMessage(checkBefore.parsed);
+      expect(checkBeforeMessage).toContain("Repair:");
+      expect(checkBeforeMessage).toContain(
+        "setup migration plan layer-cutover --group shell",
+      );
+      expect(checkBeforeMessage).toContain(
+        "setup migration apply layer-cutover --group shell",
+      );
       const beforeFindings = readResultDataList(checkBefore.parsed, "findings");
       expect(beforeFindings.map((item) => String(item.path)).sort()).toEqual(
         [...fixture.shellLinkDestinations].sort(),

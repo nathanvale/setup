@@ -328,7 +328,7 @@ function parseLinkEntry(item: unknown): LinkEntry {
   const group = toLinkGroup(rawGroup);
   if (group === null) {
     throw new Error(
-      `Invalid or missing group in link map for ${base.destination}.`,
+      `Invalid or missing group in link map for ${base.destination}. Repair: set "group" to one of ${linkGroups.join(", ")} for this row in config/links.json.`,
     );
   }
   return {

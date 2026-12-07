@@ -35,6 +35,12 @@ import { testFolder } from "./support/test-folder.ts";
 
 const repoRoot = join(import.meta.dir, "..");
 
+function readEnvelopeMessage(parsed: unknown): string {
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const message: unknown = Reflect.get(parsed, "message");
+  return typeof message === "string" ? message : "";
+}
+
 function assertGateRefusal(
   fixture: {
     readonly home: string;
@@ -43,7 +49,7 @@ function assertGateRefusal(
   },
   args: readonly string[],
   expectedCause: string,
-): void {
+): { readonly parsed: unknown; readonly stdout: string } {
   const beforeHome = captureFingerprint(fixture.home);
   const beforeState = captureFingerprint(fixture.stateHome);
   const run = runLayerCutoverCli(fixture, args);
@@ -60,6 +66,7 @@ function assertGateRefusal(
     compareFingerprints(beforeState, captureFingerprint(fixture.stateHome))
       .equal,
   ).toBe(true);
+  return run;
 }
 
 describe("layer-cutover gates (AC-06) and group partition property", () => {
@@ -178,25 +185,35 @@ describe("layer-cutover gates (AC-06) and group partition property", () => {
   test("refuses with PRECONDITION_FAILED for leftover .setup-tmp, missing --group, or --group on config-split", () => {
     const fixture = createLayerCutoverFixture("setup-81-gate-precond-");
     try {
-      assertGateRefusal(
+      const missingGroupPlan = assertGateRefusal(
         fixture,
         ["migration", "plan", "layer-cutover", "--json"],
         "DOMAIN_MIGRATION_PRECONDITION_FAILED",
       );
-      assertGateRefusal(
+      expect(readEnvelopeMessage(missingGroupPlan.parsed)).toContain("Repair:");
+      const missingGroupApply = assertGateRefusal(
         fixture,
         ["migration", "apply", "layer-cutover", "--json"],
         "DOMAIN_MIGRATION_PRECONDITION_FAILED",
       );
-      assertGateRefusal(
+      expect(readEnvelopeMessage(missingGroupApply.parsed)).toContain(
+        "Repair:",
+      );
+      const misplacedGroupPlan = assertGateRefusal(
         fixture,
         ["migration", "plan", "config-split", "--group", "shell", "--json"],
         "DOMAIN_MIGRATION_PRECONDITION_FAILED",
       );
-      assertGateRefusal(
+      expect(readEnvelopeMessage(misplacedGroupPlan.parsed)).toContain(
+        "Repair:",
+      );
+      const misplacedGroupApply = assertGateRefusal(
         fixture,
         ["migration", "apply", "config-split", "--group", "shell", "--json"],
         "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      );
+      expect(readEnvelopeMessage(misplacedGroupApply.parsed)).toContain(
+        "Repair:",
       );
 
       const leftover = `${join(fixture.home, ".zshenv")}.setup-tmp`;

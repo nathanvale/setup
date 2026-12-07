@@ -47,7 +47,7 @@ export async function runMigrationApply(
   const recorded = await runRecordedMigrationStep({
     action: "apply",
     label: step,
-    scopeKey: step,
+    scopeKeys: [step],
     facts: { action: "apply", step },
     state: options.state,
     stateCapability: capabilities.state,

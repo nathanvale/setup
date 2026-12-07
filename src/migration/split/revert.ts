@@ -36,7 +36,7 @@ export async function runMigrationRevert(
   const recorded = await runRecordedMigrationStep({
     action: "revert",
     label: step,
-    scopeKey: step,
+    scopeKeys: [step],
     facts: { action: "revert", step },
     supersedeUnresolved: true,
     state: options.state,

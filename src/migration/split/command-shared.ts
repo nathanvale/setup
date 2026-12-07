@@ -132,7 +132,7 @@ export async function runRecordedMigrationStep<
 >(params: {
   readonly action: "apply" | "revert";
   readonly label: string;
-  readonly scopeKey: string;
+  readonly scopeKeys: readonly [string, ...string[]];
   readonly facts: Readonly<Record<string, string>>;
   readonly supersedeUnresolved?: boolean;
   readonly state: SetupStateAddon;
@@ -151,7 +151,10 @@ export async function runRecordedMigrationStep<
     {
       command: "setup.migration",
       scope: {
-        resources: [{ resource: "migration", key: params.scopeKey }],
+        resources: params.scopeKeys.map((key) => ({
+          resource: "migration",
+          key,
+        })),
       },
       facts: params.facts,
       ...(params.supersedeUnresolved === true

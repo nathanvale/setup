@@ -163,7 +163,7 @@ export async function runLayerCutoverApply(
   const recorded = await runRecordedMigrationStep({
     action: "apply",
     label: `layer-cutover (${group})`,
-    scopeKey: `layer-cutover-${group}`,
+    scopeKeys: [`layer-cutover-${group}`, "config-split"],
     facts: { action: "apply", step: "layer-cutover", group },
     state: options.state,
     stateCapability,

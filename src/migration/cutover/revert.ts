@@ -271,7 +271,7 @@ export async function runLayerCutoverRevert(
   const recorded = await runRecordedMigrationStep({
     action: "revert",
     label: `layer-cutover (${group})`,
-    scopeKey: `layer-cutover-${group}`,
+    scopeKeys: [`layer-cutover-${group}`, "config-split"],
     facts: { action: "revert", step: "layer-cutover", group },
     supersedeUnresolved: true,
     state: options.state,

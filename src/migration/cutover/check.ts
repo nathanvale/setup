@@ -1,5 +1,5 @@
 import { lstatSync, readlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import {
@@ -64,15 +64,46 @@ const requiredGroupOption = {
   },
 } as const;
 
+function findOldCheckoutAncestorLinkTarget(
+  destination: string,
+  home: string,
+  oldRoots: readonly string[],
+): string | null {
+  const cleanHome = resolve(home);
+  let current = dirname(destination);
+  while (current !== cleanHome && isPathInsideRoots(current, [cleanHome])) {
+    if (isSymlinkInsideRoots(current, oldRoots)) {
+      return readlinkSync(current);
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
 function inspectSingleClaimedPath(
   destination: string,
+  home: string,
   oldRoots: readonly string[],
 ): GroupCheckFinding | null {
   let isSymlink: boolean;
   try {
     isSymlink = lstatSync(destination).isSymbolicLink();
   } catch (error) {
-    if (isMissingError(error)) return null;
+    if (isMissingError(error)) {
+      const ancestorTarget = findOldCheckoutAncestorLinkTarget(
+        destination,
+        home,
+        oldRoots,
+      );
+      if (ancestorTarget === null) return null;
+      return {
+        path: destination,
+        claimed: true,
+        linkTarget: ancestorTarget,
+      };
+    }
     throw error;
   }
   if (isSymlink) {
@@ -108,7 +139,11 @@ function inspectClaimedGroupLinks(
     const destination = resolve(
       expandHomePath(entry.destination, options.home),
     );
-    const finding = inspectSingleClaimedPath(destination, oldRoots);
+    const finding = inspectSingleClaimedPath(
+      destination,
+      options.home,
+      oldRoots,
+    );
     if (finding !== null) findings.push(finding);
   }
   return findings;

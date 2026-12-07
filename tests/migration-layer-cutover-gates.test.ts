@@ -17,6 +17,7 @@ import {
   linkGroups,
   linksForProfile,
   parseLinkMap,
+  resolveProfile,
 } from "../src/install/rules.ts";
 import { prepareLayerCutover } from "../src/migration/cutover/plan.ts";
 import {
@@ -322,6 +323,121 @@ describe("layer-cutover gates (AC-06) and group partition property", () => {
       expect(checked.stdout).toContain(join(fixture.home, ".zshenv"));
     } finally {
       rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
+  test("AC-04: check fails when ~/.config links to a missing old checkout and stays clear with a real ~/.config folder", () => {
+    const root = testFolder("setup-81-fix3-ancestor-");
+    try {
+      const home = join(root, "home");
+      const stateHome = join(root, "state");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stateHome, { recursive: true });
+
+      const missingOldConfig = join(home, "code", "dotfiles", "config");
+      const configLink = join(home, ".config");
+      symlinkSync(missingOldConfig, configLink);
+
+      const env: Readonly<Record<string, string>> = {
+        HOME: home,
+        XDG_STATE_HOME: stateHome,
+      };
+
+      const profile = resolveProfile(undefined, process.platform);
+      const allLinks = parseLinkMap(
+        JSON.parse(
+          readFileSync(join(repoRoot, "config", "links.json"), "utf8"),
+        ),
+      );
+      const expectedConfigShellPaths = linksForProfile(allLinks, profile)
+        .filter(
+          (entry) =>
+            entry.group === "shell" &&
+            entry.destination.startsWith("~/.config/"),
+        )
+        .map((entry) => resolve(expandHomePath(entry.destination, home)))
+        .sort();
+      expect(expectedConfigShellPaths).toContain(
+        resolve(join(home, ".config", "git")),
+      );
+
+      const beforeHome = captureFingerprint(home);
+      const beforeState = captureFingerprint(stateHome);
+      const checked = runLayerCutoverCli({ env }, [
+        "migration",
+        "check",
+        "layer-cutover",
+        "--group",
+        "shell",
+        "--json",
+      ]);
+      expect(checked.exitCode).toBe(3);
+      expect(checked.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.migration.check",
+          causeCode: "DOMAIN_MIGRATION_GROUP_NOT_CLEAR",
+        },
+      });
+      const resultObj: unknown =
+        typeof checked.parsed === "object" && checked.parsed !== null
+          ? Reflect.get(checked.parsed, "result")
+          : null;
+      const dataObj: unknown =
+        typeof resultObj === "object" && resultObj !== null
+          ? Reflect.get(resultObj, "data")
+          : null;
+      const rawFindings: unknown =
+        typeof dataObj === "object" && dataObj !== null
+          ? Reflect.get(dataObj, "findings")
+          : null;
+      const actualPaths = Array.isArray(rawFindings)
+        ? rawFindings
+            .map((item: unknown) =>
+              typeof item === "object" && item !== null
+                ? String(Reflect.get(item, "path"))
+                : "",
+            )
+            .sort()
+        : [];
+      expect(actualPaths).toEqual(expectedConfigShellPaths);
+      expect(
+        compareFingerprints(beforeHome, captureFingerprint(home)).equal,
+      ).toBe(true);
+      expect(
+        compareFingerprints(beforeState, captureFingerprint(stateHome)).equal,
+      ).toBe(true);
+
+      unlinkSync(configLink);
+      mkdirSync(configLink);
+
+      const clearCheck = runLayerCutoverCli({ env }, [
+        "migration",
+        "check",
+        "layer-cutover",
+        "--group",
+        "shell",
+        "--json",
+      ]);
+      expect({
+        exitCode: clearCheck.exitCode,
+        stderr: clearCheck.stderr,
+      }).toEqual({
+        exitCode: 0,
+        stderr: "",
+      });
+      expect(clearCheck.parsed).toMatchObject({
+        result: {
+          commandIdentity: "setup.migration.check",
+          causeCode: "SUCCESS_UNCHANGED",
+          data: {
+            step: "layer-cutover",
+            group: "shell",
+            findings: [],
+          },
+        },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

@@ -154,6 +154,12 @@ export function runLayerCutoverCli(
   return runSetupCli(args, fixture.env);
 }
 
+export function readEnvelopeMessage(parsed: unknown): string {
+  if (typeof parsed !== "object" || parsed === null) return "";
+  const message: unknown = Reflect.get(parsed, "message");
+  return typeof message === "string" ? message : "";
+}
+
 export function findGroupLedgerDirsInFixture(
   stateHome: string,
   group: string,

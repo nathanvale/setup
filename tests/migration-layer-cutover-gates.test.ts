@@ -30,17 +30,12 @@ import {
 } from "./support/fingerprint.ts";
 import {
   createLayerCutoverFixture,
+  readEnvelopeMessage,
   runLayerCutoverCli,
 } from "./support/layer-cutover-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 const repoRoot = join(import.meta.dir, "..");
-
-function readEnvelopeMessage(parsed: unknown): string {
-  if (typeof parsed !== "object" || parsed === null) return "";
-  const message: unknown = Reflect.get(parsed, "message");
-  return typeof message === "string" ? message : "";
-}
 
 function assertGateRefusal(
   fixture: {

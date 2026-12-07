@@ -19,9 +19,8 @@ import {
 } from "../ledger/types.ts";
 import type { BeforeTransactionHook } from "../split/apply.ts";
 import {
-  migrationNothingChanged,
-  nonCompletedTransactionResult,
-  unconfirmedMigrationResult,
+  revertFailureResult,
+  runRecordedMigrationStep,
 } from "../split/command-shared.ts";
 import type { RevertValidationFailure } from "../split/revert-confinement.ts";
 import { revertValidationFail } from "../split/revert-confinement.ts";
@@ -265,110 +264,47 @@ export async function runLayerCutoverRevert(
 ) {
   const validated = validateLayerCutoverRevert(options.stateRoot, group);
   if (!validated.ok) {
-    return {
-      causeCode: validated.causeCode,
-      facts: {
-        message: validated.message,
-        data: { step: "layer-cutover", group, detail: validated.detail },
-        effects: migrationNothingChanged,
-      },
-    };
+    return revertFailureResult("layer-cutover", validated, group);
   }
 
   await options.onBeforeTransaction?.();
-
-  const validationFailureBox: { value: RevertValidationFailure | null } = {
-    value: null,
-  };
-  const validatedBox: { value: ValidatedLayerCutoverRevert | null } = {
-    value: null,
-  };
-  const summaryBox: { value: { readonly rowsUndone: number } | null } = {
-    value: null,
-  };
-
-  const outcome = await options.state.transaction(
+  const recorded = await runRecordedMigrationStep({
+    action: "revert",
+    label: `layer-cutover (${group})`,
+    scopeKey: `layer-cutover-${group}`,
+    facts: { action: "revert", step: "layer-cutover", group },
+    supersedeUnresolved: true,
+    state: options.state,
     stateCapability,
-    {
-      command: "setup.migration",
-      scope: {
-        resources: [{ resource: "migration", key: `layer-cutover-${group}` }],
-      },
-      facts: { action: "revert", step: "layer-cutover", group },
-      supersedeUnresolved: true,
-    },
-    async (transaction) => {
-      const validatedInside = validateLayerCutoverRevert(
-        options.stateRoot,
-        group,
-      );
-      if (!validatedInside.ok) {
-        validationFailureBox.value = validatedInside;
-        return;
-      }
-      validatedBox.value = validatedInside;
-      summaryBox.value = await transaction.record(
-        "migration.step",
-        () =>
-          Promise.resolve(
-            executeLayerCutoverRevert(
-              validatedInside,
-              options.onRevertProgress,
-            ),
-          ),
-        () => Promise.resolve(existsSync(validatedInside.handle.revertedPath)),
+    prepareInside: () => {
+      const inside = validateLayerCutoverRevert(options.stateRoot, group);
+      return Promise.resolve(
+        inside.ok
+          ? { ok: true as const, value: inside }
+          : { ok: false as const, failure: inside },
       );
     },
-  );
+    execute: (validatedInside) =>
+      executeLayerCutoverRevert(validatedInside, options.onRevertProgress),
+    confirm: (_result, validatedInside) =>
+      existsSync(validatedInside.handle.revertedPath),
+    formatFailure: (failure) =>
+      revertFailureResult("layer-cutover", failure, group),
+  });
 
-  if (validationFailureBox.value !== null) {
-    return {
-      causeCode: validationFailureBox.value.causeCode,
-      facts: {
-        message: validationFailureBox.value.message,
-        data: {
-          step: "layer-cutover",
-          group,
-          detail: validationFailureBox.value.detail,
-        },
-        effects: migrationNothingChanged,
-      },
-    };
-  }
-
-  const nonCompleted = nonCompletedTransactionResult(
-    "revert",
-    `layer-cutover (${group})`,
-    outcome,
-  );
-  if (nonCompleted !== null) return nonCompleted;
-
-  const summary = summaryBox.value;
-  const validatedInside = validatedBox.value;
-  if (
-    outcome.kind !== "ran" ||
-    outcome.proof.transactionState !== "completed" ||
-    summary === null ||
-    validatedInside === null
-  ) {
-    return unconfirmedMigrationResult(
-      "revert",
-      `layer-cutover (${group})`,
-      outcome,
-    );
-  }
+  if (recorded.status !== "completed") return recorded.result;
 
   return {
     causeCode: "SUCCESS_COMPLETED" as const satisfies keyof typeof commonCauses,
     facts: {
-      message: `Reverted layer-cutover for group ${group}: ${String(summary.rowsUndone)} link(s) restored.`,
+      message: `Reverted layer-cutover for group ${group}: ${String(recorded.executed.rowsUndone)} link(s) restored.`,
       data: {
         step: "layer-cutover",
         group,
-        ledgerDir: validatedInside.handle.dir,
-        rowsUndone: summary.rowsUndone,
+        ledgerDir: recorded.prepared.handle.dir,
+        rowsUndone: recorded.executed.rowsUndone,
       },
-      transaction: outcome.proof,
+      transaction: recorded.proof,
     },
   };
 }

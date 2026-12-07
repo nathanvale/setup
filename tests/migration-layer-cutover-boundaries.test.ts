@@ -33,65 +33,120 @@ function readLinkTarget(entry: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function mutateFirstRepointRowToBoundary(
-  ledgerDir: string,
-  boundary: BoundaryKind,
-): void {
-  const ledgerPath = join(ledgerDir, "ledger.jsonl");
-  const rows = readLedgerRows(ledgerPath.replace(/\/ledger\.jsonl$/, ""));
-  const firstIdx = rows.findIndex(
-    (row) => readLinkTarget(row.before) !== readLinkTarget(row.after),
-  );
-  if (firstIdx < 0) throw new Error("Expected at least one re-point row.");
+function replaceSymlink(dest: string, target: string): void {
+  unlinkSync(dest);
+  symlinkSync(target, dest);
+}
 
-  for (let index = firstIdx; index < rows.length; index += 1) {
+function applyBoundaryToRow(
+  row: Record<string, unknown>,
+  dest: string,
+  origTarget: string,
+  newTarget: string,
+  boundary: BoundaryKind,
+): Record<string, unknown> {
+  const tempPath = `${dest}.setup-tmp`;
+  if (boundary === "planned") {
+    replaceSymlink(dest, origTarget);
+    return { ...row, state: "planned" };
+  }
+  if (boundary === "started-before-tmp") {
+    replaceSymlink(dest, origTarget);
+    return { ...row, state: "started" };
+  }
+  if (boundary === "started-with-tmp") {
+    replaceSymlink(dest, origTarget);
+    symlinkSync(newTarget, tempPath);
+    return { ...row, state: "started" };
+  }
+  if (boundary === "started-after-rename") {
+    return { ...row, state: "started" };
+  }
+  if (boundary === "reverting-with-orig-tmp") {
+    symlinkSync(origTarget, tempPath);
+    return { ...row, state: "reverting" };
+  }
+  replaceSymlink(dest, origTarget);
+  return { ...row, state: "reverting" };
+}
+
+function writeRowsToLedger(
+  ledgerDir: string,
+  rows: readonly Record<string, unknown>[],
+): void {
+  writeFileSync(
+    join(ledgerDir, "ledger.jsonl"),
+    `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
+    { mode: 0o600 },
+  );
+}
+
+function findRepointIndices(
+  rows: readonly Record<string, unknown>[],
+): readonly number[] {
+  const indices: number[] = [];
+  for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     if (row === undefined) continue;
     const origTarget = readLinkTarget(row.before);
     const newTarget = readLinkTarget(row.after);
-    const dest = String(row.destination);
-    if (origTarget === null || newTarget === null || origTarget === newTarget) {
-      continue;
-    }
-
-    if (index > firstIdx) {
-      unlinkSync(dest);
-      symlinkSync(origTarget, dest);
-      rows[index] = { ...row, state: "planned" };
-      continue;
-    }
-
-    const tempPath = `${dest}.setup-tmp`;
-    if (boundary === "planned") {
-      unlinkSync(dest);
-      symlinkSync(origTarget, dest);
-      rows[index] = { ...row, state: "planned" };
-    } else if (boundary === "started-before-tmp") {
-      unlinkSync(dest);
-      symlinkSync(origTarget, dest);
-      rows[index] = { ...row, state: "started" };
-    } else if (boundary === "started-with-tmp") {
-      unlinkSync(dest);
-      symlinkSync(origTarget, dest);
-      symlinkSync(newTarget, tempPath);
-      rows[index] = { ...row, state: "started" };
-    } else if (boundary === "started-after-rename") {
-      rows[index] = { ...row, state: "started" };
-    } else if (boundary === "reverting-with-orig-tmp") {
-      symlinkSync(origTarget, tempPath);
-      rows[index] = { ...row, state: "reverting" };
-    } else {
-      unlinkSync(dest);
-      symlinkSync(origTarget, dest);
-      rows[index] = { ...row, state: "reverting" };
+    if (origTarget !== null && newTarget !== null && origTarget !== newTarget) {
+      indices.push(index);
     }
   }
+  return indices;
+}
 
-  writeFileSync(
-    ledgerPath,
-    `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
-    { mode: 0o600 },
-  );
+function mutateFirstRepointRowToBoundary(
+  ledgerDir: string,
+  boundary: BoundaryKind,
+): void {
+  const rows = readLedgerRows(ledgerDir);
+  const repointIndices = findRepointIndices(rows);
+  const firstIdx = repointIndices[0];
+  if (firstIdx === undefined) {
+    throw new Error("Expected at least one re-point row.");
+  }
+
+  for (const index of repointIndices) {
+    const row = rows[index];
+    if (row === undefined) continue;
+    const origTarget = readLinkTarget(row.before);
+    const newTarget = readLinkTarget(row.after);
+    if (origTarget === null || newTarget === null) continue;
+    const dest = String(row.destination);
+    rows[index] =
+      index === firstIdx
+        ? applyBoundaryToRow(row, dest, origTarget, newTarget, boundary)
+        : applyBoundaryToRow(row, dest, origTarget, newTarget, "planned");
+  }
+
+  writeRowsToLedger(ledgerDir, rows);
+}
+
+function simulateInterruptedRevert(ledgerDir: string): void {
+  const rows = readLedgerRows(ledgerDir);
+  const repointIndices = findRepointIndices(rows);
+  expect(repointIndices.length).toBeGreaterThanOrEqual(2);
+  const lastIdx = repointIndices[repointIndices.length - 1];
+  const prevIdx = repointIndices[repointIndices.length - 2];
+  if (lastIdx === undefined || prevIdx === undefined) return;
+
+  const lastRow = rows[lastIdx];
+  const prevRow = rows[prevIdx];
+  if (lastRow === undefined || prevRow === undefined) return;
+
+  const lastOrig = readLinkTarget(lastRow.before);
+  if (lastOrig !== null) {
+    replaceSymlink(String(lastRow.destination), lastOrig);
+    rows[lastIdx] = { ...lastRow, state: "reverted" };
+  }
+  const prevOrig = readLinkTarget(prevRow.before);
+  if (prevOrig !== null) {
+    symlinkSync(prevOrig, `${String(prevRow.destination)}.setup-tmp`);
+    rows[prevIdx] = { ...prevRow, state: "reverting" };
+  }
+  writeRowsToLedger(ledgerDir, rows);
 }
 
 describe("layer-cutover revert boundaries and recovery (AC-05)", () => {
@@ -191,52 +246,11 @@ describe("layer-cutover revert boundaries and recovery (AC-05)", () => {
       )[0];
       expect(ledgerDir).toBeDefined();
       if (ledgerDir !== undefined) {
-        const ledgerPath = join(ledgerDir, "ledger.jsonl");
-        const rows = readLedgerRows(ledgerDir);
-        const repointIndices: number[] = [];
-        for (let index = 0; index < rows.length; index += 1) {
-          const row = rows[index];
-          if (row === undefined) continue;
-          const origTarget = readLinkTarget(row.before);
-          const newTarget = readLinkTarget(row.after);
-          if (
-            origTarget !== null &&
-            newTarget !== null &&
-            origTarget !== newTarget
-          ) {
-            repointIndices.push(index);
-          }
-        }
-        expect(repointIndices.length).toBeGreaterThanOrEqual(2);
-        const lastIdx = repointIndices[repointIndices.length - 1];
-        const prevIdx = repointIndices[repointIndices.length - 2];
-        if (lastIdx !== undefined && prevIdx !== undefined) {
-          const lastRow = rows[lastIdx];
-          const prevRow = rows[prevIdx];
-          if (lastRow !== undefined && prevRow !== undefined) {
-            const lastOrig = readLinkTarget(lastRow.before);
-            const lastDest = String(lastRow.destination);
-            if (lastOrig !== null) {
-              unlinkSync(lastDest);
-              symlinkSync(lastOrig, lastDest);
-              rows[lastIdx] = { ...lastRow, state: "reverted" };
-            }
-
-            const prevOrig = readLinkTarget(prevRow.before);
-            const prevDest = String(prevRow.destination);
-            if (prevOrig !== null) {
-              symlinkSync(prevOrig, `${prevDest}.setup-tmp`);
-              rows[prevIdx] = { ...prevRow, state: "reverting" };
-            }
-          }
-        }
-        writeFileSync(
-          ledgerPath,
-          `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`,
-          { mode: 0o600 },
-        );
+        simulateInterruptedRevert(ledgerDir);
         expect(existsSync(join(ledgerDir, "reverted.json"))).toBe(false);
-        expect(readFileSync(ledgerPath, "utf8")).toContain('"reverted"');
+        expect(readFileSync(join(ledgerDir, "ledger.jsonl"), "utf8")).toContain(
+          '"reverted"',
+        );
       }
 
       const secondRevert = runLayerCutoverCli(fixture, [

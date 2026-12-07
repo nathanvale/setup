@@ -3,15 +3,10 @@ import type { commonCauses, StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import type { BeforeTransactionHook } from "./apply.ts";
 import {
-  migrationNothingChanged,
-  nonCompletedTransactionResult,
-  unconfirmedMigrationResult,
+  revertFailureResult,
+  runRecordedMigrationStep,
 } from "./command-shared.ts";
-import type { RevertValidationFailure } from "./revert-confinement.ts";
-import {
-  type ValidatedConfigSplitRevert,
-  validateConfigSplitRevert,
-} from "./revert-validate.ts";
+import { validateConfigSplitRevert } from "./revert-validate.ts";
 import {
   executeConfigSplitRevert,
   type RevertProgressHook,
@@ -34,98 +29,46 @@ export async function runMigrationRevert(
 ) {
   const validated = validateConfigSplitRevert(options.home, options.stateRoot);
   if (!validated.ok) {
-    return {
-      causeCode: validated.causeCode,
-      facts: {
-        message: validated.message,
-        data: { step, detail: validated.detail },
-        effects: migrationNothingChanged,
-      },
-    };
+    return revertFailureResult(step, validated);
   }
 
   await options.onBeforeTransaction?.();
-
-  const validationFailureBox: { value: RevertValidationFailure | null } = {
-    value: null,
-  };
-  const validatedBox: { value: ValidatedConfigSplitRevert | null } = {
-    value: null,
-  };
-  const summaryBox: {
-    value: {
-      readonly rowsUndone: number;
-      readonly carriedBack: number;
-    } | null;
-  } = { value: null };
-
-  const outcome = await options.state.transaction(
+  const recorded = await runRecordedMigrationStep({
+    action: "revert",
+    label: step,
+    scopeKey: step,
+    facts: { action: "revert", step },
+    supersedeUnresolved: true,
+    state: options.state,
     stateCapability,
-    {
-      command: "setup.migration",
-      scope: {
-        resources: [{ resource: "migration", key: step }],
-      },
-      facts: { action: "revert", step },
-      supersedeUnresolved: true,
-    },
-    async (transaction) => {
-      const validatedInside = validateConfigSplitRevert(
-        options.home,
-        options.stateRoot,
-      );
-      if (!validatedInside.ok) {
-        validationFailureBox.value = validatedInside;
-        return;
-      }
-      validatedBox.value = validatedInside;
-      summaryBox.value = await transaction.record(
-        "migration.step",
-        () =>
-          Promise.resolve(
-            executeConfigSplitRevert(validatedInside, options.onRevertProgress),
-          ),
-        () => Promise.resolve(existsSync(validatedInside.handle.revertedPath)),
+    prepareInside: () => {
+      const inside = validateConfigSplitRevert(options.home, options.stateRoot);
+      return Promise.resolve(
+        inside.ok
+          ? { ok: true as const, value: inside }
+          : { ok: false as const, failure: inside },
       );
     },
-  );
+    execute: (validatedInside) =>
+      executeConfigSplitRevert(validatedInside, options.onRevertProgress),
+    confirm: (_result, validatedInside) =>
+      existsSync(validatedInside.handle.revertedPath),
+    formatFailure: (failure) => revertFailureResult(step, failure),
+  });
 
-  if (validationFailureBox.value !== null) {
-    return {
-      causeCode: validationFailureBox.value.causeCode,
-      facts: {
-        message: validationFailureBox.value.message,
-        data: { step, detail: validationFailureBox.value.detail },
-        effects: migrationNothingChanged,
-      },
-    };
-  }
-
-  const nonCompleted = nonCompletedTransactionResult("revert", step, outcome);
-  if (nonCompleted !== null) return nonCompleted;
-
-  const completedSummary = summaryBox.value;
-  const validatedInside = validatedBox.value;
-  if (
-    outcome.kind !== "ran" ||
-    outcome.proof.transactionState !== "completed" ||
-    completedSummary === null ||
-    validatedInside === null
-  ) {
-    return unconfirmedMigrationResult("revert", step, outcome);
-  }
+  if (recorded.status !== "completed") return recorded.result;
 
   return {
     causeCode: "SUCCESS_COMPLETED" as const satisfies keyof typeof commonCauses,
     facts: {
-      message: `Reverted ${step}: ${String(completedSummary.rowsUndone)} ledger rows undone, ${String(completedSummary.carriedBack)} post-apply entries carried back.`,
+      message: `Reverted ${step}: ${String(recorded.executed.rowsUndone)} ledger rows undone, ${String(recorded.executed.carriedBack)} post-apply entries carried back.`,
       data: {
         step,
-        ledgerDir: validatedInside.handle.dir,
-        rowsUndone: completedSummary.rowsUndone,
-        carriedBack: completedSummary.carriedBack,
+        ledgerDir: recorded.prepared.handle.dir,
+        rowsUndone: recorded.executed.rowsUndone,
+        carriedBack: recorded.executed.carriedBack,
       },
-      transaction: outcome.proof,
+      transaction: recorded.proof,
     },
   };
 }

@@ -1,5 +1,6 @@
-import type { ProgramsCapability } from "agent-cli-kernel";
+import type { ProgramsCapability, StateCapability } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
+import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
   type LinkGroup,
   linkGroups,
@@ -33,7 +34,29 @@ export function gateFailureFacts(
   } as const;
 }
 
-export function nonCompletedTransactionResult(
+export function revertFailureResult<CauseCode extends string>(
+  step: string,
+  failure: {
+    readonly causeCode: CauseCode;
+    readonly message: string;
+    readonly detail: string;
+  },
+  group?: LinkGroup,
+) {
+  return {
+    causeCode: failure.causeCode,
+    facts: {
+      message: failure.message,
+      data:
+        group === undefined
+          ? { step, detail: failure.detail }
+          : { step, group, detail: failure.detail },
+      effects: migrationNothingChanged,
+    },
+  };
+}
+
+function nonCompletedTransactionResult(
   action: "apply" | "revert",
   step: string,
   outcome:
@@ -73,13 +96,13 @@ export function nonCompletedTransactionResult(
   return null;
 }
 
-export function unconfirmedMigrationResult(
+function unconfirmedMigrationResult<Proof>(
   action: "apply" | "revert",
   label: string,
   outcome:
     | {
         readonly kind: "ran";
-        readonly proof: { readonly transactionState: string };
+        readonly proof: Proof;
       }
     | { readonly kind: string },
 ) {
@@ -92,6 +115,97 @@ export function unconfirmedMigrationResult(
         ? { transaction: outcome.proof }
         : {}),
     },
+  };
+}
+
+type SetupStateAddon = ReturnType<typeof stateAddon>;
+
+type PreparedStepResult<Prepared, Failure> =
+  | { readonly ok: true; readonly value: Prepared }
+  | { readonly ok: false; readonly failure: Failure };
+
+export async function runRecordedMigrationStep<
+  Prepared,
+  Failure,
+  Executed,
+  FailureResult,
+>(params: {
+  readonly action: "apply" | "revert";
+  readonly label: string;
+  readonly scopeKey: string;
+  readonly facts: Readonly<Record<string, string>>;
+  readonly supersedeUnresolved?: boolean;
+  readonly state: SetupStateAddon;
+  readonly stateCapability: StateCapability<"migration.step">;
+  readonly prepareInside: () => Promise<PreparedStepResult<Prepared, Failure>>;
+  readonly execute: (prepared: Prepared) => Executed;
+  readonly confirm: (executed: Executed, prepared: Prepared) => boolean;
+  readonly formatFailure: (failure: Failure) => FailureResult;
+}) {
+  const failureBox: { value: Failure | null } = { value: null };
+  const preparedBox: { value: Prepared | null } = { value: null };
+  const executedBox: { value: Executed | null } = { value: null };
+
+  const outcome = await params.state.transaction(
+    params.stateCapability,
+    {
+      command: "setup.migration",
+      scope: {
+        resources: [{ resource: "migration", key: params.scopeKey }],
+      },
+      facts: params.facts,
+      ...(params.supersedeUnresolved === true
+        ? { supersedeUnresolved: true }
+        : {}),
+    },
+    async (transaction) => {
+      const checked = await params.prepareInside();
+      if (!checked.ok) {
+        failureBox.value = checked.failure;
+        return;
+      }
+      preparedBox.value = checked.value;
+      executedBox.value = await transaction.record(
+        "migration.step",
+        () => Promise.resolve(params.execute(checked.value)),
+        (result) => Promise.resolve(params.confirm(result, checked.value)),
+      );
+    },
+  );
+
+  if (failureBox.value !== null) {
+    return {
+      status: "non-completed" as const,
+      result: params.formatFailure(failureBox.value),
+    };
+  }
+
+  const nonCompleted = nonCompletedTransactionResult(
+    params.action,
+    params.label,
+    outcome,
+  );
+  if (nonCompleted !== null) {
+    return { status: "non-completed" as const, result: nonCompleted };
+  }
+
+  if (
+    outcome.kind !== "ran" ||
+    outcome.proof.transactionState !== "completed" ||
+    executedBox.value === null ||
+    preparedBox.value === null
+  ) {
+    return {
+      status: "unconfirmed" as const,
+      result: unconfirmedMigrationResult(params.action, params.label, outcome),
+    };
+  }
+
+  return {
+    status: "completed" as const,
+    prepared: preparedBox.value,
+    executed: executedBox.value,
+    proof: outcome.proof,
   };
 }
 
@@ -158,7 +272,7 @@ export const migrationGroupOption = {
 } as const;
 
 export function resolveStepGroup(
-  step: "config-split" | "layer-cutover",
+  step: string,
   rawGroup: string | undefined,
 ):
   | { readonly ok: true; readonly group: LinkGroup | null }

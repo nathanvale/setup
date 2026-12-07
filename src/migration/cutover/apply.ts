@@ -13,8 +13,7 @@ import {
 import type { BeforeTransactionHook } from "../split/apply.ts";
 import {
   migrationNothingChanged,
-  nonCompletedTransactionResult,
-  unconfirmedMigrationResult,
+  runRecordedMigrationStep,
 } from "../split/command-shared.ts";
 import type {
   ApplyExecutionResult,
@@ -161,86 +160,47 @@ export async function runLayerCutoverApply(
   }
 
   await options.onBeforeTransaction?.();
-  const gateFailureBox: { value: LayerCutoverGateFailure | null } = {
-    value: null,
-  };
-  const planBox: { value: PlannedLayerCutover | null } = { value: null };
-  const executionBox: { value: ApplyExecutionResult | null } = { value: null };
-
-  const outcome = await options.state.transaction(
+  const recorded = await runRecordedMigrationStep({
+    action: "apply",
+    label: `layer-cutover (${group})`,
+    scopeKey: `layer-cutover-${group}`,
+    facts: { action: "apply", step: "layer-cutover", group },
+    state: options.state,
     stateCapability,
-    {
-      command: "setup.migration",
-      scope: {
-        resources: [{ resource: "migration", key: `layer-cutover-${group}` }],
-      },
-      facts: { action: "apply", step: "layer-cutover", group },
-    },
-    async (transaction) => {
-      const preparedInside = prepareLayerCutover({
+    prepareInside: () => {
+      const inside = prepareLayerCutover({
         home: options.home,
         stateRoot: options.stateRoot,
         repoRoot: options.repoRoot,
         platform: options.platform,
         group,
       });
-      if (!preparedInside.ok) {
-        gateFailureBox.value = preparedInside;
-        return;
-      }
-      planBox.value = preparedInside;
-      executionBox.value = await transaction.record(
-        "migration.step",
-        () =>
-          Promise.resolve(
-            executeLayerCutoverApply(
-              preparedInside,
-              options.stateRoot,
-              options.onProgress,
-            ),
-          ),
-        (result) =>
-          Promise.resolve(existsSync(join(result.ledgerDir, "ledger.jsonl"))),
+      return Promise.resolve(
+        inside.ok
+          ? { ok: true as const, value: inside }
+          : { ok: false as const, failure: inside },
       );
     },
-  );
+    execute: (plan) =>
+      executeLayerCutoverApply(plan, options.stateRoot, options.onProgress),
+    confirm: (result) => existsSync(join(result.ledgerDir, "ledger.jsonl")),
+    formatFailure: (failure) => ({
+      causeCode: failure.causeCode,
+      facts: layerCutoverGateFailureFacts(group, failure),
+    }),
+  });
 
-  if (gateFailureBox.value !== null) {
-    return {
-      causeCode: gateFailureBox.value.causeCode,
-      facts: layerCutoverGateFailureFacts(group, gateFailureBox.value),
-    };
-  }
+  if (recorded.status !== "completed") return recorded.result;
 
-  const nonCompleted = nonCompletedTransactionResult(
-    "apply",
-    `layer-cutover (${group})`,
-    outcome,
-  );
-  if (nonCompleted !== null) return nonCompleted;
-
-  const execution = executionBox.value;
-  const plan = planBox.value;
-  if (
-    outcome.kind !== "ran" ||
-    outcome.proof.transactionState !== "completed" ||
-    execution === null ||
-    plan === null
-  ) {
-    return unconfirmedMigrationResult(
-      "apply",
-      `layer-cutover (${group})`,
-      outcome,
-    );
-  }
-
+  const execution = recorded.executed;
+  const plan = recorded.prepared;
   if (!execution.ok) {
     return {
       causeCode: "DOMAIN_MIGRATION_APPLY_FAILED" as const,
       facts: {
         message: `Layer-cutover apply for ${group} failed at ${execution.failedDestination} (${execution.errorCode}): ${execution.errorMessage}`,
         data: null,
-        transaction: outcome.proof,
+        transaction: recorded.proof,
       },
     };
   }
@@ -256,7 +216,7 @@ export async function runLayerCutoverApply(
         counts: plan.counts,
         rowCount: execution.rows.length,
       },
-      transaction: outcome.proof,
+      transaction: recorded.proof,
     },
   };
 }

@@ -6,6 +6,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { type LinkGroup, linkGroups } from "../../src/install/rules.ts";
 
 const repoRoot = join(import.meta.dir, "..", "..");
 const cliPath = join(repoRoot, "src/cli.ts");
@@ -382,14 +383,8 @@ export function seedAppRepoCommands(home: string): void {
 export function writeDoneLayerCutoverLedger(
   stateHome: string,
   home: string,
+  groups: readonly LinkGroup[] = linkGroups,
 ): void {
-  const ledgerDir = join(
-    stateHome,
-    "setup",
-    "migration",
-    "layer-cutover-fixture",
-  );
-  mkdirSync(ledgerDir, { recursive: true });
   const row = {
     step: "layer-cutover",
     action: "link",
@@ -414,7 +409,16 @@ export function writeDoneLayerCutoverLedger(
     },
     state: "done",
   };
-  writeFileSync(join(ledgerDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, {
-    mode: 0o600,
-  });
+  for (const group of groups) {
+    const ledgerDir = join(
+      stateHome,
+      "setup",
+      "migration",
+      `layer-cutover-${group}-fixture`,
+    );
+    mkdirSync(ledgerDir, { recursive: true });
+    writeFileSync(join(ledgerDir, "ledger.jsonl"), `${JSON.stringify(row)}\n`, {
+      mode: 0o600,
+    });
+  }
 }

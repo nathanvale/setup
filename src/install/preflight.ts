@@ -17,7 +17,7 @@ import {
   loadCodexMarketplaceSpecs,
 } from "../shared/codex-marketplaces.ts";
 import {
-  hasDoneLayerCutoverLedger,
+  findMissingLayerCutoverGroups,
   hasOldCheckout,
 } from "../shared/filesystem.ts";
 import {
@@ -44,7 +44,11 @@ import type {
   Profile,
   SeedEntry,
 } from "./rules.ts";
-import { ownedKeyManifestsForProfile, pointersForProfile } from "./rules.ts";
+import {
+  linkGroupsForEntries,
+  ownedKeyManifestsForProfile,
+  pointersForProfile,
+} from "./rules.ts";
 
 function escapeDoubleQuotedShellArg(value: string): string {
   return value.replaceAll(/[\\"$`]/g, "\\$&");
@@ -208,21 +212,22 @@ export function runInstallPreflight(params: {
       data: null,
     };
   }
-  if (hasOldCheckout(home) && !hasDoneLayerCutoverLedger(stateRoot)) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT",
-      message:
-        "Refused: the old dotfiles checkout exists without a done layer-cutover ledger.",
-      data: {
-        oldCheckout: join(home, "code", "dotfiles"),
-        requiredSteps: [
-          "migration config-split",
-          "migration harness-cutover",
-          "migration layer-cutover",
-        ],
-      },
-    };
+  if (hasOldCheckout(home)) {
+    const missingGroups = findMissingLayerCutoverGroups(
+      stateRoot,
+      linkGroupsForEntries(activeLinks),
+    );
+    if (missingGroups.length > 0) {
+      return {
+        ok: false,
+        causeCode: "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT",
+        message: `Refused: the old dotfiles checkout exists and layer-cutover is not done for group(s): ${missingGroups.join(", ")}. Run setup migration apply layer-cutover --group <name> for each missing group before running setup install.`,
+        data: {
+          oldCheckout: join(home, "code", "dotfiles"),
+          missingGroups,
+        },
+      };
+    }
   }
 
   const loadedOwnedKeys = loadOwnedKeySpecs(

@@ -21,7 +21,7 @@ export const linkGroups = [
   "local-bin",
 ] as const;
 
-type LinkGroup = (typeof linkGroups)[number];
+export type LinkGroup = (typeof linkGroups)[number];
 
 export const linkGroupWatchedPlaces: Readonly<
   Record<LinkGroup, readonly string[]>
@@ -281,6 +281,25 @@ const validLinkGroupMap = new Map<string, LinkGroup>(
 function toLinkGroup(value: unknown): LinkGroup | null {
   if (typeof value !== "string") return null;
   return validLinkGroupMap.get(value) ?? null;
+}
+
+export function parseLayerCutoverLedgerGroup(
+  dirName: string,
+): LinkGroup | null {
+  for (const group of linkGroups) {
+    const prefix = `layer-cutover-${group}-`;
+    if (dirName.startsWith(prefix) && dirName.length > prefix.length) {
+      return group;
+    }
+  }
+  return null;
+}
+
+export function linkGroupsForEntries(
+  entries: readonly LinkEntry[],
+): readonly LinkGroup[] {
+  const present = new Set<LinkGroup>(entries.map((entry) => entry.group));
+  return linkGroups.filter((group) => present.has(group));
 }
 
 function parseManifestEntry(item: unknown, manifestName: string): SeedEntry {

@@ -316,6 +316,13 @@ export function prepareLayerCutover(
     readLinkMapFile(options.repoRoot),
     profile,
   ).filter((entry) => entry.group === options.group);
+  if (groupEntries.length === 0) {
+    return gateFail(
+      "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      `Refused: link group ${options.group} has no rows for profile ${profile}.`,
+      options.group,
+    );
+  }
 
   const targets = collectGroupLinkTargets(
     groupEntries,

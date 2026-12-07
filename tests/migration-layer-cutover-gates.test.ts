@@ -46,16 +46,7 @@ function assertGateRefusal(
 ): void {
   const beforeHome = captureFingerprint(fixture.home);
   const beforeState = captureFingerprint(fixture.stateHome);
-  const run = runLayerCutoverCli(
-    {
-      ...fixture,
-      root: "",
-      checkout: "",
-      checkoutConfig: "",
-      homeConfig: "",
-    },
-    args,
-  );
+  const run = runLayerCutoverCli(fixture, args);
   expect(run.exitCode).toBe(3);
   expect(run.parsed).toMatchObject({
     result: {
@@ -72,9 +63,22 @@ function assertGateRefusal(
 }
 
 describe("layer-cutover gates (AC-06) and group partition property", () => {
-  test("refuses with CONFIG_SPLIT_NOT_DONE when config-split has not run or was reverted", () => {
+  test("refuses with CONFIG_SPLIT_NOT_DONE when config-split has not run or was reverted, while check still catches ancestor-linked paths", () => {
     const split = createConfigSplitFixture("setup-81-gate-split-");
     try {
+      const checkBeforeSplit = runLayerCutoverCli(split, [
+        "migration",
+        "check",
+        "layer-cutover",
+        "--group",
+        "shell",
+        "--json",
+      ]);
+      expect(checkBeforeSplit.exitCode).toBe(3);
+      expect(checkBeforeSplit.stdout).toContain(
+        join(split.home, ".config", "git"),
+      );
+
       assertGateRefusal(
         split,
         ["migration", "plan", "layer-cutover", "--group", "shell", "--json"],

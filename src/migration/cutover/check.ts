@@ -1,4 +1,4 @@
-import { readlinkSync } from "node:fs";
+import { lstatSync, readlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
@@ -11,8 +11,13 @@ import {
   toLinkGroup,
 } from "../../install/rules.ts";
 import { causes } from "../../shared/causes.ts";
-import { readLinkMapFile } from "../../shared/filesystem.ts";
+import {
+  isMissingError,
+  readLinkMapFile,
+  resolvePathSafely,
+} from "../../shared/filesystem.ts";
 import { computeOldCheckoutRoots } from "../route-check.ts";
+import { isPathInsideRoots } from "../rules.ts";
 import {
   migrationNothingChanged,
   migrationStationWords,
@@ -59,6 +64,34 @@ const requiredGroupOption = {
   },
 } as const;
 
+function inspectSingleClaimedPath(
+  destination: string,
+  oldRoots: readonly string[],
+): GroupCheckFinding | null {
+  let isSymlink: boolean;
+  try {
+    isSymlink = lstatSync(destination).isSymbolicLink();
+  } catch (error) {
+    if (isMissingError(error)) return null;
+    throw error;
+  }
+  if (isSymlink) {
+    if (!isSymlinkInsideRoots(destination, oldRoots)) return null;
+    return {
+      path: destination,
+      claimed: true,
+      linkTarget: readlinkSync(destination),
+    };
+  }
+  const resolved = resolvePathSafely(destination);
+  if (resolved === null || !isPathInsideRoots(resolved, oldRoots)) return null;
+  return {
+    path: destination,
+    claimed: true,
+    linkTarget: resolved,
+  };
+}
+
 function inspectClaimedGroupLinks(
   options: MigrationCheckCommandOptions,
   group: LinkGroup,
@@ -75,12 +108,8 @@ function inspectClaimedGroupLinks(
     const destination = resolve(
       expandHomePath(entry.destination, options.home),
     );
-    if (!isSymlinkInsideRoots(destination, oldRoots)) continue;
-    findings.push({
-      path: destination,
-      claimed: true,
-      linkTarget: readlinkSync(destination),
-    });
+    const finding = inspectSingleClaimedPath(destination, oldRoots);
+    if (finding !== null) findings.push(finding);
   }
   return findings;
 }

@@ -21,7 +21,7 @@ import { runMigrationRevert } from "./revert.ts";
 import type { RevertProgressHook } from "./reverter.ts";
 
 const unresolvedRepair =
-  "Run status to inspect unfinished setup operations, then run setup migration revert config-split to restore the prior state.";
+  "Run status to inspect unfinished setup operations, then run setup migration revert <step> (with --group <name> for layer-cutover) to restore the prior state.";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
@@ -88,7 +88,7 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
         trigger:
           "A filesystem operation failed during apply after writing the ledger.",
         repairAction:
-          "Run setup migration revert config-split to restore the prior state from the ledger.",
+          "Run setup migration revert <step> (with --group <name> for layer-cutover) to restore the prior state from the ledger.",
         guidance: migrationHandoffGuidance(
           "Apply stopped on a filesystem error after recording its ledger.",
         ),

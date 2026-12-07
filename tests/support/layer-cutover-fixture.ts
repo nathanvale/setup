@@ -129,7 +129,7 @@ export function createLayerCutoverFixture(
 }
 
 export function runLayerCutoverCli(
-  fixture: ConfigSplitFixture,
+  fixture: { readonly env: Readonly<Record<string, string>> },
   args: readonly string[],
 ): CliRun {
   return runSetupCli(args, fixture.env);

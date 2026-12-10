@@ -9,7 +9,6 @@ export const allPinSources = [
   "mise.toml",
   "package.json#devEngines.packageManager.version",
   "package.json#devDependencies.@types/bun",
-  ".github/workflows/ci.yml#bun-version",
 ] as const;
 
 export type PinSource = (typeof allPinSources)[number];
@@ -19,7 +18,6 @@ export type PinFiles = {
   readonly toolchainVersionsTsv: string;
   readonly rootMiseToml: string;
   readonly packageJson: string;
-  readonly ciWorkflowYaml: string;
 };
 
 type MustRefuseCase = {
@@ -85,10 +83,6 @@ export function readRepoPinFiles(): PinFiles {
     ),
     rootMiseToml: readFileSync(join(repoRoot, "mise.toml"), "utf8"),
     packageJson: readFileSync(join(repoRoot, "package.json"), "utf8"),
-    ciWorkflowYaml: readFileSync(
-      join(repoRoot, ".github", "workflows", "ci.yml"),
-      "utf8",
-    ),
   };
 }
 
@@ -138,14 +132,6 @@ export function perturbSinglePin(options: {
         packageJson: files.packageJson.replace(
           `"@types/bun": "${fromVersion}"`,
           `"@types/bun": "${toVersion}"`,
-        ),
-      };
-    case ".github/workflows/ci.yml#bun-version":
-      return {
-        ...files,
-        ciWorkflowYaml: files.ciWorkflowYaml.replace(
-          `bun-version: ${fromVersion}`,
-          `bun-version: ${toVersion}`,
         ),
       };
     default: {
@@ -237,21 +223,6 @@ export function buildMustRefuseCases(
       },
       expectedFragment:
         "package.json#devDependencies.@types/bun: expected exact X.Y.Z",
-    },
-    {
-      name: "malformed YAML",
-      mutated: { ...baseline, ciWorkflowYaml: "jobs:\n  check: [unclosed\n" },
-      expectedFragment: ".github/workflows/ci.yml#bun-version: invalid YAML",
-    },
-    {
-      name: "YAML missing setup-bun step",
-      mutated: {
-        ...baseline,
-        ciWorkflowYaml:
-          "jobs:\n  check:\n    steps:\n      - uses: actions/checkout@v4\n",
-      },
-      expectedFragment:
-        ".github/workflows/ci.yml#bun-version: expected exactly 1 oven-sh/setup-bun step",
     },
   ];
 }

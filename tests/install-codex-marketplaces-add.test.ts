@@ -6,7 +6,7 @@ import { runInProcess } from "agent-cli-kernel";
 import {
   gitHardening as runnerGitHardening,
   repositoryLocation as runnerRepositoryLocation,
-} from "../scripts/process-runner.ts";
+} from "../scripts/git-environment.ts";
 import { setupCli } from "../src/commands.ts";
 import {
   gitProgramEnvOverrides,
@@ -244,7 +244,7 @@ describe("Codex marketplace add registered-name verification and Git environment
     }
   });
 
-  test("src/shared/programs.ts gitProgramEnvOverrides matches scripts/process-runner.ts repositoryLocation and gitHardening", () => {
+  test("src/shared/programs.ts gitProgramEnvOverrides matches scripts/git-environment.ts repositoryLocation and gitHardening", () => {
     const expected: Record<string, string | undefined> = {
       ...Object.fromEntries(
         runnerRepositoryLocation.map((name) => [name, undefined]),

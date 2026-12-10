@@ -86,6 +86,53 @@ export function requestFailedRefusal(
   );
 }
 
+export type RepairTargetFlags = {
+  readonly repo?: string | undefined;
+  readonly root?: string | undefined;
+  readonly fixtures?: string | undefined;
+};
+
+const SAFE_UNQUOTED_SHELL_WORD = /^[A-Za-z0-9_./:@%+,-]+$/;
+
+function formatFlagValue(value: string): string {
+  return SAFE_UNQUOTED_SHELL_WORD.test(value)
+    ? value
+    : `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function formatTargetFlags(flags?: RepairTargetFlags): string {
+  if (flags === undefined) return "";
+  const parts: string[] = [];
+  if (flags.repo !== undefined)
+    parts.push(`--repo ${formatFlagValue(flags.repo)}`);
+  if (flags.root !== undefined)
+    parts.push(`--root ${formatFlagValue(flags.root)}`);
+  if (flags.fixtures !== undefined)
+    parts.push(`--fixtures ${formatFlagValue(flags.fixtures)}`);
+  return parts.join(" ");
+}
+
+export function formatRepairCommand(
+  baseCommand: string,
+  flags?: RepairTargetFlags,
+): string {
+  const suffix = formatTargetFlags(flags);
+  return suffix === "" ? baseCommand : `${baseCommand} ${suffix}`;
+}
+
+export function formatRepairTargetFlags(
+  repair: string,
+  flags?: RepairTargetFlags,
+): string {
+  const suffix = formatTargetFlags(flags);
+  if (suffix === "") return repair;
+  return repair.replace(
+    /bun run repo-settings(?:\s+(?:apply|--apply|--plan|--explain))?(\s+--(?:repo|root|fixtures)\b)?/g,
+    (match, existingFlag: string | undefined) =>
+      existingFlag === undefined ? `${match} ${suffix}` : match,
+  );
+}
+
 export function unreadableFieldsRefusal(
   slug: RepositoryTarget,
   fields: readonly string[],

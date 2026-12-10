@@ -188,6 +188,7 @@ function compareExistingRuleset(
   liveRuleset: Record<string, unknown>,
   normalisedWanted: Record<string, unknown>,
   differences: SettingsDrift[],
+  warnings: string[],
 ): SettingsPlan["rulesetAction"] {
   const normalisedLive = rulesetRecord(liveRuleset);
   const before = differences.length;
@@ -229,6 +230,11 @@ function compareExistingRuleset(
       liveByType.get(type) ?? null,
       wantedByType.get(type) ?? null,
     );
+    if (liveByType.has(type) && !wantedByType.has(type)) {
+      warnings.push(
+        `Unknown ruleset rule type ${JSON.stringify(type)} is not managed by the template; repo-settings apply would remove it.`,
+      );
+    }
   }
   return differences.length > before ? "update" : "none";
 }
@@ -289,6 +295,7 @@ export function compareSettings(
       live.liveRuleset,
       normalisedWanted,
       differences,
+      warnings,
     );
   }
 

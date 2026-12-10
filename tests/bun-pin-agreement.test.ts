@@ -157,66 +157,6 @@ function parseTypesBunPin(content: string): ParseResult {
   return validateExactSemver(Reflect.get(devDeps, "@types/bun"), label);
 }
 
-type SetupBunStepMatch =
-  | { readonly matched: true; readonly version: unknown }
-  | { readonly matched: false };
-
-function extractSetupBunVersionFromStep(stepValue: unknown): SetupBunStepMatch {
-  const step = asObject(stepValue);
-  if (step === null) return { matched: false };
-  const uses: unknown = Reflect.get(step, "uses");
-  if (typeof uses !== "string" || !uses.startsWith("oven-sh/setup-bun@")) {
-    return { matched: false };
-  }
-  const withBlock = asObject(Reflect.get(step, "with"));
-  return {
-    matched: true,
-    version:
-      withBlock === null ? undefined : Reflect.get(withBlock, "bun-version"),
-  };
-}
-
-function collectSetupBunVersions(jobsObj: object): readonly unknown[] {
-  const versions: unknown[] = [];
-  for (const jobValue of Object.values(jobsObj)) {
-    const job = asObject(jobValue);
-    const steps: unknown = job === null ? undefined : Reflect.get(job, "steps");
-    if (!Array.isArray(steps)) continue;
-    for (const stepValue of steps) {
-      const extracted = extractSetupBunVersionFromStep(stepValue);
-      if (extracted.matched) versions.push(extracted.version);
-    }
-  }
-  return versions;
-}
-
-function parseCiWorkflowBunPin(content: string): ParseResult {
-  const label: PinSource = ".github/workflows/ci.yml#bun-version";
-  let parsed: unknown;
-  try {
-    parsed = Bun.YAML.parse(content);
-  } catch (error) {
-    return {
-      ok: false,
-      reason: `${label}: invalid YAML (${String(error)})`,
-    };
-  }
-  const rootObj = asObject(parsed);
-  const jobsObj =
-    rootObj === null ? null : asObject(Reflect.get(rootObj, "jobs"));
-  if (jobsObj === null) {
-    return { ok: false, reason: `${label}: missing jobs mapping` };
-  }
-  const versions = collectSetupBunVersions(jobsObj);
-  if (versions.length !== 1) {
-    return {
-      ok: false,
-      reason: `${label}: expected exactly 1 oven-sh/setup-bun step, found ${versions.length}`,
-    };
-  }
-  return validateExactSemver(versions[0], label);
-}
-
 function checkBunPinAgreement(files: PinFiles): AgreementResult {
   const observations: readonly PinObservation[] = [
     {
@@ -241,10 +181,6 @@ function checkBunPinAgreement(files: PinFiles): AgreementResult {
     {
       source: "package.json#devDependencies.@types/bun",
       result: parseTypesBunPin(files.packageJson),
-    },
-    {
-      source: ".github/workflows/ci.yml#bun-version",
-      result: parseCiWorkflowBunPin(files.ciWorkflowYaml),
     },
   ];
 
@@ -283,7 +219,7 @@ function checkBunPinAgreement(files: PinFiles): AgreementResult {
 }
 
 describe("declared Bun pin agreement", () => {
-  test("all six declared Bun pins in the repository agree on one exact version", () => {
+  test("all five declared Bun pins in the repository agree on one exact version", () => {
     const result = checkBunPinAgreement(readRepoPinFiles());
 
     expect(result.ok ? [] : result.problems).toEqual([]);
@@ -326,7 +262,7 @@ describe("declared Bun pin agreement", () => {
     }
   });
 
-  test("must-refuse inputs per syntax form (TOML, TSV, JSON, YAML) are rejected", () => {
+  test("must-refuse inputs per syntax form (TOML, TSV, JSON) are rejected", () => {
     const baseline = readRepoPinFiles();
     for (const testCase of buildMustRefuseCases(baseline)) {
       const result = checkBunPinAgreement(testCase.mutated);

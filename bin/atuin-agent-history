@@ -197,10 +197,12 @@ function searchEnvironment(atuin: string): Record<string, string | undefined> {
   if (process.env.ATUIN_SESSION) return process.env
   const uuid = Bun.spawnSync([atuin, "uuid"], { stdout: "pipe", stderr: "pipe", env: process.env })
   const session = uuid.exitCode === 0 ? uuid.stdout.toString().trim() : ""
-  if (session === "") fail(
+  if (session === "") {
+    fail(
       "Atuin could not create a session id (atuin uuid failed). Repair: check that the configured Atuin binary supports `atuin uuid`, then retry",
       uuid.exitCode || 70,
     )
+  }
   return { ...process.env, ATUIN_SESSION: session }
 }
 

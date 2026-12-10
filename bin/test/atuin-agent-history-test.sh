@@ -64,6 +64,7 @@ if [[ "${1:-}" == 'uuid' ]]; then
   printf 'synthetic-uuid\n'; exit 0
 fi
 printf '%s\n' "$@" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}"
+printf '%s\n' "${ATUIN_SESSION:-}" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}.session"
 case "${ATUIN_AGENT_HISTORY_TEST_MODE:-success}" in
   no-match) exit 1 ;;
   needs-session) [[ -n "${ATUIN_SESSION:-}" ]] || { printf 'Failed to find $ATUIN_SESSION in the environment\n' >&2; exit 1; } ;;
@@ -153,6 +154,8 @@ atuin_args="$(<"$FAKE_LOG")"
 assert_atuin_value '--filter-mode' 'session' 'session recent selects the inherited Atuin session'
 assert_atuin_value '--author' '$all-user' 'session recent remains limited to human-authored history'
 assert_not_contains "$atuin_args" 'synthetic-session' 'session identity stays in the environment'
+[[ "$(<"$FAKE_LOG.session")" == 'synthetic-session' ]] || fail "search keeps an existing ATUIN_SESSION (got [$(<"$FAKE_LOG.session")])"
+pass 'search keeps an existing ATUIN_SESSION'
 
 run_cli search --session -- git
 [[ "$cli_status" -eq 0 ]] || fail "session search exits zero (got $cli_status, stderr [$cli_stderr])"
@@ -214,6 +217,8 @@ nosession_status=$?
 set -e
 [[ "$nosession_status" -eq 0 ]] || fail "recent works without ATUIN_SESSION (got $nosession_status, stderr [$(<"$TEST_ROOT/nosession.stderr")])"
 pass 'recent works in a shell without ATUIN_SESSION'
+[[ "$(<"$FAKE_LOG.session")" == 'synthetic-uuid' ]] || fail "search gets the session id from atuin uuid (got [$(<"$FAKE_LOG.session")])"
+pass 'search gets the session id from atuin uuid'
 jq -e -c . <"$TEST_ROOT/nosession.stdout" >/dev/null || fail 'recent without ATUIN_SESSION emits valid JSONL'
 pass 'recent without ATUIN_SESSION emits valid JSONL'
 

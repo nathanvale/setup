@@ -59,9 +59,15 @@ run_cli() {
 cat >"$FAKE_BIN" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-}" == 'uuid' ]]; then
+  [[ "${ATUIN_AGENT_HISTORY_TEST_MODE:-}" == 'uuid-fails' ]] && { printf 'synthetic-uuid-stderr\n' >&2; exit 2; }
+  printf 'synthetic-uuid\n'; exit 0
+fi
 printf '%s\n' "$@" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}"
+printf '%s\n' "${ATUIN_SESSION:-}" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}.session"
 case "${ATUIN_AGENT_HISTORY_TEST_MODE:-success}" in
   no-match) exit 1 ;;
+  needs-session) [[ -n "${ATUIN_SESSION:-}" ]] || { printf 'Failed to find $ATUIN_SESSION in the environment\n' >&2; exit 1; } ;;
   fail) printf 'synthetic-secret-from-stderr\n' >&2; exit 17 ;;
 esac
 printf '2026-08-24 09:00:00\0370\037git status --short\0'
@@ -148,6 +154,8 @@ atuin_args="$(<"$FAKE_LOG")"
 assert_atuin_value '--filter-mode' 'session' 'session recent selects the inherited Atuin session'
 assert_atuin_value '--author' '$all-user' 'session recent remains limited to human-authored history'
 assert_not_contains "$atuin_args" 'synthetic-session' 'session identity stays in the environment'
+[[ "$(<"$FAKE_LOG.session")" == 'synthetic-session' ]] || fail "search keeps an existing ATUIN_SESSION (got [$(<"$FAKE_LOG.session")])"
+pass 'search keeps an existing ATUIN_SESSION'
 
 run_cli search --session -- git
 [[ "$cli_status" -eq 0 ]] || fail "session search exits zero (got $cli_status, stderr [$cli_stderr])"
@@ -198,5 +206,34 @@ assert_contains "$failure_stderr" 'Atuin search failed (exit 17)' 'Atuin failure
 assert_not_contains "$failure_stderr" 'synthetic-secret-from-stderr' 'Atuin stderr is not forwarded'
 [[ ! -s "$TEST_ROOT/fail.stdout" ]] || fail 'Atuin failures keep stdout empty'
 pass 'Atuin failures keep stdout empty'
+
+# Atuin 18.26 refuses a search without $ATUIN_SESSION, which only `atuin init`
+# sets; agent and non-interactive shells never have it.
+set +e
+env -u ATUIN_SESSION ATUIN_AGENT_HISTORY_BIN="$FAKE_BIN" ATUIN_AGENT_HISTORY_TEST_LOG="$FAKE_LOG" \
+  ATUIN_AGENT_HISTORY_TEST_MODE=needs-session \
+  "$CLI" recent --limit 2 >"$TEST_ROOT/nosession.stdout" 2>"$TEST_ROOT/nosession.stderr"
+nosession_status=$?
+set -e
+[[ "$nosession_status" -eq 0 ]] || fail "recent works without ATUIN_SESSION (got $nosession_status, stderr [$(<"$TEST_ROOT/nosession.stderr")])"
+pass 'recent works in a shell without ATUIN_SESSION'
+[[ "$(<"$FAKE_LOG.session")" == 'synthetic-uuid' ]] || fail "search gets the session id from atuin uuid (got [$(<"$FAKE_LOG.session")])"
+pass 'search gets the session id from atuin uuid'
+jq -e -c . <"$TEST_ROOT/nosession.stdout" >/dev/null || fail 'recent without ATUIN_SESSION emits valid JSONL'
+pass 'recent without ATUIN_SESSION emits valid JSONL'
+
+# A failed `atuin uuid` refuses with a Repair line and keeps Atuin's stderr out.
+set +e
+env -u ATUIN_SESSION ATUIN_AGENT_HISTORY_BIN="$FAKE_BIN" ATUIN_AGENT_HISTORY_TEST_LOG="$FAKE_LOG" \
+  ATUIN_AGENT_HISTORY_TEST_MODE=uuid-fails \
+  "$CLI" recent --limit 2 >"$TEST_ROOT/uuidfail.stdout" 2>"$TEST_ROOT/uuidfail.stderr"
+uuidfail_status=$?
+set -e
+[[ "$uuidfail_status" -ne 0 ]] || fail 'a failed atuin uuid refuses'
+pass 'a failed atuin uuid refuses'
+grep -q 'Repair:' "$TEST_ROOT/uuidfail.stderr" || fail "a failed atuin uuid names a Repair (stderr [$(<"$TEST_ROOT/uuidfail.stderr")])"
+pass 'a failed atuin uuid names a Repair'
+! grep -q 'synthetic-uuid-stderr' "$TEST_ROOT/uuidfail.stderr" || fail 'a failed atuin uuid keeps Atuin stderr out'
+pass 'a failed atuin uuid keeps Atuin stderr out'
 
 printf '1..%d\n' "$assertion_count"

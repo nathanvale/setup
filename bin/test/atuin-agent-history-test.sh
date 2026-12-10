@@ -59,9 +59,11 @@ run_cli() {
 cat >"$FAKE_BIN" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-}" == 'uuid' ]]; then printf 'synthetic-uuid\n'; exit 0; fi
 printf '%s\n' "$@" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}"
 case "${ATUIN_AGENT_HISTORY_TEST_MODE:-success}" in
   no-match) exit 1 ;;
+  needs-session) [[ -n "${ATUIN_SESSION:-}" ]] || { printf 'Failed to find $ATUIN_SESSION in the environment\n' >&2; exit 1; } ;;
   fail) printf 'synthetic-secret-from-stderr\n' >&2; exit 17 ;;
 esac
 printf '2026-08-24 09:00:00\0370\037git status --short\0'
@@ -198,5 +200,18 @@ assert_contains "$failure_stderr" 'Atuin search failed (exit 17)' 'Atuin failure
 assert_not_contains "$failure_stderr" 'synthetic-secret-from-stderr' 'Atuin stderr is not forwarded'
 [[ ! -s "$TEST_ROOT/fail.stdout" ]] || fail 'Atuin failures keep stdout empty'
 pass 'Atuin failures keep stdout empty'
+
+# Atuin 18.26 refuses a search without $ATUIN_SESSION, which only `atuin init`
+# sets; agent and non-interactive shells never have it.
+set +e
+env -u ATUIN_SESSION ATUIN_AGENT_HISTORY_BIN="$FAKE_BIN" ATUIN_AGENT_HISTORY_TEST_LOG="$FAKE_LOG" \
+  ATUIN_AGENT_HISTORY_TEST_MODE=needs-session \
+  "$CLI" recent --limit 2 >"$TEST_ROOT/nosession.stdout" 2>"$TEST_ROOT/nosession.stderr"
+nosession_status=$?
+set -e
+[[ "$nosession_status" -eq 0 ]] || fail "recent works without ATUIN_SESSION (got $nosession_status, stderr [$(<"$TEST_ROOT/nosession.stderr")])"
+pass 'recent works in a shell without ATUIN_SESSION'
+jq -e -c . <"$TEST_ROOT/nosession.stdout" >/dev/null || fail 'recent without ATUIN_SESSION emits valid JSONL'
+pass 'recent without ATUIN_SESSION emits valid JSONL'
 
 printf '1..%d\n' "$assertion_count"

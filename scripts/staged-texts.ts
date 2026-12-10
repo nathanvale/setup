@@ -1,5 +1,5 @@
 import { gitNames } from "./glossary.ts";
-import { withoutRepositoryLocation } from "./process-runner.ts";
+import { gitStagedEnvironment } from "./git-environment.ts";
 
 type BlobEntry = { readonly object: string; readonly path: string };
 
@@ -12,7 +12,7 @@ function runGit(
 ): Buffer {
   const result = Bun.spawnSync(["git", ...args], {
     cwd: root,
-    env: withoutRepositoryLocation(env),
+    env: gitStagedEnvironment(root, env),
     stdin: stdin ?? "ignore",
     stdout: "pipe",
     stderr: "pipe",

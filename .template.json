@@ -1,6 +1,6 @@
 {
   "name": "setup",
-  "templateRevision": "3a049f30d96635feda09a238736b8fe62acd600c",
+  "templateRevision": "172d5c64ec5d5e283919e471269b4b242084a4a8",
   "templateDirty": false,
   "sourcePacket": "~/.local/state/my-agent-dojo/agent-coordination/super-coordinator/research/dotfiles-untangle/PLAN.md",
   "codingStandardsBlockSha256": "113808b401f32e86b529a9b5896a0680dafcf23c4b52b7e06182cd35dc9c5df2",

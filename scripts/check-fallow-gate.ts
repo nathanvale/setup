@@ -9,23 +9,20 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
+import { runFallowProcess } from "./fallow-process.ts";
 
-const repositoryLocation: readonly string[] = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-];
-
+const repositoryLocation = new Set(
+  "GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR".split(
+    " ",
+  ),
+);
 type Env = Readonly<Record<string, string | undefined>>;
 
 function withoutRepositoryLocation(
   env: Env,
 ): Record<string, string | undefined> {
   return Object.fromEntries(
-    Object.entries(env).filter(([name]) => !repositoryLocation.includes(name)),
+    Object.entries(env).filter(([name]) => !repositoryLocation.has(name)),
   );
 }
 
@@ -48,9 +45,7 @@ export type Finished = {
   readonly stderr: string;
   readonly code: number;
 };
-
 export type Written = (text: string) => void;
-
 export type GatePlan = {
   readonly base: string;
   readonly notice: string | null;
@@ -125,31 +120,19 @@ export function planGate(
   return { base: mergeBase.stdout, notice: null };
 }
 
-function runFallow(
+async function runFallow(
   root: string,
   tree: string,
   args: readonly string[],
-  env: Readonly<Record<string, string | undefined>> = withoutRepositoryLocation(
-    process.env,
-  ),
-): Finished {
+  env: Env = withoutRepositoryLocation(process.env),
+): Promise<Finished> {
   const fallow = join(root, "node_modules/.bin/fallow");
   if (!existsSync(fallow))
     throw failure(
       `${fallow} is missing.`,
       "run bun install --frozen-lockfile, then run the check again.",
     );
-  const result = Bun.spawnSync([fallow, "audit", ...args], {
-    cwd: tree,
-    env: { ...env },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return {
-    stdout: result.stdout.toString(),
-    stderr: result.stderr.toString(),
-    code: result.exitCode,
-  };
+  return await runFallowProcess(fallow, tree, args, env, failure);
 }
 
 function mergeParents(root: string): string[] {
@@ -221,7 +204,11 @@ function removeScratch(root: string, scratch: string, tree: string): void {
   rmSync(scratch, { force: true, recursive: true });
 }
 
-function gateStagedTree(root: string, say: Written, env: Env): Finished {
+async function gateStagedTree(
+  root: string,
+  say: Written,
+  env: Env,
+): Promise<Finished> {
   if (!hasRemoteMain(root, env)) {
     if (!hasHeadCommit(root, env)) {
       say(noCommitNotice);
@@ -241,7 +228,10 @@ function gateStagedTree(root: string, say: Written, env: Env): Finished {
       ...common,
       ...(allowed.size > 0 ? ["--format", "json"] : []),
     ];
-    return acceptAllowedFindings(runFallow(root, root, args, env), allowed);
+    return acceptAllowedFindings(
+      await runFallow(root, root, args, env),
+      allowed,
+    );
   }
   const commit = stagedCommit(root, env);
   const audit = planGate(root, commit, env);
@@ -251,7 +241,16 @@ function gateStagedTree(root: string, say: Written, env: Env): Finished {
   try {
     const added = git(
       root,
-      ["worktree", "add", "--quiet", "--detach", tree, commit],
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        tree,
+        commit,
+      ],
       withoutRepositoryLocation(env),
     );
     if (added.code !== 0)
@@ -267,7 +266,7 @@ function gateStagedTree(root: string, say: Written, env: Env): Finished {
       ...(allowed.size > 0 ? ["--format", "json"] : []),
     ];
     return acceptAllowedFindings(
-      runFallow(root, tree, args, withoutRepositoryLocation(env)),
+      await runFallow(root, tree, args, withoutRepositoryLocation(env)),
       allowed,
     );
   } finally {
@@ -457,25 +456,25 @@ function acceptAllowedFindings(
   return result;
 }
 
-export function runFallowGate(
+export async function runFallowGate(
   args: readonly string[],
   root: string,
   say: Written = (text) => process.stderr.write(`${text}\n`),
   env: Env = process.env,
-): Finished {
+): Promise<Finished> {
   const staged = args[0] === "--staged";
   if (args.length > 1 || (args.length === 1 && !staged))
     return { stdout: "", stderr: usage, code: 2 };
   try {
     const tree = realpathSync(root);
-    if (staged) return gateStagedTree(tree, say, env);
+    if (staged) return await gateStagedTree(tree, say, env);
     if (!hasRemoteMain(tree, env) && !hasHeadCommit(tree, env)) {
       say(noCommitNotice);
       return { stdout: "", stderr: "", code: 0 };
     }
     const audit = planGate(tree, "HEAD", env);
     if (audit.notice !== null) say(audit.notice);
-    const result = runFallow(
+    const result = await runFallow(
       tree,
       tree,
       ["--base", audit.base, ...common, "--format", "json"],
@@ -490,7 +489,7 @@ export function runFallowGate(
 }
 
 if (import.meta.main) {
-  const result = runFallowGate(process.argv.slice(2), process.cwd());
+  const result = await runFallowGate(process.argv.slice(2), process.cwd());
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
   process.exitCode = result.code;

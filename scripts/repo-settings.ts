@@ -10,6 +10,11 @@ import {
   planRepositorySettings,
 } from "./repository-settings/settings-apply.ts";
 import { formatDriftLine } from "./repository-settings/settings-drift.ts";
+import {
+  formatRepairTargetFlags,
+  formatRepairCommand,
+  type RepairTargetFlags,
+} from "./repository-settings/settings-refusal.ts";
 
 const generatedApplyCommand = "bun run repo-settings --apply";
 const usage =
@@ -35,7 +40,9 @@ function parseArguments(args: readonly string[]) {
   let explicitModeFlag: string | undefined;
   let repo: string | undefined;
   let root = resolve(import.meta.dir, "..");
+  let rootArg: string | undefined;
   let fixtures: string | undefined;
+  let fixturesArg: string | undefined;
   let json = false;
   let help = false;
 
@@ -62,18 +69,33 @@ function parseArguments(args: readonly string[]) {
       index += 1;
       const next = requireOptionValue(args, index, "--root");
       if (next === undefined) return undefined;
+      rootArg = next;
       root = resolve(next);
     } else if (arg === "--fixtures") {
       index += 1;
       const next = requireOptionValue(args, index, "--fixtures");
       if (next === undefined) return undefined;
+      fixturesArg = next;
       fixtures = resolve(next);
     } else {
       process.stderr.write(`Unknown option ${String(arg)}. ${usage}\n`);
       return undefined;
     }
   }
-  return { mode: explicitMode ?? "plan", repo, root, fixtures, json, help };
+  const repairFlags: RepairTargetFlags = {
+    repo,
+    root: rootArg,
+    fixtures: fixturesArg,
+  };
+  return {
+    mode: explicitMode ?? "plan",
+    repo,
+    root,
+    fixtures,
+    repairFlags,
+    json,
+    help,
+  };
 }
 
 export async function runRepositorySettings(
@@ -118,7 +140,11 @@ export async function runRepositorySettings(
   if (parsed.mode === "explain") {
     const explained = await readRuleSuites(seam, slug);
     if (!explained.ok) {
-      writeStderr(`${explained.message} Repair: ${explained.repair}\n`);
+      const repair = formatRepairTargetFlags(
+        explained.repair,
+        parsed.repairFlags,
+      );
+      writeStderr(`${explained.message} Repair: ${repair}\n`);
       return 3;
     }
     if (parsed.json) {
@@ -136,14 +162,22 @@ export async function runRepositorySettings(
   }
 
   if (parsed.mode === "apply") {
+    const applyCommand = formatRepairCommand(
+      generatedApplyCommand,
+      parsed.repairFlags,
+    );
     const applied = await applyRepositorySettings(
       parsed.root,
       seam,
       slug,
-      generatedApplyCommand,
+      applyCommand,
     );
     if (!applied.ok) {
-      writeStderr(`${applied.message} Repair: ${applied.repair}\n`);
+      const repair = formatRepairTargetFlags(
+        applied.repair,
+        parsed.repairFlags,
+      );
+      writeStderr(`${applied.message} Repair: ${repair}\n`);
       return 3;
     }
     if (parsed.json) {
@@ -158,7 +192,8 @@ export async function runRepositorySettings(
 
   const planned = await planRepositorySettings(parsed.root, seam, slug);
   if (!planned.ok) {
-    writeStderr(`${planned.message} Repair: ${planned.repair}\n`);
+    const repair = formatRepairTargetFlags(planned.repair, parsed.repairFlags);
+    writeStderr(`${planned.message} Repair: ${repair}\n`);
     return 3;
   }
   if (parsed.json) {

@@ -73,7 +73,7 @@
     "enabled": true,
     "clientKind": "git",
     "useIgnoreFile": true,
-    "defaultBranch": "main"
+    "defaultBranch": "origin/main"
   },
   "yaml": {
     "formatter": {

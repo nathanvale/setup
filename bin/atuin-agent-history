@@ -191,6 +191,21 @@ function outcomeForExit(exit: number | null): "success" | "failure" | "unknown" 
   return "unknown"
 }
 
+// Atuin 18.26 refuses `search` without ATUIN_SESSION, which only `atuin init`
+// sets, so agent and non-interactive shells get a fresh session id here.
+function searchEnvironment(atuin: string): Record<string, string | undefined> {
+  if (process.env.ATUIN_SESSION) return process.env
+  const uuid = Bun.spawnSync([atuin, "uuid"], { stdout: "pipe", stderr: "pipe", env: process.env })
+  const session = uuid.exitCode === 0 ? uuid.stdout.toString().trim() : ""
+  if (session === "") {
+    fail(
+      "Atuin could not create a session id (atuin uuid failed). Repair: check that the configured Atuin binary supports `atuin uuid`, then retry",
+      uuid.exitCode || 70,
+    )
+  }
+  return { ...process.env, ATUIN_SESSION: session }
+}
+
 function runHistory(options: HistoryOptions): void {
   if (options.session && !process.env.ATUIN_SESSION) {
     fail("ATUIN_SESSION is unavailable; run from an Atuin-initialized shell or omit --session")
@@ -219,7 +234,7 @@ function runHistory(options: HistoryOptions): void {
   const result = Bun.spawnSync([atuin, ...arguments_], {
     stdout: "pipe",
     stderr: "pipe",
-    env: process.env,
+    env: searchEnvironment(atuin),
   })
   if (result.exitCode === 1 && result.stdout.byteLength === 0 && result.stderr.byteLength === 0) {
     return

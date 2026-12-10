@@ -59,7 +59,10 @@ run_cli() {
 cat >"$FAKE_BIN" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${1:-}" == 'uuid' ]]; then printf 'synthetic-uuid\n'; exit 0; fi
+if [[ "${1:-}" == 'uuid' ]]; then
+  [[ "${ATUIN_AGENT_HISTORY_TEST_MODE:-}" == 'uuid-fails' ]] && { printf 'synthetic-uuid-stderr\n' >&2; exit 2; }
+  printf 'synthetic-uuid\n'; exit 0
+fi
 printf '%s\n' "$@" >"${ATUIN_AGENT_HISTORY_TEST_LOG:?}"
 case "${ATUIN_AGENT_HISTORY_TEST_MODE:-success}" in
   no-match) exit 1 ;;
@@ -213,5 +216,19 @@ set -e
 pass 'recent works in a shell without ATUIN_SESSION'
 jq -e -c . <"$TEST_ROOT/nosession.stdout" >/dev/null || fail 'recent without ATUIN_SESSION emits valid JSONL'
 pass 'recent without ATUIN_SESSION emits valid JSONL'
+
+# A failed `atuin uuid` refuses with a Repair line and keeps Atuin's stderr out.
+set +e
+env -u ATUIN_SESSION ATUIN_AGENT_HISTORY_BIN="$FAKE_BIN" ATUIN_AGENT_HISTORY_TEST_LOG="$FAKE_LOG" \
+  ATUIN_AGENT_HISTORY_TEST_MODE=uuid-fails \
+  "$CLI" recent --limit 2 >"$TEST_ROOT/uuidfail.stdout" 2>"$TEST_ROOT/uuidfail.stderr"
+uuidfail_status=$?
+set -e
+[[ "$uuidfail_status" -ne 0 ]] || fail 'a failed atuin uuid refuses'
+pass 'a failed atuin uuid refuses'
+grep -q 'Repair:' "$TEST_ROOT/uuidfail.stderr" || fail "a failed atuin uuid names a Repair (stderr [$(<"$TEST_ROOT/uuidfail.stderr")])"
+pass 'a failed atuin uuid names a Repair'
+! grep -q 'synthetic-uuid-stderr' "$TEST_ROOT/uuidfail.stderr" || fail 'a failed atuin uuid keeps Atuin stderr out'
+pass 'a failed atuin uuid keeps Atuin stderr out'
 
 printf '1..%d\n' "$assertion_count"

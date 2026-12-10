@@ -14,7 +14,26 @@ export type InstallItemStatus =
   | "replaced"
   | "unchanged";
 
+export const linkGroups = [
+  "shell",
+  "app-config",
+  "vscode",
+  "local-bin",
+] as const;
+
+export type LinkGroup = (typeof linkGroups)[number];
+
+export const linkGroupWatchedPlaces: Readonly<
+  Record<LinkGroup, readonly string[]>
+> = {
+  shell: [],
+  "app-config": ["~/.config", "~/Documents/superwhisper"],
+  vscode: ["~/Library/Application Support/Code/User", "~/.vscode/extensions"],
+  "local-bin": ["~/.local/bin"],
+};
+
 export type LinkEntry = {
+  readonly group: LinkGroup;
   readonly profiles: readonly Profile[];
   readonly destination: string;
   readonly source: string;
@@ -255,7 +274,35 @@ function parseEntryProfiles(
   return profiles;
 }
 
-function parseManifestEntry(item: unknown, manifestName: string): LinkEntry {
+const validLinkGroupMap = new Map<string, LinkGroup>(
+  linkGroups.map((group) => [group, group]),
+);
+
+export function toLinkGroup(value: unknown): LinkGroup | null {
+  if (typeof value !== "string") return null;
+  return validLinkGroupMap.get(value) ?? null;
+}
+
+export function parseLayerCutoverLedgerGroup(
+  dirName: string,
+): LinkGroup | null {
+  for (const group of linkGroups) {
+    const prefix = `layer-cutover-${group}-`;
+    if (dirName.startsWith(prefix) && dirName.length > prefix.length) {
+      return group;
+    }
+  }
+  return null;
+}
+
+export function linkGroupsForEntries(
+  entries: readonly LinkEntry[],
+): readonly LinkGroup[] {
+  const present = new Set<LinkGroup>(entries.map((entry) => entry.group));
+  return linkGroups.filter((group) => present.has(group));
+}
+
+function parseManifestEntry(item: unknown, manifestName: string): SeedEntry {
   if (typeof item !== "object" || item === null) {
     throw new Error(`${manifestName} entry must be an object.`);
   }
@@ -272,6 +319,24 @@ function parseManifestEntry(item: unknown, manifestName: string): LinkEntry {
   };
 }
 
+function parseLinkEntry(item: unknown): LinkEntry {
+  const base = parseManifestEntry(item, "link map");
+  const rawGroup: unknown =
+    typeof item === "object" && item !== null
+      ? Reflect.get(item, "group")
+      : undefined;
+  const group = toLinkGroup(rawGroup);
+  if (group === null) {
+    throw new Error(
+      `Invalid or missing group in link map for ${base.destination}. Repair: set "group" to one of ${linkGroups.join(", ")} for this row in config/links.json.`,
+    );
+  }
+  return {
+    group,
+    ...base,
+  };
+}
+
 export function parseLinkMap(raw: unknown): readonly LinkEntry[] {
   if (typeof raw !== "object" || raw === null) {
     throw new Error("Link map must be a JSON object.");
@@ -280,7 +345,7 @@ export function parseLinkMap(raw: unknown): readonly LinkEntry[] {
   if (!Array.isArray(links)) {
     throw new Error("Link map must contain a links array.");
   }
-  return links.map((item) => parseManifestEntry(item, "link map"));
+  return links.map((item) => parseLinkEntry(item));
 }
 
 export function parseSeedMap(raw: unknown): readonly SeedEntry[] {

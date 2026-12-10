@@ -12,6 +12,7 @@ import type {
   CheckItemStatus,
   InstallItemStatus,
   LinkEntry,
+  LinkGroup,
   Profile,
   SeedEntry,
 } from "../install/rules.ts";
@@ -19,10 +20,12 @@ import {
   expandHomePath,
   isDoneLayerCutoverLedgerContent,
   linksForProfile,
+  parseLayerCutoverLedgerGroup,
   parseLinkMap,
   resolveProfile,
   seedsForProfile,
 } from "../install/rules.ts";
+import { inspectRegularFileStatus } from "./ledger-io.ts";
 import type { SeedValidationError } from "./seeds.ts";
 import { readSeedMapFile, validateSeedEntries } from "./seeds.ts";
 
@@ -41,28 +44,48 @@ export function hasOldCheckout(home: string): boolean {
   }
 }
 
-export function hasDoneLayerCutoverLedger(stateRoot: string): boolean {
+function isLatestGroupLedgerDone(
+  migrationDir: string,
+  entries: readonly string[],
+  group: LinkGroup,
+): boolean {
+  const groupDirs = entries
+    .filter((name) => parseLayerCutoverLedgerGroup(name) === group)
+    .sort();
+  const latest = groupDirs[groupDirs.length - 1];
+  if (latest === undefined) return false;
+  const latestDir = join(migrationDir, latest);
+  if (
+    inspectRegularFileStatus(join(latestDir, "reverted.json")) !== "missing"
+  ) {
+    return false;
+  }
+  const ledgerPath = join(latestDir, "ledger.jsonl");
+  try {
+    const content = readFileSync(ledgerPath, "utf8");
+    return isDoneLayerCutoverLedgerContent(content);
+  } catch (error) {
+    if (!isMissingError(error)) return false;
+    return false;
+  }
+}
+
+export function findMissingLayerCutoverGroups(
+  stateRoot: string,
+  requiredGroups: readonly LinkGroup[],
+): readonly LinkGroup[] {
+  if (requiredGroups.length === 0) return [];
   const migrationDir = join(stateRoot, "migration");
   let entries: string[];
   try {
     entries = readdirSync(migrationDir);
   } catch (error) {
-    if (isMissingError(error)) return false;
+    if (isMissingError(error)) return [...requiredGroups];
     throw error;
   }
-  for (const name of entries) {
-    if (!name.startsWith("layer-cutover-")) continue;
-    const ledgerPath = join(migrationDir, name, "ledger.jsonl");
-    try {
-      const content = readFileSync(ledgerPath, "utf8");
-      if (isDoneLayerCutoverLedgerContent(content)) {
-        return true;
-      }
-    } catch (error) {
-      if (!isMissingError(error)) return false;
-    }
-  }
-  return false;
+  return requiredGroups.filter(
+    (group) => !isLatestGroupLedgerDone(migrationDir, entries, group),
+  );
 }
 
 type ProfilePlanContext = {
@@ -103,7 +126,7 @@ export function loadProfilePlan(
   return { profile, activeLinks, activeSeeds, seedErrors, brewfilePath };
 }
 
-function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {
+export function readLinkMapFile(repoRoot: string): readonly LinkEntry[] {
   const raw: unknown = JSON.parse(
     readFileSync(join(repoRoot, "config", "links.json"), "utf8"),
   );

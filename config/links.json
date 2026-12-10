@@ -2,206 +2,247 @@
   "version": 1,
   "links": [
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.zshenv",
       "source": ".zshenv"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.zshrc",
       "source": ".zshrc"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.zprofile",
       "source": ".zprofile"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.gitconfig",
       "source": ".gitconfig"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.gitignore_global",
       "source": ".gitignore_global"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.gitmessage",
       "source": ".gitmessage"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.bunfig.toml",
       "source": "config/bun/bunfig.toml"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.config/zsh",
       "source": "config/zsh"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.config/mise",
       "source": "config/mise"
     },
     {
+      "group": "shell",
       "profiles": ["shell", "desktop", "server"],
       "destination": "~/.config/git",
       "source": "config/git"
     },
     {
+      "group": "shell",
       "profiles": ["desktop", "server"],
       "destination": "~/bin",
       "source": "bin"
     },
     {
+      "group": "shell",
       "profiles": ["desktop", "server"],
       "destination": "~/Scripts",
       "source": "mac/scripts"
     },
     {
+      "group": "shell",
       "profiles": ["desktop", "server"],
       "destination": "~/.tmux.conf",
       "source": "config/tmux/tmux.conf"
     },
     {
+      "group": "local-bin",
       "profiles": ["desktop", "server"],
       "destination": "~/.local/bin/herdr-gui-server",
       "source": "bin/system/herdr_gui_server.sh"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/aerospace",
       "source": "config/aerospace"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/atuin",
       "source": "config/atuin"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/bat",
       "source": "config/bat"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/brew",
       "source": "config/brew"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/gh/config.yml",
       "source": "config/gh/config.yml"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/ghostty",
       "source": "config/ghostty"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/glow",
       "source": "config/glow"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/herdr/config.toml",
       "source": "config/herdr/config.toml"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/homebrew/trust.json",
       "source": "config/homebrew/trust.json"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/husky",
       "source": "config/husky"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/hyperflow/workspaces.example.json",
       "source": "config/hyperflow/workspaces.example.json"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/karabiner/karabiner.json",
       "source": "config/karabiner/karabiner.json"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/karabiner/assets",
       "source": "config/karabiner/assets"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/lazygit",
       "source": "config/lazygit"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/lnav",
       "source": "config/lnav"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/macrowhisper",
       "source": "config/macrowhisper"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/pnpm",
       "source": "config/pnpm"
     },
     {
+      "group": "shell",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/tmux",
       "source": "config/tmux"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/tmuxinator",
       "source": "config/tmuxinator"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/tode",
       "source": "config/tode"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/toolchain",
       "source": "config/toolchain"
     },
     {
+      "group": "app-config",
       "profiles": ["desktop", "server"],
       "destination": "~/.config/yazi",
       "source": "config/yazi"
     },
     {
+      "group": "vscode",
       "profiles": ["desktop"],
       "destination": "~/Library/Application Support/Code/User/settings.json",
       "source": "config/vscode/settings.json"
     },
     {
+      "group": "vscode",
       "profiles": ["desktop"],
       "destination": "~/Library/Application Support/Code/User/tasks.json",
       "source": "config/vscode/tasks.json"
     },
     {
+      "group": "vscode",
       "profiles": ["desktop"],
       "destination": "~/Library/Application Support/Code/User/keybindings.json",
       "source": "config/vscode/keybindings.json"
     },
     {
+      "group": "vscode",
       "profiles": ["desktop"],
       "destination": "~/Library/Application Support/Code/User/mcp.json",
       "source": "config/vscode/mcp.json"
     },
     {
+      "group": "local-bin",
       "profiles": ["server"],
       "destination": "~/.local/bin/lm-studio-ensure.sh",
       "source": "bin/system/lm-studio-ensure.sh"

@@ -1,10 +1,22 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseLinkMap } from "../src/install/rules.ts";
+import {
+  linkGroups,
+  linkGroupWatchedPlaces,
+  parseLinkMap,
+  parseSeedMap,
+} from "../src/install/rules.ts";
 
 const repoRoot = join(import.meta.dir, "..");
 const linksJsonPath = join(repoRoot, "config", "links.json");
+const closedGroups = ["shell", "app-config", "vscode", "local-bin"] as const;
+const expectedGroupCounts: Readonly<Record<string, number>> = {
+  shell: 14,
+  "app-config": 21,
+  vscode: 4,
+  "local-bin": 2,
+};
 
 const expectedMixedConfigRows = [
   '["~/.config/gh/config.yml","config/gh/config.yml",["desktop","server"]]',
@@ -82,5 +94,90 @@ describe("link map rows for layer-cutover (AC-01)", () => {
       .filter((source) => !existsSync(join(repoRoot, source)));
 
     expect(missingSources).toEqual([]);
+  });
+
+  test("every link-map row has a group from the closed list and jq reports zero null groups", () => {
+    const nullGroupQuery = runJq([
+      "[.links[] | select(.group == null)] | length",
+      linksJsonPath,
+    ]);
+    expect({
+      exitCode: nullGroupQuery.exitCode,
+      stderr: nullGroupQuery.stderr,
+      stdout: nullGroupQuery.stdout.trim(),
+    }).toEqual({
+      exitCode: 0,
+      stderr: "",
+      stdout: "0",
+    });
+
+    const parsedLinks = parseLinkMap(
+      JSON.parse(readFileSync(linksJsonPath, "utf8")),
+    );
+    expect(parsedLinks.length).toBe(41);
+
+    const counts: Record<string, number> = {
+      shell: 0,
+      "app-config": 0,
+      vscode: 0,
+      "local-bin": 0,
+    };
+    const closedSet = new Set<string>(closedGroups);
+    for (const entry of parsedLinks) {
+      const group: unknown = Reflect.get(entry, "group");
+      expect(typeof group).toBe("string");
+      expect(closedSet.has(String(group))).toBe(true);
+      counts[String(group)] = (counts[String(group)] ?? 0) + 1;
+    }
+    expect(counts).toEqual(expectedGroupCounts);
+  });
+
+  test("parseLinkMap refuses a row without group or with an unknown group, while parseSeedMap keeps its shape", () => {
+    expect(() =>
+      parseLinkMap({
+        version: 1,
+        links: [
+          {
+            profiles: ["desktop"],
+            destination: "~/.zshrc",
+            source: ".zshrc",
+          },
+        ],
+      }),
+    ).toThrow(
+      /Repair: set "group" to one of shell, app-config, vscode, local-bin for this row in config\/links\.json\./,
+    );
+
+    expect(() =>
+      parseLinkMap({
+        version: 1,
+        links: [
+          {
+            profiles: ["desktop"],
+            destination: "~/.claude/CLAUDE.md",
+            source: "pointer/claude/CLAUDE.md",
+            group: "harness",
+          },
+        ],
+      }),
+    ).toThrow(
+      /Repair: set "group" to one of shell, app-config, vscode, local-bin for this row in config\/links\.json\./,
+    );
+
+    const parsedSeeds = parseSeedMap({
+      version: 1,
+      seeds: [
+        {
+          profiles: ["desktop"],
+          destination: "~/.local/share/superwhisper",
+          source: "config/superwhisper",
+        },
+      ],
+    });
+    expect(parsedSeeds).toHaveLength(1);
+    expect([...linkGroups]).toEqual([...closedGroups]);
+    for (const group of closedGroups) {
+      expect(Array.isArray(linkGroupWatchedPlaces[group])).toBe(true);
+    }
   });
 });

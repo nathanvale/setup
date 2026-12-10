@@ -9,16 +9,10 @@ import type { stateAddon } from "agent-cli-kernel/addons/state";
 import type { PathValidator } from "../../shared/programs.ts";
 import {
   gateFailureFacts,
-  nonCompletedTransactionResult,
   prepareConfigSplit,
+  runRecordedMigrationStep,
 } from "./command-shared.ts";
-import {
-  type ApplyExecutionResult,
-  type ApplyProgressHook,
-  executeConfigSplitApply,
-} from "./executor.ts";
-import type { ConfigSplitGateFailure } from "./gates.ts";
-import type { PlannedConfigSplit } from "./planner.ts";
+import { type ApplyProgressHook, executeConfigSplitApply } from "./executor.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
@@ -38,7 +32,7 @@ export async function runMigrationApply(
   options: MigrationApplyRunOptions,
   capabilities: {
     readonly programs: ProgramsCapability;
-    readonly state: StateCapability<"migration.config-split">;
+    readonly state: StateCapability<"migration.step">;
   },
 ) {
   const prepared = await prepareConfigSplit(options, capabilities.programs);
@@ -50,85 +44,44 @@ export async function runMigrationApply(
   }
 
   await options.onBeforeTransaction?.();
-  const gateFailureBox: { value: ConfigSplitGateFailure | null } = {
-    value: null,
-  };
-  const planBox: { value: PlannedConfigSplit | null } = { value: null };
-  const executionBox: { value: ApplyExecutionResult | null } = {
-    value: null,
-  };
-
-  const outcome = await options.state.transaction(
-    capabilities.state,
-    {
-      command: "setup.migration",
-      scope: {
-        resources: [{ resource: "migration", key: step }],
-      },
-      facts: { action: "apply", step },
+  const recorded = await runRecordedMigrationStep({
+    action: "apply",
+    label: step,
+    scopeKeys: [step],
+    facts: { action: "apply", step },
+    state: options.state,
+    stateCapability: capabilities.state,
+    prepareInside: async () => {
+      const inside = await prepareConfigSplit(options, capabilities.programs);
+      return inside.ok
+        ? { ok: true as const, value: inside }
+        : { ok: false as const, failure: inside };
     },
-    async (transaction) => {
-      const preparedInside = await prepareConfigSplit(
-        options,
-        capabilities.programs,
-      );
-      if (!preparedInside.ok) {
-        gateFailureBox.value = preparedInside;
-        return;
-      }
-      planBox.value = preparedInside.plan;
-      executionBox.value = await transaction.record(
-        "migration.config-split",
-        () =>
-          Promise.resolve(
-            executeConfigSplitApply(
-              preparedInside.gates,
-              preparedInside.plan,
-              options.stateRoot,
-              options.onProgress,
-            ),
-          ),
-        (result) =>
-          Promise.resolve(existsSync(join(result.ledgerDir, "ledger.jsonl"))),
-      );
-    },
-  );
+    execute: (preparedInside) =>
+      executeConfigSplitApply(
+        preparedInside.gates,
+        preparedInside.plan,
+        options.stateRoot,
+        options.onProgress,
+      ),
+    confirm: (result) => existsSync(join(result.ledgerDir, "ledger.jsonl")),
+    formatFailure: (failure) => ({
+      causeCode: failure.causeCode,
+      facts: gateFailureFacts(step, failure),
+    }),
+  });
 
-  if (gateFailureBox.value !== null) {
-    return {
-      causeCode: gateFailureBox.value.causeCode,
-      facts: gateFailureFacts(step, gateFailureBox.value),
-    };
-  }
+  if (recorded.status !== "completed") return recorded.result;
 
-  const nonCompleted = nonCompletedTransactionResult("apply", step, outcome);
-  if (nonCompleted !== null) return nonCompleted;
-
-  const execution = executionBox.value;
-  const plan = planBox.value;
-  if (
-    outcome.kind !== "ran" ||
-    outcome.proof.transactionState !== "completed" ||
-    execution === null ||
-    plan === null
-  ) {
-    return {
-      causeCode: "DOMAIN_MIGRATION_UNCONFIRMED" as const,
-      facts: {
-        message: `Migration apply for ${step} was not confirmed.`,
-        data: null,
-        ...(outcome.kind === "ran" ? { transaction: outcome.proof } : {}),
-      },
-    };
-  }
-
+  const execution = recorded.executed;
+  const plan = recorded.prepared.plan;
   if (!execution.ok) {
     return {
       causeCode: "DOMAIN_MIGRATION_APPLY_FAILED" as const,
       facts: {
         message: `Migration apply failed at ${execution.failedDestination} (${execution.errorCode}): ${execution.errorMessage}`,
         data: null,
-        transaction: outcome.proof,
+        transaction: recorded.proof,
       },
     };
   }
@@ -143,7 +96,7 @@ export async function runMigrationApply(
         counts: plan.counts,
         rowCount: execution.rows.length,
       },
-      transaction: outcome.proof,
+      transaction: recorded.proof,
     },
   };
 }

@@ -22,7 +22,7 @@ const unresolvedRepair =
   "Run setup status to inspect unfinished setup operations, check the affected tools and files by hand, then run setup install again.";
 
 const migrationRepair =
-  "Move the live Mac over with the gated migration steps (config-split, harness-cutover, layer-cutover) before running setup install.";
+  "Move the live Mac over with setup migration apply config-split and setup migration apply layer-cutover --group <name> for every group the active profile uses before running setup install.";
 
 const toolMissingRepair =
   "Install Homebrew from https://brew.sh (for desktop and server profiles on macOS) or mise (for all profiles), then run setup install again.";
@@ -58,7 +58,7 @@ export function installStations(repoRoot: string) {
       commandIdentity: "setup.install",
       causeCode: "DOMAIN_SETUP_OLD_CHECKOUT_PRESENT",
       trigger:
-        "The old dotfiles checkout exists and no done layer-cutover ledger exists.",
+        "The old dotfiles checkout exists and at least one link group used by the active profile lacks a latest un-reverted done layer-cutover ledger.",
       repairAction: migrationRepair,
       guidance: { next: { kind: "instruction", text: migrationRepair } },
       independentObservable: "setup.install:old-checkout-present",

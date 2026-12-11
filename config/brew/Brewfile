@@ -51,7 +51,6 @@ brew "herdr"                   # Persistent remote agent workspace server
 brew "zoxide"                  # Smarter cd command
 brew "direnv"                  # Environment variable management
 brew "tmuxinator"              # Tmux session manager
-brew "atuin"                   # Shell history search
 brew "ripgrep"                 # Fast grep replacement
 brew "bat"                     # Cat with syntax highlighting
 brew "eza"                     # Modern ls replacement

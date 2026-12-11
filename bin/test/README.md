@@ -211,9 +211,10 @@ baseline.
 
 Making the optional integrations genuinely absent is load-bearing and is not
 achieved by a minimal `PATH`. `.zshrc` prepends the Homebrew prefix
-unconditionally, so `atuin`, `direnv`, and `pyenv` all remain resolvable
-however small the inbound `PATH` was, and every silence row would pass
-vacuously. The contract instead copies the startup owners with the Homebrew
+unconditionally, so Homebrew-installed tools such as `direnv` and `pyenv`
+(and any pre-migration Homebrew `atuin`; Atuin is now pinned in Mise) remain
+resolvable however small the inbound `PATH` was, and every silence row would
+pass vacuously. The contract instead copies the startup owners with the Homebrew
 prefix rewritten to an empty directory, so each optional executable and
 integration file really does not exist.
 

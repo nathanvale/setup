@@ -19,3 +19,8 @@ url = "https://nodejs.org/dist/v26.9.0/node-v26.9.0-darwin-x64.tar.gz"
 version = "2.9.0"
 backend = "npm:@tobilu/qmd"
 specifiers = ["2.9.0"]
+
+[[tools.atuin]]
+version = "18.26.0"
+backend = "aqua:atuinsh/atuin"
+specifiers = ["18.26.0"]

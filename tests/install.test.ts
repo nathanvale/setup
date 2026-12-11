@@ -446,3 +446,55 @@ describe("Brewfile retired desktop automation cask", () => {
     expect(installingLines).toEqual([]);
   });
 });
+
+describe("Brewfile excludes Mise-owned Atuin", () => {
+  const installsAtuin =
+    /^\s*(?:brew|cask)\s+["'](?:[^"'/]+\/[^"'/]+\/)?atuin["']/im;
+
+  const positiveCases = ["brew", "cask"].flatMap((kind) =>
+    ["", "  "].flatMap((indent) =>
+      ['"', "'"].flatMap((quote) =>
+        ["atuin", "ATUIN", "atuinsh/tap/atuin"].flatMap((spec) =>
+          ["", " # Shell history search"].map(
+            (comment) => `${indent}${kind} ${quote}${spec}${quote}${comment}`,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  test.each(positiveCases)("guard catches %p", (line) => {
+    expect(`# Core CLI tools\n${line}\nbrew "ripgrep"\n`).toMatch(
+      installsAtuin,
+    );
+  });
+
+  test.each([
+    'brew "ripgrep"',
+    '# brew "atuin" moved to Mise',
+    'brew "atuin-helper"',
+    'cask "atuin-desktop"',
+  ])("guard ignores %p", (line) => {
+    expect(`# Core CLI tools\n${line}\nbrew "ripgrep"\n`).not.toMatch(
+      installsAtuin,
+    );
+  });
+
+  test("Brewfile and profile requirements do not install Atuin", () => {
+    const brewfile = readFileSync(
+      join(repoRoot, "config", "brew", "Brewfile"),
+      "utf8",
+    );
+    const requirements = readFileSync(
+      join(repoRoot, "config", "brew", "profile-requirements.tsv"),
+      "utf8",
+    );
+    const installingLines = brewfile
+      .split("\n")
+      .flatMap((line, index) =>
+        installsAtuin.test(line) ? [`${index + 1}: ${line}`] : [],
+      );
+    expect(installingLines).toEqual([]);
+    expect(requirements).not.toMatch(/\batuin\b/i);
+  });
+});

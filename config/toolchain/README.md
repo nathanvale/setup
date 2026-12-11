@@ -1,17 +1,19 @@
 # Toolchain baseline
 
 `versions.tsv` records the desktop and server profiles' expected Node, Bun,
-Python, Greptile, QMD, Git, and npm
+Python, Greptile, QMD, Atuin, Git, and npm
 versions, selected owner, qualification state, and any parent runtime. It is
 consumed by
 `bin/dotfiles/toolchain`.
 
 The manifest is deliberately not a lockfile. Mise is the selected source owner
-for Node, Bun, Python, Greptile, and QMD, declared in `../mise/source.toml`.
+for Node, Bun, Python, Greptile, QMD, and Atuin, declared in `../mise/source.toml`.
 Greptile uses Mise's npm backend at `npm:greptile` and exposes
 the `greptile` executable. QMD uses Mise's npm backend at `npm:@tobilu/qmd`
 (2.9.0) and exposes the `qmd` executable; QMD runs under Mise's Node and so
-does not need Homebrew's SQLite. npm names `node`
+does not need Homebrew's SQLite. Atuin uses the Mise registry key `atuin`
+(backend `aqua:atuinsh/atuin`, 18.26.0) and exposes the `atuin` executable as a
+personal global CLI. npm names `node`
 as its declared parent and is not declared or installed as a standalone Mise
 tool. Its expected child version remains in this manifest. Status observes the owning Node
 runtime through Mise, including the npm and Node executable paths, the Node
@@ -33,9 +35,9 @@ context, or reconstructed exactly. The command reports the selected owner and
 an independently observed owner separately; selected-owner matching is not an
 inference from a version alone.
 
-The manifest is complete only with exactly one Node, Bun, Python, Greptile, QMD, Git,
+The manifest is complete only with exactly one Node, Bun, Python, Greptile, QMD, Atuin, Git,
 and npm row. Every version must use exact three-part numeric syntax. npm must be
-Mise-owned beneath Node; Node, Bun, Python, Greptile, and QMD must be
+Mise-owned beneath Node; Node, Bun, Python, Greptile, QMD, and Atuin must be
 Mise-owned with no parent; Git stays system-owned with no parent. This source-only command
 accepts `source_declared` or `unqualified` rows only. A `qualified` row needs an
 external qualification receipt and returns a structured repairable error here.

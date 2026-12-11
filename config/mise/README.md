@@ -1,9 +1,11 @@
 # Mise toolchain declaration
 
 `source.toml` is the canonical tracked declaration for Node, Bun, Python,
-the Greptile CLI, and the QMD `qmd` CLI. Greptile
-uses Mise's npm backend with the exact `npm:greptile` 3.8.0 package, and QMD
-uses Mise's npm backend with the exact `npm:@tobilu/qmd` 2.9.0 package. QMD
+the Greptile CLI, the QMD `qmd` CLI, and the Atuin `atuin` CLI. Greptile
+uses Mise's npm backend with the exact `npm:greptile` 3.8.0 package, QMD
+uses Mise's npm backend with the exact `npm:@tobilu/qmd` 2.9.0 package, and
+Atuin uses the Mise registry key `atuin` (backend `aqua:atuinsh/atuin`) at
+18.26.0. QMD
 runs under Mise's Node with its bundled `better-sqlite3` and so does not need
 Homebrew's SQLite. `npm.package_manager = "npm"` keeps both npm lock entries to
 plain keys: the default package manager writes an `aube` inline table, which
@@ -25,7 +27,7 @@ alternate-config selectors. Cleanup owns capsule removal across completion,
 failure, handled signals, and stale-lock takeover.
 
 Mise resolves a project-local `mise.toml` above this personal configuration, so
-an explicit project runtime continues to win. Greptile and QMD remain
+an explicit project runtime continues to win. Greptile, QMD, and Atuin remain
 personal global CLIs unless a project explicitly overrides its Mise source. The configuration also enables
 the existing Node and Python idiomatic version files when no project
 `mise.toml` is present. Git is intentionally absent: no supported exact Git

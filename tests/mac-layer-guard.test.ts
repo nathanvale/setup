@@ -48,6 +48,16 @@ const allowedInstructionPointerPaths = new Set([
   "pointer/pi/AGENTS.md",
 ]);
 
+const allowedIssueTrackerDocPaths = new Set([
+  "docs/agents/domain.md",
+  "docs/agents/issue-tracker.md",
+  "docs/agents/triage-labels.md",
+]);
+
+function isAllowedIssueTrackerDocPath(relPath: string): boolean {
+  return allowedIssueTrackerDocPaths.has(relPath);
+}
+
 function isAllowedPointerSkillPath(relPath: string): boolean {
   return allowedPointerSkillPaths.has(relPath);
 }
@@ -117,7 +127,7 @@ function fileViolation(rel: string): string | null {
   if (isClaudeSubAgentPath(rel)) {
     return `forbidden sub-agent file: ${rel}`;
   }
-  if (rel.startsWith("docs/agents/")) {
+  if (rel.startsWith("docs/agents/") && !isAllowedIssueTrackerDocPath(rel)) {
     return `forbidden docs/agents file: ${rel}`;
   }
   if (rel.startsWith("pointer/") && !isAllowedInstructionPointerPath(rel)) {
@@ -219,7 +229,7 @@ describe("mac-layer repository guard", () => {
     }
   });
 
-  test("fails on plugin manifests, hooks.json, Claude sub-agents, and docs/agents files", () => {
+  test("fails on plugin manifests, hooks.json, Claude sub-agents, and docs/agents files other than the issue tracker docs", () => {
     const fixture = testFolder("guard-other-");
     try {
       mkdirSync(join(fixture, "config"), { recursive: true });
@@ -235,6 +245,15 @@ describe("mac-layer repository guard", () => {
       writeFileSync(join(fixture, ".claude/agents/reviewer.md"), "# agent\n");
       mkdirSync(join(fixture, "docs/agents"), { recursive: true });
       writeFileSync(join(fixture, "docs/agents/rules.md"), "# rules\n");
+      writeFileSync(
+        join(fixture, "docs/agents/issue-tracker.md"),
+        "# tracker\n",
+      );
+      writeFileSync(
+        join(fixture, "docs/agents/triage-labels.md"),
+        "# labels\n",
+      );
+      writeFileSync(join(fixture, "docs/agents/domain.md"), "# domain\n");
 
       const violations = findAgentContentViolations(fixture);
       expect(violations).toEqual([

@@ -72,6 +72,14 @@ A small real file copied from `pointer/` into a harness's global instruction des
 
 One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched. See also App repository, which is a repository that holds an app rather than instructions.
 
+## Issue tracker
+
+**Issue tracker**:
+
+Where this repository's issues and specs live: GitHub Issues on `nathanvale/setup`, worked through the `gh` CLI. `docs/agents/issue-tracker.md` holds its conventions, including the Wayfinding operations that label issues `wayfinder:*` and `gap:*`.
+
+_Avoid_: ticket system, backlog.
+
 ## Layer cutover
 
 **Layer cutover**:
@@ -98,7 +106,7 @@ The non-agent scripts and credential helpers in this repository that connect mac
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
 
 ## Marketplace
 
@@ -175,6 +183,12 @@ The cross-platform subset of the Mac layer selected by `--profile shell` (zsh st
 **Temp root**:
 
 A system temporary directory root guarded by Delete safety (`$TMPDIR`, `/tmp`, `/private/tmp`, `/var/folders`, and `/private/var/folders`), compared after resolving real paths and macOS `/private` aliases so linked and canonical paths match as the same target. See also Delete safety, Session ledger.
+
+## Triage
+
+**Triage**:
+
+Sorting a new issue into one of five roles by label: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` or `wontfix`. `docs/agents/triage-labels.md` maps each role to its label in the Issue tracker.
 
 ## Unchanged row
 

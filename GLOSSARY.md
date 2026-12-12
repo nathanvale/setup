@@ -106,7 +106,7 @@ The non-agent scripts and credential helpers in this repository that connect mac
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
 
 ## Marketplace
 

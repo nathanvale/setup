@@ -1,3 +1,4 @@
+# shellcheck shell=bash disable=SC2034
 # Shared fixture for the Mini link watchdog tests, sourced after REPO_ROOT is set.
 # scutil, route, nc, ping and ipconfig are fakes first on PATH, replaying the
 # laptop's outputs of 13 December 2026; the fake scutil records every call.

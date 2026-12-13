@@ -12,10 +12,10 @@ set -euo pipefail
 
 readonly SERVICE="${MINI_LINK_WATCHDOG_SERVICE:-018B4A32-F5DF-44D2-B1C8-96916C094B45}"
 readonly MINI_HOST='192.168.1.100'
-readonly BASE_WAIT="${MINI_LINK_WATCHDOG_BASE_WAIT:-300}"
+BASE_WAIT="${MINI_LINK_WATCHDOG_BASE_WAIT:-300}"
 readonly MAX_WAIT=3600
-readonly SETTLE_SECONDS="${MINI_LINK_WATCHDOG_SETTLE_SECONDS:-2}"
-readonly LOG_MAX_BYTES="${MINI_LINK_WATCHDOG_LOG_MAX_BYTES:-1048576}"
+SETTLE_SECONDS="${MINI_LINK_WATCHDOG_SETTLE_SECONDS:-2}"
+LOG_MAX_BYTES="${MINI_LINK_WATCHDOG_LOG_MAX_BYTES:-1048576}"
 
 refuse() {
   printf 'mini_link_watchdog: %s\n' "$1" >&2
@@ -36,8 +36,10 @@ for number in "$BASE_WAIT" "$SETTLE_SECONDS" "$LOG_MAX_BYTES" "${MINI_LINK_WATCH
   [[ "$number" =~ ^[0-9]+$ ]] ||
     refuse "\"$number\" is not a whole number of seconds or bytes. Repair: unset the MINI_LINK_WATCHDOG_ setting that holds it."
 done
+readonly BASE_WAIT=$((10#$BASE_WAIT)) SETTLE_SECONDS=$((10#$SETTLE_SECONDS)) LOG_MAX_BYTES=$((10#$LOG_MAX_BYTES))
 
 NOW="${MINI_LINK_WATCHDOG_NOW:-$(date +%s)}"
+NOW=$((10#$NOW))
 
 resolve_state_dir() {
   local base="${XDG_STATE_HOME:-}"
@@ -101,11 +103,26 @@ wait_after() {
   echo "$wait"
 }
 
+# State file: "<last toggle epoch> <toggles> <stop pending>"; pending is 1 between
+# this watchdog's own stop and a start that succeeded.
+STATE_VALID=1
 read_backoff() {
   LAST_TOGGLE=0
   TOGGLES=0
-  [[ -f "$STATE_FILE" ]] && read -r LAST_TOGGLE TOGGLES <"$STATE_FILE" || true
-  [[ "$LAST_TOGGLE" =~ ^[0-9]+$ && "$TOGGLES" =~ ^[0-9]+$ ]] || { LAST_TOGGLE=0 && TOGGLES=0; }
+  PENDING=0
+  [[ -f "$STATE_FILE" ]] || return 0
+  read -r LAST_TOGGLE TOGGLES PENDING _ <"$STATE_FILE" || true
+  PENDING="${PENDING:-0}"
+  if [[ "$LAST_TOGGLE" =~ ^[0-9]+$ && "$TOGGLES" =~ ^[0-9]+$ && "$PENDING" =~ ^[01]$ ]]; then
+    LAST_TOGGLE=$((10#$LAST_TOGGLE))
+    TOGGLES=$((10#$TOGGLES))
+  else
+    STATE_VALID=0 LAST_TOGGLE=0 TOGGLES=0 PENDING=0
+  fi
+}
+
+write_state() {
+  printf '%s %s %s\n' "$LAST_TOGGLE" "$TOGGLES" "$1" >"$STATE_FILE"
 }
 
 seconds_left() {
@@ -138,13 +155,28 @@ reachable=yes
 read_backoff
 left="$(seconds_left)"
 
-if [[ "$status" != Connected ]]; then
+exit_code=0
+if [[ "$status" != Connected ]] && ((PENDING)); then
+  if ((DRY_RUN)); then
+    action=would-restart
+  elif scutil --nc start "$SERVICE"; then
+    action=restart
+    write_state 0
+  else
+    action=restart-failed
+    printf 'mini_link_watchdog: scutil could not start %s after this watchdog stopped it. Repair: turn on "Mini link" in the WireGuard app.\n' "$SERVICE" >&2
+  fi
+elif [[ "$status" != Connected ]]; then
   action=skip-not-connected
 elif [[ "$reachable" == yes ]]; then
   action=ok-direct
   [[ "$interface" == utun* ]] && action=ok
-  rm -f "$STATE_FILE"
+  ((DRY_RUN)) || rm -f "$STATE_FILE"
   left=0
+elif ((!STATE_VALID)); then
+  action=state-invalid
+  exit_code=2
+  printf 'mini_link_watchdog: %s is not "<epoch> <toggles> <0|1>", so the backoff is unknown and no toggle ran. Repair: delete that file.\n' "$STATE_FILE" >&2
 elif ((left > 0)); then
   action=toggle-held
 elif ((DRY_RUN)); then
@@ -152,9 +184,12 @@ elif ((DRY_RUN)); then
 else
   action=toggle
   TOGGLES=$((TOGGLES + 1))
-  printf '%s %s\n' "$NOW" "$TOGGLES" >"$STATE_FILE"
+  LAST_TOGGLE=$NOW
+  write_state 1
   left="$(wait_after "$TOGGLES")"
-  if ! toggle_link; then
+  if toggle_link; then
+    write_state 0
+  else
     action=toggle-failed
     printf 'mini_link_watchdog: scutil could not stop and start %s. Repair: toggle "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
   fi
@@ -164,3 +199,4 @@ line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(iso_stamp "$NOW")" "${status/
 printf '%s\n' "$line" >>"$LOG_FILE"
 trim_log
 printf '%s\n' "$line"
+exit "$exit_code"

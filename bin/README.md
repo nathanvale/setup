@@ -105,6 +105,7 @@ class says so, or through the owner that names them.
 | unqualified | `bin/system/iterm/iterm_preferences_manage.sh` | `bash bin/system/iterm/iterm_preferences_manage.sh [--export\|--import\|--delete]` | `DIRECT` | Source: self plus the intended `colour_log.sh` helper. No external caller or dedicated covering test is verified. |
 | public | `bin/system/herdr_gui_server.sh` | `~/.local/bin/herdr-gui-server` in the GUI session | `LOCAL` | Source: self. Common symlink route in `bin/dotfiles/symlinks/symlinks_manage.sh`; covering command: `bin/test/herdr-gui-server-test.sh`. |
 | public | `bin/system/lm-studio-ensure.sh` | `~/.local/bin/lm-studio-ensure.sh` or the explicit repository path | `LOCAL` | Source: self. Server symlink route: `bin/dotfiles/symlinks/symlinks_manage.sh:92-95`; covering command: `bin/test/lm-studio-ensure-test.sh`. |
+| public | `bin/system/mini_link_watchdog.sh` | launchd runs it; `--dry-run` never toggles | `DIRECT` | Owner route: `config/launchd/com.nathanvale.mini-link-watchdog.plist`; test: `bin/test/mini-link-watchdog-test.sh`. |
 | public | `bin/system/raycast_restart_if_bloated.sh` | `bin/system/raycast_restart_if_bloated.sh` | `DIRECT` | Source: self. Run manually when Raycast memory is high; no dedicated test is recorded. |
 
 ## Tmux commands
@@ -160,6 +161,7 @@ invocation map and describes the process and qualification boundaries.
 | test | `bin/test/git-effective-behavior-test.sh` | `.gitconfig` and Git process behavior | Test source: this file. Run: `bin/test/git-effective-behavior-test.sh`. |
 | test | `bin/test/herdr-gui-server-test.sh` | `bin/system/herdr_gui_server.sh` | Test source: this file. Run: `bin/test/herdr-gui-server-test.sh`. Stubs launchctl and herdr; the Keychain outcome needs a real Aqua GUI session. |
 | test | `bin/test/lm-studio-ensure-test.sh` | `bin/system/lm-studio-ensure.sh` | Test source: this file. Run: `bin/test/lm-studio-ensure-test.sh`. The direct command is also listed in `bin/test/README.md`. |
+| test | `bin/test/mini-link-watchdog-test.sh` | `bin/system/mini_link_watchdog.sh` | Run: `bin/test/mini-link-watchdog-test.sh`. Fakes scutil and the network. |
 | test | `bin/test/setup-completion-test.sh` | `setup input and truthful completion` | Test source: this file. Run: `bin/test/setup-completion-test.sh`. |
 | test | `bin/test/setup-state-recovery-test.sh` | `setup locking, state validation and interruption` | Test source: this file. Run: `bin/test/setup-state-recovery-test.sh`. |
 | test | `bin/test/profile-link-parity-test.sh` | `profile prerequisites and exact managed links` | Test source: this file. Run: `bin/test/profile-link-parity-test.sh`. |

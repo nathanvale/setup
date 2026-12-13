@@ -80,6 +80,12 @@ Where this repository's issues and specs live: GitHub Issues on `nathanvale/setu
 
 _Avoid_: ticket system, backlog.
 
+## Launchd job
+
+**Launchd job**:
+
+A per-user macOS LaunchAgent: a plist in `config/launchd/`, named by its Nathanvale label, that the Link map links into `~/Library/LaunchAgents/`. Nathan dropped every LaunchAgent on 6 December 2026 and allowed one back on 13 December: the Mini link watchdog's, for the `desktop` profile only. `tests/link-map.test.ts` refuses any other.
+
 ## Layer cutover
 
 **Layer cutover**:
@@ -102,11 +108,11 @@ The tracked manifest at `config/links.json` that maps repository source paths to
 
 ## Mac bridge
 
-The non-agent scripts and credential helpers in this repository that connect macOS desktop tools and background services to the local shell environment.
+The non-agent scripts, the one Launchd job, and credential helpers in this repository that connect macOS desktop tools and background services to the local shell environment.
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, the one Launchd job (the Mini link watchdog's, `desktop` profile only), and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
 
 ## Marketplace
 
@@ -123,6 +129,12 @@ The gated, ledgered command group (`setup migration plan|apply|revert|scan`) tha
 **Mini link watchdog**:
 
 The laptop check `bin/system/mini_link_watchdog.sh` that looks once at the WireGuard service "Mini link": when the link reports Connected but the Mini at `192.168.1.100` answers neither SSH nor ping, it stops and starts that one service, with a backoff from 300 to 3600 seconds, and logs one tab-separated line per run under `$XDG_STATE_HOME/my-agent-dojo/mini-link-watchdog/`. It never starts a link that is not Connected and never touches another VPN service.
+
+## Nathanvale label
+
+**Nathanvale label**:
+
+The reverse-DNS prefix `com.nathanvale.` that opens a Launchd job's `Label` and its plist file name, taken from the owner's GitHub account.
 
 ## Needs-zsh-host-layout gate
 

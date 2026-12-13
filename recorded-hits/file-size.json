@@ -28,7 +28,7 @@
   "bin/README.md": {
     "lifetime": "temporary",
     "reason": "over the limit before the template upgrade to 499548a",
-    "tokens": 8027
+    "tokens": 8141
   },
   "bin/dotfiles/toolchain": {
     "lifetime": "temporary",

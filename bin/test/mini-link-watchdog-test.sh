@@ -292,7 +292,7 @@ EXTRA_ENV="XDG_STATE_HOME=$case_dir/xdg-state" run_case "$case_dir" "$START_EPOC
 case_dir=$(new_case)
 EXTRA_ENV='XDG_STATE_HOME=relative/state' run_case "$case_dir" "$START_EPOCH"
 [[ -s "$(state_dir_of "$case_dir")/watchdog.log" ]] || fail 'relative XDG state home' 'a relative XDG_STATE_HOME was not ignored'
-[[ "$(ls -ld "$(state_dir_of "$case_dir")" | cut -c1-10)" == drwx------ ]] || fail 'state folder mode' 'not 0700'
+[[ -n "$(find "$(state_dir_of "$case_dir")" -maxdepth 0 -perm 700)" ]] || fail 'state folder mode' 'not 0700'
 pass 'state lives under an absolute XDG_STATE_HOME, a relative one is ignored, folder mode 0700'
 
 # --- Log trimming.

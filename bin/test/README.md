@@ -42,6 +42,7 @@ bin/test/bun-core-install-test.sh
 bin/test/lm-studio-ensure-test.sh
 bin/test/herdr-report-forward-test.sh
 bin/test/herdr-gui-server-test.sh
+bin/test/mini-link-watchdog-test.sh
 bin/test/atuin-agent-history-test.sh
 python3 bin/test/test_model_selection_preflight.py
 bin/test/symlinks-manage-test.sh

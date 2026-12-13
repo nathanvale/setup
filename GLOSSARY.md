@@ -118,6 +118,12 @@ A named plugin catalog registered with a harness, such as a Claude `extraKnownMa
 
 The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
 
+## Mini link watchdog
+
+**Mini link watchdog**:
+
+The laptop check `bin/system/mini_link_watchdog.sh` that looks once at the WireGuard service "Mini link": when the link reports Connected but the Mini at `192.168.1.100` answers neither SSH nor ping, it stops and starts that one service, with a backoff from 300 to 3600 seconds, and logs one tab-separated line per run under `$XDG_STATE_HOME/my-agent-dojo/mini-link-watchdog/`. It never starts a link that is not Connected and never touches another VPN service.
+
 ## Needs-zsh-host-layout gate
 
 A test gate in `tests/support/zsh-host-layout-probe.ts` that checks the host zsh preconditions required by `zsh-startup-silence-test.sh` (the login-shell system `PATH` built from `/etc/paths` and `/etc/paths.d` does not expose `/opt/homebrew`, and `nice(5)` is permitted) and `zsh-effective-behavior-test.sh` (`nice(5)` is permitted). When a precondition is missing, it skips the test and prints one `needs-zsh-host-layout:` line naming the test and cause, and throws instead of skipping under `CI=true`.

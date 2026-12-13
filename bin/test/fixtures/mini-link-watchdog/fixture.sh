@@ -39,6 +39,7 @@ case "${0##*/}" in
     printf '%s\n' "$*" >>"$c/scutil-calls"
     [[ "$1 $2" == '--nc status' ]] && exec cat "$c/nc-status.txt"
     [[ "$1 $2" == '--nc start' && -e "$c/start.fail" ]] && exit 1
+    [[ "$1 $2" == '--nc stop' && -e "$c/stop.fail" ]] && exit 1
     [[ "$1 $2" == '--nc stop' || "$1 $2" == '--nc start' ]] ;;
   route)
     [[ -e "$c/route.fail" ]] && { echo 'route: writing to routing socket: not in table' >&2; exit 1; }

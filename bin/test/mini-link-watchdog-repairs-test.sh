@@ -68,6 +68,30 @@ run_case "$case_dir" $((START_EPOCH + 20))
 expect_action toggle-held 280
 pass 'a healthy --dry-run keeps the backoff state; only a live run clears it'
 
+case_dir=$(new_case)
+silence "$case_dir"
+: >"$case_dir/stop.fail"
+run_case "$case_dir" "$START_EPOCH"
+expect_action toggle-failed
+[[ "$(toggle_calls "$case_dir")" == "--nc stop $TEST_SERVICE" ]] || fail 'failed stop' "calls were [$(toggle_calls "$case_dir")]"
+write_status "$case_dir" Disconnected
+run_case "$case_dir" $((START_EPOCH + 60))
+expect_action skip-not-connected
+[[ "$(toggle_calls "$case_dir")" == "--nc stop $TEST_SERVICE" ]] || fail 'failed stop' 'started a link its own stop never stopped'
+pass 'a stop that failed claims no restart: a link turned off later stays off'
+
+case_dir=$(new_case)
+silence "$case_dir"
+mkdir -p "$(state_dir_of "$case_dir")"
+printf '%s 1 0\n' "$START_EPOCH" >"$(state_dir_of "$case_dir")/state"
+chmod 000 "$(state_dir_of "$case_dir")/state"
+run_case "$case_dir" $((START_EPOCH + 400))
+chmod 600 "$(state_dir_of "$case_dir")/state"
+[[ "$LAST_STATUS" == 2 ]] || fail 'unreadable state' "exit was $LAST_STATUS"
+expect_action state-invalid
+[[ -z "$(toggle_calls "$case_dir")" ]] || fail 'unreadable state' 'toggled without reading the backoff'
+pass 'a state file that cannot be read refuses like an invalid one'
+
 all_calls="$(cat "$TEST_ROOT"/case-*/scutil-calls)"
 foreign="$(printf '%s\n' "$all_calls" | grep -v -E "^--nc (status|stop|start) $TEST_SERVICE\$" || true)"
 [[ -z "$foreign" ]] || fail 'one service id' "scutil saw [$foreign]"

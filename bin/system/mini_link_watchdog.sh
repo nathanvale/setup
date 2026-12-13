@@ -110,9 +110,10 @@ read_backoff() {
   LAST_TOGGLE=0
   TOGGLES=0
   PENDING=0
-  [[ -f "$STATE_FILE" ]] || return 0
-  read -r LAST_TOGGLE TOGGLES PENDING _ <"$STATE_FILE" || true
-  PENDING="${PENDING:-0}"
+  [[ -e "$STATE_FILE" ]] || return 0
+  LAST_TOGGLE='' TOGGLES='' PENDING=''
+  { read -r LAST_TOGGLE TOGGLES PENDING _ <"$STATE_FILE"; } 2>/dev/null || true
+  [[ -n "$LAST_TOGGLE" ]] && PENDING="${PENDING:-0}"
   if [[ "$LAST_TOGGLE" =~ ^[0-9]+$ && "$TOGGLES" =~ ^[0-9]+$ && "$PENDING" =~ ^[01]$ ]]; then
     LAST_TOGGLE=$((10#$LAST_TOGGLE))
     TOGGLES=$((10#$TOGGLES))
@@ -130,12 +131,6 @@ seconds_left() {
   local left=$((LAST_TOGGLE + $(wait_after "$TOGGLES") - NOW))
   ((left > 0)) || left=0
   echo "$left"
-}
-
-toggle_link() {
-  scutil --nc stop "$SERVICE" || return 1
-  sleep "$SETTLE_SECONDS"
-  scutil --nc start "$SERVICE"
 }
 
 trim_log() {
@@ -185,13 +180,16 @@ else
   action=toggle
   TOGGLES=$((TOGGLES + 1))
   LAST_TOGGLE=$NOW
-  write_state 1
   left="$(wait_after "$TOGGLES")"
-  if toggle_link; then
+  if ! scutil --nc stop "$SERVICE"; then
+    write_state 0
+    action=toggle-failed
+    printf 'mini_link_watchdog: scutil could not stop %s. Repair: toggle "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
+  elif write_state 1 && sleep "$SETTLE_SECONDS" && scutil --nc start "$SERVICE"; then
     write_state 0
   else
     action=toggle-failed
-    printf 'mini_link_watchdog: scutil could not stop and start %s. Repair: toggle "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
+    printf 'mini_link_watchdog: scutil stopped %s but could not start it; the next run retries the start. Repair: turn on "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
   fi
 fi
 

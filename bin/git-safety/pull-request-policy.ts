@@ -6,9 +6,9 @@ import {
 import {
 	extractCommandSubstitutions,
 	extractWrappedShellCommand,
+	getCommandWords,
 	normalizeExecutableName,
 	splitShellSegments,
-	splitShellWords,
 	type Token,
 	tokenizeShell,
 } from './shell-tokenizer'
@@ -19,71 +19,22 @@ export interface GhInvocation {
 
 export type ShellFunctionMap = ReadonlyMap<string, readonly string[]>
 
+const MAX_WRAPPER_DEPTH = 4
 const SHELL_FUNCTION_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/
-const ENV_ASSIGNMENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/
-const CONTROL_FLOW_KEYWORD =
-	/^(?:if|then|elif|else|fi|while|until|do|done|esac|!)(?=\s|$)/
 
-function stripControlFlowPrefix(segment: string): string {
-	let current = segment.trim()
-	while (current.length > 0) {
-		const match = current.match(CONTROL_FLOW_KEYWORD)
-		if (!match) break
-		current = current.slice(match[0].length).trimStart()
-	}
-	return current
-}
-
-function segmentsFromBodyTokens(tokens: readonly Token[]): string[] {
-	const segments: string[] = []
-	let current = ''
-	for (const token of tokens) {
-		if (token.type === 'operator') {
-			const normalized = stripControlFlowPrefix(current)
-			if (normalized.length > 0) segments.push(normalized)
-			current = ''
-		} else if (token.type === 'text') {
-			current += token.value
-		}
-	}
-	const normalized = stripControlFlowPrefix(current)
-	if (normalized.length > 0) segments.push(normalized)
-	return segments
-}
-
-function findHeadWordIndex(words: readonly string[]): number {
-	for (let i = 0; i < words.length; i++) {
-		const word = words[i] ?? ''
-		if (ENV_ASSIGNMENT_PATTERN.test(word)) continue
-		return i
-	}
-	return -1
-}
-
-function skipWhitespaceTokens(tokens: readonly Token[], start: number): number {
-	let index = start
-	while (index < tokens.length) {
-		const token = tokens[index]
-		if (token?.type === 'text' && token.value.trim().length === 0) {
-			index++
-			continue
-		}
-		break
-	}
-	return index
-}
-
-function skipWhitespaceAndNewlineTokens(
+function skipTriviaTokens(
 	tokens: readonly Token[],
 	start: number,
+	includeNewlines: boolean,
 ): number {
 	let index = start
 	while (index < tokens.length) {
 		const token = tokens[index]
-		if (
-			(token?.type === 'text' && token.value.trim().length === 0) ||
-			(token?.type === 'operator' && token.value === '\n')
-		) {
+		const isBlankText =
+			token?.type === 'text' && token.value.trim().length === 0
+		const isNewlineOp =
+			includeNewlines && token?.type === 'operator' && token.value === '\n'
+		if (isBlankText || isNewlineOp) {
 			index++
 			continue
 		}
@@ -95,8 +46,8 @@ function skipWhitespaceAndNewlineTokens(
 function parseFunctionHeaderName(
 	rawText: string,
 ): { name: string; hasKeyword: boolean } | null {
-	const normalized = stripControlFlowPrefix(rawText)
-	if (normalized.length === 0) return null
+	const [normalized] = splitShellSegments(rawText).segments
+	if (!normalized) return null
 	const parts = normalized.split(/\s+/).filter(Boolean)
 	if (parts.length === 1 && SHELL_FUNCTION_NAME_PATTERN.test(parts[0] ?? '')) {
 		return { name: parts[0]!, hasKeyword: false }
@@ -139,11 +90,11 @@ function tryConsumeFunctionDefinition(
 	const header = parseFunctionHeaderName(token.value)
 	if (!header) return null
 
-	let cursor = skipWhitespaceTokens(tokens, start + 1)
+	let cursor = skipTriviaTokens(tokens, start + 1, false)
 	const hasParens =
 		tokens[cursor]?.type === 'operator' && tokens[cursor]?.value === '('
 	if (hasParens) {
-		cursor = skipWhitespaceTokens(tokens, cursor + 1)
+		cursor = skipTriviaTokens(tokens, cursor + 1, false)
 		if (tokens[cursor]?.type !== 'operator' || tokens[cursor]?.value !== ')') {
 			return null
 		}
@@ -152,7 +103,7 @@ function tryConsumeFunctionDefinition(
 		return null
 	}
 
-	cursor = skipWhitespaceAndNewlineTokens(tokens, cursor)
+	cursor = skipTriviaTokens(tokens, cursor, true)
 	const openToken = tokens[cursor]
 	if (
 		openToken?.type !== 'operator' ||
@@ -169,9 +120,11 @@ function tryConsumeFunctionDefinition(
 	)
 	if (closeIndex < 0) return null
 
-	const bodySegments = segmentsFromBodyTokens(
-		tokens.slice(cursor + 1, closeIndex),
-	)
+	const bodyText = tokens
+		.slice(cursor + 1, closeIndex)
+		.map((entry) => entry.value)
+		.join('')
+	const bodySegments = splitShellSegments(bodyText).segments
 	return { name: header.name, bodySegments, nextIndex: closeIndex + 1 }
 }
 
@@ -203,13 +156,28 @@ export function mergeShellFunctions(
 	return new Map([...outer, ...inner])
 }
 
+function unwrapPrefixSegments(segment: string, depth: number): string {
+	let current = segment
+	let remaining = MAX_WRAPPER_DEPTH - depth
+	while (remaining > 0) {
+		const wrapped = extractWrappedShellCommand(current)
+		if (!wrapped) break
+		current = wrapped
+		remaining--
+	}
+	return current
+}
+
 function expandShellFunctionWords(
 	bodySegment: string,
 	callArgs: readonly string[],
+	depth: number,
 ): string[] {
-	const bodyWords = splitShellWords(bodySegment)
+	const unwrapped = unwrapPrefixSegments(bodySegment, depth)
+	const { words, cmdIndex } = getCommandWords(unwrapped)
+	if (cmdIndex === -1) return []
 	const expanded: string[] = []
-	for (const word of bodyWords) {
+	for (const word of words.slice(cmdIndex)) {
 		if (word === '$@' || word === '$*' || word === '${@}' || word === '${*}') {
 			expanded.push(...callArgs)
 			continue
@@ -227,18 +195,18 @@ function expandShellFunctionWords(
 	return expanded
 }
 
-function parseGhInvocationFromWords(
+function parseGhInvocationFromCommandWords(
 	words: readonly string[],
+	cmdIndex: number,
 ): GhInvocation | null {
-	const headIndex = findHeadWordIndex(words)
-	if (headIndex === -1) return null
-	const head = normalizeExecutableName(words[headIndex] || null)
+	if (cmdIndex < 0 || cmdIndex >= words.length) return null
+	const head = normalizeExecutableName(words[cmdIndex] || null)
 	if (head === 'gh') {
-		return { args: words.slice(headIndex + 1) }
+		return { args: words.slice(cmdIndex + 1) }
 	}
 	if (head === 'ghh') {
-		if (words[headIndex + 1] !== 'exec') return null
-		const dashIndex = words.indexOf('--', headIndex + 2)
+		if (words[cmdIndex + 1] !== 'exec') return null
+		const dashIndex = words.indexOf('--', cmdIndex + 2)
 		if (dashIndex === -1) return null
 		return { args: words.slice(dashIndex + 1) }
 	}
@@ -246,7 +214,9 @@ function parseGhInvocationFromWords(
 }
 
 export function parseGhInvocation(segment: string): GhInvocation | null {
-	return parseGhInvocationFromWords(splitShellWords(segment))
+	const unwrapped = unwrapPrefixSegments(segment, 0)
+	const { words, cmdIndex } = getCommandWords(unwrapped)
+	return parseGhInvocationFromCommandWords(words, cmdIndex)
 }
 
 function skipGhGlobalOptions(args: readonly string[], start: number): number {
@@ -362,24 +332,30 @@ function matchGhPullRequestPolicy(
 
 function findPullRequestRuleForWords(
 	words: readonly string[],
-	functions: ShellFunctionMap,
+	cmdIndex: number,
 	depth: number,
+	functions: ShellFunctionMap,
 ): PullRequestPolicyRule | undefined {
-	if (depth > 4) return undefined
-	const directGh = parseGhInvocationFromWords(words)
+	if (depth > MAX_WRAPPER_DEPTH || cmdIndex < 0 || cmdIndex >= words.length) {
+		return undefined
+	}
+	const directGh = parseGhInvocationFromCommandWords(words, cmdIndex)
 	if (directGh) {
 		return matchGhPullRequestPolicy(directGh.args)
 	}
-	const headIndex = findHeadWordIndex(words)
-	if (headIndex === -1) return undefined
-	const head = words[headIndex] ?? ''
+	const head = words[cmdIndex] ?? ''
 	const bodySegments = functions.get(head)
 	if (!bodySegments) return undefined
 
-	const callArgs = words.slice(headIndex + 1)
+	const callArgs = words.slice(cmdIndex + 1)
 	for (const bodySegment of bodySegments) {
-		const expanded = expandShellFunctionWords(bodySegment, callArgs)
-		const matched = findPullRequestRuleForWords(expanded, functions, depth + 1)
+		const expanded = expandShellFunctionWords(bodySegment, callArgs, depth)
+		const matched = findPullRequestRuleForWords(
+			expanded,
+			0,
+			depth + 1,
+			functions,
+		)
 		if (matched) return matched
 	}
 	return undefined
@@ -387,43 +363,45 @@ function findPullRequestRuleForWords(
 
 export function findPullRequestRuleForSegment(
 	segment: string,
-	functions: ShellFunctionMap,
 	depth: number,
+	functions: ShellFunctionMap,
 ): PullRequestPolicyRule | undefined {
-	return findPullRequestRuleForWords(splitShellWords(segment), functions, depth)
+	const unwrapped = unwrapPrefixSegments(segment, depth)
+	const { words, cmdIndex } = getCommandWords(unwrapped)
+	return findPullRequestRuleForWords(words, cmdIndex, depth, functions)
 }
 
 function findPullRequestRuleInCommand(
 	command: string,
-	inheritedFunctions: ShellFunctionMap,
 	depth: number,
+	inheritedFunctions: ShellFunctionMap,
 ): PullRequestPolicyRule | undefined {
-	if (depth > 4) return undefined
+	if (depth > MAX_WRAPPER_DEPTH) return undefined
 	const split = splitShellSegments(command)
 	if (split.unbalanced) return undefined
 	const functions = mergeShellFunctions(
 		inheritedFunctions,
 		extractShellFunctions(command),
 	)
-	return findPullRequestRuleInSegments(split.segments, functions, depth)
+	return findPullRequestRuleInSegments(split.segments, depth, functions)
 }
 
 export function findPullRequestRuleInSegments(
 	segments: readonly string[],
-	functions: ShellFunctionMap,
 	depth: number,
+	functions: ShellFunctionMap,
 ): PullRequestPolicyRule | undefined {
-	if (depth > 4) return undefined
+	if (depth > MAX_WRAPPER_DEPTH) return undefined
 	for (const segment of segments) {
-		const direct = findPullRequestRuleForSegment(segment, functions, depth)
+		const direct = findPullRequestRuleForSegment(segment, depth, functions)
 		if (direct) return direct
 
 		const wrapped = extractWrappedShellCommand(segment)
 		if (wrapped) {
 			const wrappedRule = findPullRequestRuleInCommand(
 				wrapped,
-				functions,
 				depth + 1,
+				functions,
 			)
 			if (wrappedRule) return wrappedRule
 		}
@@ -431,8 +409,8 @@ export function findPullRequestRuleInSegments(
 		for (const nested of extractCommandSubstitutions(segment)) {
 			const nestedRule = findPullRequestRuleInCommand(
 				nested,
-				functions,
 				depth + 1,
+				functions,
 			)
 			if (nestedRule) return nestedRule
 		}

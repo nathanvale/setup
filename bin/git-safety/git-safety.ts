@@ -9,8 +9,19 @@ import {
 	type HookIo,
 	parseHookInput,
 } from '../hook-payload'
-import { PROTECTED_BRANCHES } from './git-policy'
+import {
+	PROTECTED_BRANCHES,
+	type PullRequestRefusalId,
+} from './git-policy'
 import { getCurrentBranch, runGit } from './git-utils'
+import {
+	extractShellFunctions,
+	findPullRequestRuleForSegment,
+	findPullRequestRuleInSegments,
+	mergeShellFunctions,
+	parseGhInvocation,
+	type ShellFunctionMap,
+} from './pull-request-policy'
 import {
 	extractCommandSubstitutions,
 	extractWrappedShellCommand,
@@ -277,13 +288,15 @@ export function checkCommand(command: string): {
 			segments,
 		}
 	}
-	const result = checkParsedSegments(segments, 0)
+	const functions = extractShellFunctions(command)
+	const result = checkParsedSegments(segments, 0, functions)
 	return { ...result, segments }
 }
 
 function checkCommandInternal(
 	command: string,
 	depth: number,
+	inheritedFunctions: ShellFunctionMap,
 ): { blocked: boolean; reason?: string } {
 	if (depth > 4) {
 		return {
@@ -300,7 +313,11 @@ function checkCommandInternal(
 				'Unbalanced shell input detected. Refusing to run safety checks on ambiguous command.',
 		}
 	}
-	return checkParsedSegments(segments, depth)
+	const functions = mergeShellFunctions(
+		inheritedFunctions,
+		extractShellFunctions(command),
+	)
+	return checkParsedSegments(segments, depth, functions)
 }
 
 function collectGitInvocations(segments: string[], depth = 0): GitInvocation[] {
@@ -621,7 +638,7 @@ function checkRebaseSafety(args: string[], depth: number): SafetyFinding {
 		const arg = args[idx] || ''
 		const execCmd = extractRebaseExecCommand(arg, args, idx)
 		if (!execCmd) continue
-		const execResult = checkCommandInternal(execCmd, depth + 1)
+		const execResult = checkCommandInternal(execCmd, depth + 1, new Map())
 		if (execResult.blocked) {
 			return {
 				blocked: true,
@@ -799,22 +816,37 @@ function checkNonGitSegmentSafety(
 
 type CommandCheckResult = { blocked: boolean; reason?: string }
 
+function checkPullRequestPolicySafety(
+	segment: string,
+	functions: ShellFunctionMap,
+	depth: number,
+): CommandCheckResult | null {
+	const matched = findPullRequestRuleForSegment(segment, functions, depth)
+	if (!matched) return null
+	return {
+		blocked: true,
+		reason: `${matched.reason} ${matched.saferWay}`,
+	}
+}
+
 function checkWrappedCommandSafety(
 	segment: string,
 	depth: number,
+	functions: ShellFunctionMap,
 ): CommandCheckResult | null {
 	const wrapped = extractWrappedShellCommand(segment)
 	if (!wrapped) return null
-	const result = checkCommandInternal(wrapped, depth + 1)
+	const result = checkCommandInternal(wrapped, depth + 1, functions)
 	return result.blocked ? result : null
 }
 
 function checkEmbeddedSubstitutionsSafety(
 	segment: string,
 	depth: number,
+	functions: ShellFunctionMap,
 ): CommandCheckResult | null {
 	for (const nested of extractCommandSubstitutions(segment)) {
-		const result = checkCommandInternal(nested, depth + 1)
+		const result = checkCommandInternal(nested, depth + 1, functions)
 		if (result.blocked) return result
 	}
 	return null
@@ -833,15 +865,17 @@ function checkGitInvocationSafety(
 function checkParsedSegments(
 	segments: string[],
 	depth: number,
+	functions: ShellFunctionMap,
 ): { blocked: boolean; reason?: string } {
 	for (const segment of segments) {
 		const { words, cmdIndex, head } = getCommandWords(segment)
 		const normalizedHead = normalizeExecutableName(head)
 
 		const result =
-			checkWrappedCommandSafety(segment, depth) ??
-			checkEmbeddedSubstitutionsSafety(segment, depth) ??
+			checkWrappedCommandSafety(segment, depth, functions) ??
+			checkEmbeddedSubstitutionsSafety(segment, depth, functions) ??
 			checkGitInvocationSafety(segment, depth) ??
+			checkPullRequestPolicySafety(segment, functions, depth) ??
 			checkNonGitSegmentSafety(segment, words, cmdIndex, normalizedHead)
 
 		if (result) return result
@@ -856,6 +890,7 @@ export type NarrowRuleId =
 	| 'whole-tree-discard'
 	| 'forced-switch'
 	| 'stage-everything'
+	| PullRequestRefusalId
 
 interface NarrowRule {
 	readonly id: NarrowRuleId
@@ -981,14 +1016,28 @@ function rebaseExecSegments(invocation: GitInvocation): string[][] {
 function findNarrowRefusal(
 	segments: string[],
 	depth: number,
+	functions: ShellFunctionMap,
 ): NarrowRefusal | undefined {
 	for (const invocation of collectGitInvocations(segments)) {
 		const rule = NARROW_RULES.find((candidate) => candidate.matches(invocation))
 		if (rule) return refusal(rule)
 		if (depth >= 4) continue
 		for (const nested of rebaseExecSegments(invocation)) {
-			const found = findNarrowRefusal(nested, depth + 1)
+			const found = findNarrowRefusal(nested, depth + 1, functions)
 			if (found) return found
+		}
+	}
+	const pullRequestRule = findPullRequestRuleInSegments(
+		segments,
+		functions,
+		depth,
+	)
+	if (pullRequestRule) {
+		return {
+			decision: 'refuse',
+			ruleId: pullRequestRule.id,
+			reason: pullRequestRule.reason,
+			saferWay: pullRequestRule.saferWay,
 		}
 	}
 	return undefined
@@ -1004,9 +1053,10 @@ export function checkNarrowCommand(command: string): NarrowVerdict {
 			],
 		}
 	}
-	const found = findNarrowRefusal(segments, 0)
+	const functions = extractShellFunctions(command)
+	const found = findNarrowRefusal(segments, 0, functions)
 	if (found) return found
-	const strict = checkParsedSegments(segments, 0)
+	const strict = checkParsedSegments(segments, 0, functions)
 	return {
 		decision: 'allow',
 		warnings: strict.blocked && strict.reason ? [strict.reason] : [],
@@ -1546,9 +1596,9 @@ function isTargetInAllowedHome(
 function parseGhRepoCloneTarget(
 	segment: string,
 ): { repo: string; rawTarget: string; name: string } | null {
-	const { words, cmdIndex, head } = getCommandWords(segment)
-	if (cmdIndex < 0 || normalizeExecutableName(head) !== 'gh') return null
-	const afterGh = words.slice(cmdIndex + 1)
+	const invocation = parseGhInvocation(segment)
+	if (!invocation) return null
+	const afterGh = invocation.args
 	if (afterGh[0] !== 'repo' || afterGh[1] !== 'clone') return null
 	const positional = collectPositionalArgs(
 		afterGh.slice(2),

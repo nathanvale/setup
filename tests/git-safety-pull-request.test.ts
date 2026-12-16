@@ -398,86 +398,107 @@ const FLAG_CHOICES: readonly FlagChoice[] = [
   },
 ];
 
-describe("git-safety gh pr policy property matrix", () => {
-  test("refuses iff create carries a draft flag or merge carries a rebase flag across entry forms and flag orders", () => {
-    const verbs: readonly ("create" | "merge")[] = ["create", "merge"];
-    const positions: readonly ("before-extra" | "after-extra")[] = [
-      "before-extra",
-      "after-extra",
-    ];
-    let checked = 0;
+interface PropertyCase {
+  readonly command: string;
+  readonly entryName: string;
+  readonly expectedRuleId: "draft-pull-request" | "rebase-pull-request" | null;
+}
 
-    for (const entry of ENTRY_FORMS) {
-      for (const prefix of PRE_PR_PREFIXES) {
-        for (const verb of verbs) {
-          const extra =
-            verb === "create"
-              ? '--title "feat: test" --body "body text"'
-              : "42 --squash";
-          for (const choice of FLAG_CHOICES) {
-            if (verb === "create" && choice.token === "-r") {
-              continue;
-            }
-            for (const position of positions) {
-              const verbArgs =
-                choice.token === ""
-                  ? extra
-                  : position === "before-extra"
-                    ? `${choice.token} ${extra}`
-                    : `${extra} ${choice.token}`;
-              const command = entry.wrap(`${prefix}pr ${verb} ${verbArgs}`);
+function buildPropertyCase(
+  entry: EntryForm,
+  prefix: string,
+  verb: "create" | "merge",
+  choice: FlagChoice,
+  position: "before-extra" | "after-extra",
+): PropertyCase {
+  const extra =
+    verb === "create"
+      ? '--title "feat: test" --body "body text"'
+      : "42 --squash";
+  const verbArgs =
+    choice.token === ""
+      ? extra
+      : position === "before-extra"
+        ? `${choice.token} ${extra}`
+        : `${extra} ${choice.token}`;
+  const command = entry.wrap(`${prefix}pr ${verb} ${verbArgs}`);
+  const expectedRuleId =
+    verb === "create" && choice.enablesDraftOnCreate
+      ? "draft-pull-request"
+      : verb === "merge" && choice.enablesRebaseOnMerge
+        ? "rebase-pull-request"
+        : null;
+  return { command, entryName: entry.name, expectedRuleId };
+}
 
-              const expectDraftRefusal =
-                verb === "create" && choice.enablesDraftOnCreate;
-              const expectRebaseRefusal =
-                verb === "merge" && choice.enablesRebaseOnMerge;
-              const expectedRuleId = expectDraftRefusal
-                ? "draft-pull-request"
-                : expectRebaseRefusal
-                  ? "rebase-pull-request"
-                  : null;
-
-              const narrow = checkNarrowCommand(command);
-              const strict = checkCommand(command);
-
-              if (expectedRuleId !== null) {
-                expect({
-                  command,
-                  entry: entry.name,
-                  decision: narrow.decision,
-                  ruleId: narrow.decision === "refuse" ? narrow.ruleId : null,
-                }).toEqual({
-                  command,
-                  entry: entry.name,
-                  decision: "refuse",
-                  ruleId: expectedRuleId,
-                });
-                expect({ command, blocked: strict.blocked }).toEqual({
-                  command,
-                  blocked: true,
-                });
-              } else {
-                expect({
-                  command,
-                  entry: entry.name,
-                  decision: narrow.decision,
-                }).toEqual({
-                  command,
-                  entry: entry.name,
-                  decision: "allow",
-                });
-                expect({ command, blocked: strict.blocked }).toEqual({
-                  command,
-                  blocked: false,
-                });
-              }
-              checked++;
-            }
+function generatePropertyCases(): PropertyCase[] {
+  const verbs: readonly ("create" | "merge")[] = ["create", "merge"];
+  const positions: readonly ("before-extra" | "after-extra")[] = [
+    "before-extra",
+    "after-extra",
+  ];
+  const cases: PropertyCase[] = [];
+  for (const entry of ENTRY_FORMS) {
+    for (const prefix of PRE_PR_PREFIXES) {
+      for (const verb of verbs) {
+        const verbFlags = FLAG_CHOICES.filter(
+          (choice) => !(verb === "create" && choice.token === "-r"),
+        );
+        for (const choice of verbFlags) {
+          for (const position of positions) {
+            cases.push(
+              buildPropertyCase(entry, prefix, verb, choice, position),
+            );
           }
         }
       }
     }
+  }
+  return cases;
+}
 
-    expect(checked).toBe(272);
+function assertPropertyCase(item: PropertyCase): void {
+  const narrow = checkNarrowCommand(item.command);
+  const strict = checkCommand(item.command);
+  if (item.expectedRuleId !== null) {
+    expect({
+      command: item.command,
+      entry: item.entryName,
+      decision: narrow.decision,
+      ruleId: narrow.decision === "refuse" ? narrow.ruleId : null,
+    }).toEqual({
+      command: item.command,
+      entry: item.entryName,
+      decision: "refuse",
+      ruleId: item.expectedRuleId,
+    });
+    expect({ command: item.command, blocked: strict.blocked }).toEqual({
+      command: item.command,
+      blocked: true,
+    });
+    return;
+  }
+  expect({
+    command: item.command,
+    entry: item.entryName,
+    decision: narrow.decision,
+  }).toEqual({
+    command: item.command,
+    entry: item.entryName,
+    decision: "allow",
+  });
+  expect({ command: item.command, blocked: strict.blocked }).toEqual({
+    command: item.command,
+    blocked: false,
+  });
+}
+
+describe("git-safety gh pr policy property matrix", () => {
+  test("refuses iff create carries a draft flag or merge carries a rebase flag across entry forms and flag orders", () => {
+    const cases = generatePropertyCases();
+    for (const item of cases) {
+      assertPropertyCase(item);
+    }
+    expect(cases.length).toBe(272);
   });
 });

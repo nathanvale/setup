@@ -818,10 +818,10 @@ type CommandCheckResult = { blocked: boolean; reason?: string }
 
 function checkPullRequestPolicySafety(
 	segment: string,
-	functions: ShellFunctionMap,
 	depth: number,
+	functions: ShellFunctionMap,
 ): CommandCheckResult | null {
-	const matched = findPullRequestRuleForSegment(segment, functions, depth)
+	const matched = findPullRequestRuleForSegment(segment, depth, functions)
 	if (!matched) return null
 	return {
 		blocked: true,
@@ -875,7 +875,7 @@ function checkParsedSegments(
 			checkWrappedCommandSafety(segment, depth, functions) ??
 			checkEmbeddedSubstitutionsSafety(segment, depth, functions) ??
 			checkGitInvocationSafety(segment, depth) ??
-			checkPullRequestPolicySafety(segment, functions, depth) ??
+			checkPullRequestPolicySafety(segment, depth, functions) ??
 			checkNonGitSegmentSafety(segment, words, cmdIndex, normalizedHead)
 
 		if (result) return result
@@ -1029,8 +1029,8 @@ function findNarrowRefusal(
 	}
 	const pullRequestRule = findPullRequestRuleInSegments(
 		segments,
-		functions,
 		depth,
+		functions,
 	)
 	if (pullRequestRule) {
 		return {

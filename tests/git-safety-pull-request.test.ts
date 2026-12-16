@@ -140,7 +140,7 @@ const REBASE_REFUSAL: ProbeExpected = {
   repairFragment: "gh pr merge --squash",
 };
 
-const P6_PROBES: readonly ProbeCase[] = [
+const AUDIT_PROBES: readonly ProbeCase[] = [
   {
     label:
       "probe 1: ghh exec pr merge --squash --admin is allowed (out of scope)",
@@ -271,12 +271,18 @@ const ADDITIONAL_CASES: readonly ProbeCase[] = [
     command: "bash -c 'gh pr create --draft --title t'",
     expected: DRAFT_REFUSAL,
   },
+  {
+    label: "env and command prefixes around ghh exec in function are refused",
+    command:
+      'G(){ env A=1 command ghh exec --account x -- "$@"; }; G pr merge 7 --rebase',
+    expected: REBASE_REFUSAL,
+  },
 ];
 
 describe("git-safety gh pr policy probes across all three payload shapes", () => {
   const cwd = "/workspace/repo";
 
-  test.each(P6_PROBES)("$label", ({ command, expected }) => {
+  test.each(AUDIT_PROBES)("$label", ({ command, expected }) => {
     for (const harness of HARNESSES) {
       const result = runHook(buildPayload(harness, command, cwd), "narrow");
       assertHookOutcome(harness, result, expected);

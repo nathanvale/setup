@@ -50,7 +50,7 @@ A read-only preflight check that must pass before a migration step makes its fir
 
 **Git safety**:
 
-The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (with policy data in `bin/git-safety/git-policy.ts` and shell tokenization in `bin/git-safety/shell-tokenizer.ts`) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. In addition to destructive git operations, its `gh pr` policy refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), whether called as `gh`, through `ghh exec --account <login> -- ...`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
+The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (with policy data in `bin/git-safety/git-policy.ts`, pull request policy matching in `bin/git-safety/pull-request-policy.ts`, and shell tokenization in `bin/git-safety/shell-tokenizer.ts`) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. In addition to destructive git operations, its `gh pr` policy refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), whether called as `gh`, through `ghh exec --account <login> -- ...`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
 
 ## Graveyard
 

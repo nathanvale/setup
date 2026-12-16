@@ -316,12 +316,11 @@ interface EntryForm {
   readonly wrap: (ghArgs: string) => string;
 }
 
-interface FlagChoice {
-  readonly label: string;
-  readonly token: string;
-  readonly enablesDraftOnCreate: boolean;
-  readonly enablesRebaseOnMerge: boolean;
-}
+type FlagChoiceTuple = readonly [
+  token: string,
+  enablesDraftOnCreate: boolean,
+  enablesRebaseOnMerge: boolean,
+];
 
 const ENTRY_FORMS: readonly EntryForm[] = [
   { name: "direct gh", wrap: (args) => `gh ${args}` },
@@ -341,61 +340,16 @@ const ENTRY_FORMS: readonly EntryForm[] = [
 
 const PRE_PR_PREFIXES: readonly string[] = ["", "-R owner/repo "];
 
-const FLAG_CHOICES: readonly FlagChoice[] = [
-  {
-    label: "none",
-    token: "",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: false,
-  },
-  {
-    label: "--draft",
-    token: "--draft",
-    enablesDraftOnCreate: true,
-    enablesRebaseOnMerge: false,
-  },
-  {
-    label: "-d",
-    token: "-d",
-    enablesDraftOnCreate: true,
-    enablesRebaseOnMerge: false,
-  },
-  {
-    label: "--draft=true",
-    token: "--draft=true",
-    enablesDraftOnCreate: true,
-    enablesRebaseOnMerge: false,
-  },
-  {
-    label: "--draft=false",
-    token: "--draft=false",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: false,
-  },
-  {
-    label: "--rebase",
-    token: "--rebase",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: true,
-  },
-  {
-    label: "-r",
-    token: "-r",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: true,
-  },
-  {
-    label: "--rebase=true",
-    token: "--rebase=true",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: true,
-  },
-  {
-    label: "--rebase=false",
-    token: "--rebase=false",
-    enablesDraftOnCreate: false,
-    enablesRebaseOnMerge: false,
-  },
+const FLAG_CHOICES: readonly FlagChoiceTuple[] = [
+  ["", false, false],
+  ["--draft", true, false],
+  ["-d", true, false],
+  ["--draft=true", true, false],
+  ["--draft=false", false, false],
+  ["--rebase", false, true],
+  ["-r", false, true],
+  ["--rebase=true", false, true],
+  ["--rebase=false", false, false],
 ];
 
 interface PropertyCase {
@@ -408,24 +362,25 @@ function buildPropertyCase(
   entry: EntryForm,
   prefix: string,
   verb: "create" | "merge",
-  choice: FlagChoice,
+  choice: FlagChoiceTuple,
   position: "before-extra" | "after-extra",
 ): PropertyCase {
+  const [token, enablesDraftOnCreate, enablesRebaseOnMerge] = choice;
   const extra =
     verb === "create"
       ? '--title "feat: test" --body "body text"'
       : "42 --squash";
   const verbArgs =
-    choice.token === ""
+    token === ""
       ? extra
       : position === "before-extra"
-        ? `${choice.token} ${extra}`
-        : `${extra} ${choice.token}`;
+        ? `${token} ${extra}`
+        : `${extra} ${token}`;
   const command = entry.wrap(`${prefix}pr ${verb} ${verbArgs}`);
   const expectedRuleId =
-    verb === "create" && choice.enablesDraftOnCreate
+    verb === "create" && enablesDraftOnCreate
       ? "draft-pull-request"
-      : verb === "merge" && choice.enablesRebaseOnMerge
+      : verb === "merge" && enablesRebaseOnMerge
         ? "rebase-pull-request"
         : null;
   return { command, entryName: entry.name, expectedRuleId };
@@ -442,7 +397,7 @@ function generatePropertyCases(): PropertyCase[] {
     for (const prefix of PRE_PR_PREFIXES) {
       for (const verb of verbs) {
         const verbFlags = FLAG_CHOICES.filter(
-          (choice) => !(verb === "create" && choice.token === "-r"),
+          ([token]) => !(verb === "create" && token === "-r"),
         );
         for (const choice of verbFlags) {
           for (const position of positions) {

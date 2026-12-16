@@ -46,6 +46,12 @@ A test snapshot of every entry under a root directory used to prove that read-on
 
 A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
 
+## Git safety
+
+**Git safety**:
+
+The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (with policy data in `bin/git-safety/git-policy.ts` and shell tokenization in `bin/git-safety/shell-tokenizer.ts`) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. In addition to destructive git operations, its `gh pr` policy refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), whether called as `gh`, through `ghh exec --account <login> -- ...`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
+
 ## Graveyard
 
 The post-gate local rename target for the retired checkout at `$HOME/code/dotfiles-graveyard`. `setup migration scan` treats the graveyard path as an old-checkout root so nothing can silently depend on it after rename.

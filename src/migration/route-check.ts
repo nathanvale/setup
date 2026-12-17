@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { expandHomePath } from "../install/rules.ts";
 import { isMissingError, resolvePathSafely } from "../shared/filesystem.ts";
+import { computeDotfilesRoots } from "../shared/pointers.ts";
 import {
   extractBacktickedHomeRoutes,
   isPathInsideRoots,
@@ -11,16 +12,7 @@ import {
 } from "./rules.ts";
 
 export function computeOldCheckoutRoots(home: string): readonly string[] {
-  const realHome = resolvePathSafely(home) ?? resolve(home);
-  const roots = new Set<string>();
-  for (const rel of oldCheckoutRelativeDirs) {
-    const rawRoot = resolve(home, rel);
-    roots.add(rawRoot);
-    roots.add(resolve(realHome, rel));
-    const resolvedRoot = resolvePathSafely(rawRoot);
-    if (resolvedRoot !== null) roots.add(resolvedRoot);
-  }
-  return [...roots];
+  return computeDotfilesRoots(home);
 }
 
 function expandRouteTarget(route: string, home: string): string {

@@ -78,6 +78,7 @@ export type PointerCheckResult = {
   readonly source: string;
   readonly status: PointerCheckStatus;
   readonly missingTargets?: readonly string[];
+  readonly dotfilesTargets?: readonly string[];
 };
 
 export type PointerInstallResult = {

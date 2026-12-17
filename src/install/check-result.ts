@@ -64,6 +64,13 @@ function formatCheckDriftMessage(params: {
     missingPointerTargets.length === 0
       ? ""
       : ` Missing pointer target(s): ${missingPointerTargets.join(", ")}.`;
+  const dotfilesPointerDestinations = driftedPointers
+    .filter((item) => (item.dotfilesTargets?.length ?? 0) > 0)
+    .map((item) => item.destination);
+  const dotfilesPointersSuffix =
+    dotfilesPointerDestinations.length === 0
+      ? ""
+      : ` Instruction pointer(s) resolving into dotfiles: ${dotfilesPointerDestinations.join(", ")}. Repair: run setup migration apply harness-cutover.`;
   const driftedAgentClisSuffix =
     driftedAgentClis.length === 0
       ? ""
@@ -112,7 +119,7 @@ function formatCheckDriftMessage(params: {
     untrustedCodexHooksSuffix.length === 0
       ? ""
       : ` Repair: ${codexHookTrustRepair}.`;
-  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${untrustedCodexHooksSuffix}${codexHookTrustRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}${unresolvablePiSkillPathsSuffix}${unresolvablePiSkillPathsRepairSuffix}`;
+  return `Setup check found drift for ${params.profile} (${String(driftedLinks.length)} link(s), ${String(driftedSeeds.length)} seed(s), ${String(driftedPointers.length)} pointer(s), ${String(driftedOwned.length)} owned-key file(s) not in place).${missingTargetsSuffix}${dotfilesPointersSuffix}${driftedAgentClisSuffix}${missingAppReposSuffix}${driftedMarketplacesSuffix}${codexMarketplacesRepairSuffix}${untrustedCodexHooksSuffix}${codexHookTrustRepairSuffix}${overridesSuffix}${overridesRepairSuffix}${piSkillPathsSuffix}${piSkillPathsRepairSuffix}${unresolvablePiSkillPathsSuffix}${unresolvablePiSkillPathsRepairSuffix}`;
 }
 
 type CheckOutcomeCauseCode =

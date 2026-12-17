@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   expandHomePath,
@@ -7,8 +6,10 @@ import {
   type PointerEntry,
   pointersForProfile,
 } from "../../install/rules.ts";
-import { instructionBlockRepair } from "../../shared/instruction-block.ts";
-import { pointerContentFor } from "../../shared/pointer-block.ts";
+import {
+  pointerContentFor,
+  readPointerFileText,
+} from "../../shared/pointer-block.ts";
 import { findLinkedPathInHome } from "../../shared/pointers.ts";
 import { loadOwnedKeySpecs, mergeOwnedKeys } from "../../shared/owned-keys.ts";
 import { findActiveLedgerDir, isPathPresent } from "../cutover/plan-shared.ts";
@@ -72,11 +73,8 @@ function refuse(
 }
 
 function strictUtf8(path: string): string | null {
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path));
-  } catch {
-    return null;
-  }
+  const read = readPointerFileText(path);
+  return read.kind === "text" ? read.text : null;
 }
 
 function inspectDestination(
@@ -178,7 +176,7 @@ function planInstructionBlock(
       "DOMAIN_MIGRATION_PRECONDITION_FAILED",
       destination,
       planned.reason,
-      instructionBlockRepair,
+      planned.repair,
     );
   }
   const current =

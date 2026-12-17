@@ -84,4 +84,30 @@ describe("setup install writes agy's instruction block in ~/.gemini/GEMINI.md", 
       rmSync(root, { recursive: true, force: true });
     }
   });
+  test("install refuses a GEMINI.md that is not UTF-8 text with a cause and a Repair line, changing nothing", () => {
+    const root = testFolder("pointers-gemini-not-utf8-");
+    try {
+      const { home, stateHome, env } = makeFixtureEnv(root);
+      mkdirSync(join(home, ".gemini"), { recursive: true });
+      writeFileSync(
+        join(home, ".gemini", "GEMINI.md"),
+        Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a]),
+      );
+
+      const refused = runWithoutMutation(
+        ["install", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(refused.exitCode).toBe(3);
+      expect(refused.parsed).toMatchObject({
+        result: { causeCode: "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID" },
+      });
+      expect(refused.stdout).toContain("UTF-8");
+      expect(refused.stdout).toContain("Repair:");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

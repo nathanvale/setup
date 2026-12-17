@@ -30,7 +30,6 @@ import {
   findConflictingPointerPaths,
   findLinkedHarnessDestinations,
 } from "../shared/pointers.ts";
-import { instructionBlockRepair } from "../shared/instruction-block.ts";
 import { findMalformedPointerBlocks } from "../shared/pointer-block.ts";
 import { resolveExecutable } from "../shared/programs.ts";
 import {
@@ -196,7 +195,7 @@ function findHarnessContentRefusal(params: {
     return {
       ok: false,
       causeCode: "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID",
-      message: `Refused: ${malformedBlocks.map((item) => `${item.destination}: ${item.reason}`).join(" ")} Repair: ${instructionBlockRepair}, then run setup install again.`,
+      message: `Refused: ${malformedBlocks.map((item) => `${item.destination}: ${item.reason.replace(/\.$/, "")}. Repair: ${item.repair}, then run setup install again.`).join(" ")}`,
       data: { profile, malformedBlocks },
     };
   }

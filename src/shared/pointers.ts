@@ -15,7 +15,6 @@ import type {
   PointerInstallResult,
 } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
-import { instructionBlockRepair } from "./instruction-block.ts";
 import {
   isInstructionBlockInPlace,
   pointerContentFor,
@@ -426,7 +425,7 @@ export async function applyAtomicPointerFile(
   const content = pointerContentFor(entry, destination, source);
   if (!content.ok) {
     throw new Error(
-      `Refused to write harness pointer: ${content.reason} Repair: ${instructionBlockRepair}.`,
+      `Refused to write harness pointer: ${content.reason} Repair: ${content.repair}.`,
     );
   }
   await writeAtomicFile(destination, content.content);

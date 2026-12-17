@@ -2,6 +2,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import type { HarnessName, PointerEntry } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
 import {
+  instructionBlockRepair,
   readInstructionBlock,
   instructionBlockText,
   withInstructionBlock,
@@ -11,51 +12,80 @@ type MalformedPointerBlock = {
   readonly harness: HarnessName;
   readonly destination: string;
   readonly reason: string;
+  readonly repair: string;
 };
 
-function readRegularFileText(filePath: string): string | null {
+type PointerFileText =
+  | { readonly kind: "absent" }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "not-utf8" };
+
+const notUtf8Reason = "the file is not UTF-8 text";
+const notUtf8Repair = "rewrite the file as UTF-8 text";
+
+export function readPointerFileText(filePath: string): PointerFileText {
   try {
-    if (!lstatSync(filePath).isFile()) return null;
+    if (!lstatSync(filePath).isFile()) return { kind: "absent" };
   } catch (error) {
     const code: unknown = Reflect.get(Object(error), "code");
-    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" };
     throw error;
   }
-  return readFileSync(filePath, "utf8");
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      readFileSync(filePath),
+    );
+    return { kind: "text", text };
+  } catch (error) {
+    if (error instanceof TypeError) return { kind: "not-utf8" };
+    throw error;
+  }
 }
 
 export function isInstructionBlockInPlace(
   destination: string,
   source: string,
 ): boolean {
-  const text = readRegularFileText(destination);
-  if (text === null) return false;
-  const reading = readInstructionBlock(text);
+  const read = readPointerFileText(destination);
+  if (read.kind !== "text") return false;
+  const reading = readInstructionBlock(read.text);
   return (
     reading.kind === "present" &&
     reading.block === instructionBlockText(readFileSync(source, "utf8"))
   );
 }
 
+function blockFileProblem(
+  destination: string,
+): { readonly reason: string; readonly repair: string } | null {
+  const read = readPointerFileText(destination);
+  if (read.kind === "absent") return null;
+  if (read.kind === "not-utf8") {
+    return { reason: notUtf8Reason, repair: notUtf8Repair };
+  }
+  const reading = readInstructionBlock(read.text);
+  return reading.kind === "malformed"
+    ? { reason: reading.reason, repair: instructionBlockRepair }
+    : null;
+}
+
 export function findMalformedPointerBlocks(
   entries: readonly PointerEntry[],
   home: string,
 ): readonly MalformedPointerBlock[] {
-  const malformed: MalformedPointerBlock[] = [];
-  for (const entry of entries) {
-    if (entry.placement !== "block") continue;
-    const text = readRegularFileText(expandHomePath(entry.destination, home));
-    if (text === null) continue;
-    const reading = readInstructionBlock(text);
-    if (reading.kind === "malformed") {
-      malformed.push({
-        harness: entry.harness,
-        destination: entry.destination,
-        reason: reading.reason,
-      });
-    }
-  }
-  return malformed;
+  return entries.flatMap((entry) => {
+    if (entry.placement !== "block") return [];
+    const problem = blockFileProblem(expandHomePath(entry.destination, home));
+    return problem === null
+      ? []
+      : [
+          {
+            harness: entry.harness,
+            destination: entry.destination,
+            ...problem,
+          },
+        ];
+  });
 }
 
 export function pointerContentFor(
@@ -64,15 +94,31 @@ export function pointerContentFor(
   source: string,
 ):
   | { readonly ok: true; readonly content: Buffer | string }
-  | { readonly ok: false; readonly reason: string } {
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly repair: string;
+    } {
   if (entry.placement === "file") {
     return { ok: true, content: readFileSync(source) };
   }
+  const read = readPointerFileText(destination);
+  if (read.kind === "not-utf8") {
+    return {
+      ok: false,
+      reason: `${destination}: ${notUtf8Reason}`,
+      repair: notUtf8Repair,
+    };
+  }
   const edited = withInstructionBlock(
-    readRegularFileText(destination),
+    read.kind === "text" ? read.text : null,
     instructionBlockText(readFileSync(source, "utf8")),
   );
   return edited.ok
     ? { ok: true, content: edited.text }
-    : { ok: false, reason: `${destination}: ${edited.reason}` };
+    : {
+        ok: false,
+        reason: `${destination}: ${edited.reason}`,
+        repair: instructionBlockRepair,
+      };
 }

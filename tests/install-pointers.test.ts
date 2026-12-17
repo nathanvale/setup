@@ -11,94 +11,21 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
-  captureFingerprint,
-  compareFingerprints,
-} from "./support/fingerprint.ts";
-import {
-  type CliRun,
-  makeInstallStubBin,
   runSetupCli,
   seedAppRepoCommands,
   seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
+import {
+  expectedPointers,
+  expectedPointerText,
+  makeFixtureEnv,
+  repoRoot,
+  runWithoutMutation,
+} from "./support/pointer-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
-
-const expectedPointers = [
-  {
-    harness: "claude",
-    destination: "~/.claude/CLAUDE.md",
-    relDest: ".claude/CLAUDE.md",
-    source: "pointer/claude/CLAUDE.md",
-  },
-  {
-    harness: "codex",
-    destination: "~/.codex/AGENTS.md",
-    relDest: ".codex/AGENTS.md",
-    source: "pointer/codex/AGENTS.md",
-  },
-  {
-    harness: "gemini",
-    destination: "~/.gemini/GEMINI.md",
-    relDest: ".gemini/GEMINI.md",
-    source: "pointer/gemini/GEMINI.md",
-  },
-  {
-    harness: "pi",
-    destination: "~/.pi/agent/AGENTS.md",
-    relDest: ".pi/agent/AGENTS.md",
-    source: "pointer/pi/AGENTS.md",
-  },
-] as const;
-
-const blockStart = "<!-- setup:instructions -->";
-const blockEnd = "<!-- /setup:instructions -->";
-
-function expectedPointerText(entry: (typeof expectedPointers)[number]): string {
-  const source = readFileSync(join(repoRoot, entry.source), "utf8");
-  return entry.harness === "gemini"
-    ? `${blockStart}\n${source}${blockEnd}\n`
-    : source;
-}
-
-function runWithoutMutation(
-  argv: readonly string[],
-  home: string,
-  stateHome: string,
-  env: Readonly<Record<string, string>>,
-): CliRun {
-  const beforeHome = captureFingerprint(home);
-  const beforeState = captureFingerprint(stateHome);
-  const ran = runSetupCli(argv, env);
-  expect(compareFingerprints(beforeHome, captureFingerprint(home)).equal).toBe(
-    true,
-  );
-  expect(
-    compareFingerprints(beforeState, captureFingerprint(stateHome)).equal,
-  ).toBe(true);
-  return ran;
-}
-
-function makeFixtureEnv(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  const { binDir } = makeInstallStubBin(root);
-  return {
-    home,
-    stateHome,
-    env: {
-      HOME: home,
-      XDG_STATE_HOME: stateHome,
-      PATH: `${binDir}:/usr/bin:/bin`,
-    },
-  };
-}
 
 describe("harness instruction pointers (AC-04)", () => {
   test("install creates all four pointers as regular files matching sources, detects drift, replaces on reinstall, and reports unchanged on repeat", () => {
@@ -444,71 +371,6 @@ describe("harness instruction pointers (AC-04)", () => {
       expect(lstatSync(codexPointerPath).mode & 0o777).toBe(0o600);
     } finally {
       process.umask(previousUmask);
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-  test("install puts setup's block first in an existing GEMINI.md, keeps the rest byte for byte, and a second install changes nothing", () => {
-    const root = testFolder("pointers-gemini-block-");
-    try {
-      const { home, env } = makeFixtureEnv(root);
-      seedPointerTargets(home);
-      seedAppRepoCommands(home);
-      const context7Text =
-        "<!-- context7 -->\nUse Context7 for library docs.\n<!-- context7 -->\n";
-      const geminiPath = join(home, ".gemini", "GEMINI.md");
-      mkdirSync(join(home, ".gemini"), { recursive: true });
-      writeFileSync(geminiPath, context7Text);
-      const gemini = expectedPointers.find((item) => item.harness === "gemini");
-      if (gemini === undefined) throw new Error("gemini pointer missing");
-
-      const installed = runSetupCli(
-        ["install", "--profile", "desktop", "--json"],
-        env,
-      );
-      expect({
-        exitCode: installed.exitCode,
-        stderr: installed.stderr,
-      }).toEqual({ exitCode: 0, stderr: "" });
-      expect(readFileSync(geminiPath, "utf8")).toBe(
-        `${expectedPointerText(gemini)}\n${context7Text}`,
-      );
-
-      const again = runSetupCli(
-        ["install", "--profile", "desktop", "--json"],
-        env,
-      );
-      expect(again.parsed).toMatchObject({
-        result: { data: { changedCount: 0 } },
-      });
-      expect(readFileSync(geminiPath, "utf8")).toBe(
-        `${expectedPointerText(gemini)}\n${context7Text}`,
-      );
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("install refuses a GEMINI.md holding two setup blocks with a cause and a Repair line, changing nothing", () => {
-    const root = testFolder("pointers-gemini-malformed-");
-    try {
-      const { home, stateHome, env } = makeFixtureEnv(root);
-      const block = `${blockStart}\nold\n${blockEnd}\n`;
-      mkdirSync(join(home, ".gemini"), { recursive: true });
-      writeFileSync(join(home, ".gemini", "GEMINI.md"), `${block}${block}`);
-
-      const refused = runWithoutMutation(
-        ["install", "--profile", "desktop", "--json"],
-        home,
-        stateHome,
-        env,
-      );
-      expect(refused.exitCode).toBe(3);
-      expect(refused.parsed).toMatchObject({
-        result: { causeCode: "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID" },
-      });
-      expect(refused.stdout).toContain("~/.gemini/GEMINI.md");
-      expect(refused.stdout).toContain("Repair:");
-    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

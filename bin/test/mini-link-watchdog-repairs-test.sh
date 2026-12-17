@@ -92,6 +92,63 @@ expect_action state-invalid
 [[ -z "$(toggle_calls "$case_dir")" ]] || fail 'unreadable state' 'toggled without reading the backoff'
 pass 'a state file that cannot be read refuses like an invalid one'
 
+for storage_mode in readonly-file readonly-dir; do
+  case_dir=$(new_case)
+  silence "$case_dir"
+  state_dir="$(state_dir_of "$case_dir")"
+  state_file="$state_dir/state"
+  mkdir -p "$state_dir"
+  if [[ "$storage_mode" == readonly-file ]]; then
+    printf '%s 1 0\n' "$START_EPOCH" >"$state_file"
+    chmod 400 "$state_file"
+    want_wait=600
+  else
+    : >"$state_dir/watchdog.log"
+    chmod 500 "$state_dir"
+    want_wait=300
+  fi
+  run_case "$case_dir" $((START_EPOCH + 400))
+  chmod 700 "$state_dir"
+  [[ ! -e "$state_file" ]] || chmod 600 "$state_file"
+  [[ "$(toggle_calls "$case_dir")" == "$(printf -- '--nc stop %s\n--nc start %s' "$TEST_SERVICE" "$TEST_SERVICE")" ]] ||
+    fail "unwritable state ($storage_mode)" "calls were [$(toggle_calls "$case_dir")]"
+  expect_action toggle "$want_wait"
+  [[ "$LAST_STATUS" == 2 ]] || fail "unwritable state ($storage_mode)" "exit was $LAST_STATUS"
+  grep -Fq "$state_file" "$case_dir/stderr" || fail "unwritable state ($storage_mode)" "state file missing: $(cat "$case_dir/stderr")"
+  grep -q 'Repair:' "$case_dir/stderr" || fail "unwritable state ($storage_mode)" "no Repair line: $(cat "$case_dir/stderr")"
+done
+pass 'an unwritable state still stops and starts the link, logs toggle, names the state file and repair, and exits 2'
+
+for storage_mode in readonly-file readonly-dir; do
+  case_dir=$(new_case)
+  silence "$case_dir"
+  : >"$case_dir/start.fail"
+  state_dir="$(state_dir_of "$case_dir")"
+  state_file="$state_dir/state"
+  mkdir -p "$state_dir"
+  if [[ "$storage_mode" == readonly-file ]]; then
+    printf '%s 1 0\n' "$START_EPOCH" >"$state_file"
+    chmod 400 "$state_file"
+    want_wait=600
+  else
+    : >"$state_dir/watchdog.log"
+    chmod 500 "$state_dir"
+    want_wait=300
+  fi
+  run_case "$case_dir" $((START_EPOCH + 400))
+  chmod 700 "$state_dir"
+  [[ ! -e "$state_file" ]] || chmod 600 "$state_file"
+  [[ "$(toggle_calls "$case_dir")" == "$(printf -- '--nc stop %s\n--nc start %s' "$TEST_SERVICE" "$TEST_SERVICE")" ]] ||
+    fail "unwritable state failed start ($storage_mode)" "calls were [$(toggle_calls "$case_dir")]"
+  expect_action toggle-failed "$want_wait"
+  [[ "$LAST_STATUS" == 2 ]] || fail "unwritable state failed start ($storage_mode)" "exit was $LAST_STATUS"
+  grep -Fq "$state_file" "$case_dir/stderr" || fail "unwritable state failed start ($storage_mode)" "state file missing: $(cat "$case_dir/stderr")"
+  grep -q 'Repair:' "$case_dir/stderr" || fail "unwritable state failed start ($storage_mode)" "no Repair line: $(cat "$case_dir/stderr")"
+  ! grep -Fq 'the next run retries the start' "$case_dir/stderr" ||
+    fail "unwritable state failed start ($storage_mode)" "claimed retry without saved pending flag: $(cat "$case_dir/stderr")"
+done
+pass 'an unwritable state with a failed start logs toggle-failed, exits 2, gives a repair and does not claim retry'
+
 all_calls="$(cat "$TEST_ROOT"/case-*/scutil-calls)"
 foreign="$(printf '%s\n' "$all_calls" | grep -v -E "^--nc (status|stop|start) $TEST_SERVICE\$" || true)"
 [[ -z "$foreign" ]] || fail 'one service id' "scutil saw [$foreign]"

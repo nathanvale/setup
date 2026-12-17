@@ -366,10 +366,16 @@ export function seedResultsOf(parsed: unknown): readonly unknown[] {
 }
 
 export function seedPointerTargets(home: string): void {
+  const setupPointer = join(home, "code", "setup", "pointer");
   const agentHome = join(home, "code", "agent-home");
   const wikiPersonal = join(home, "code", "wiki-personal");
+  mkdirSync(setupPointer, { recursive: true });
   mkdirSync(agentHome, { recursive: true });
   mkdirSync(wikiPersonal, { recursive: true });
+  writeFileSync(
+    join(setupPointer, "global.md"),
+    "# Personal Agent Instructions\n",
+  );
   writeFileSync(join(agentHome, "startup.md"), "# agent-home startup\n");
   writeFileSync(join(wikiPersonal, "startup.md"), "# wiki-personal startup\n");
 }

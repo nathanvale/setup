@@ -16,14 +16,19 @@ import {
   readLedgerFile,
 } from "../ledger/store.ts";
 import {
-  type EntryState,
   isMissingFsError,
   type LedgerRow,
   missingEntryState,
-  statEntryState,
 } from "../ledger/types.ts";
 import { computeOldCheckoutRoots } from "../route-check.ts";
 import { isPathInsideRoots } from "../rules.ts";
+import {
+  collectPlannedCutoverRows,
+  findActiveLedgerDir,
+  inspectCutoverDestinationBeforeSymlink,
+  isPathPresent,
+  type PlanTargetOutcome,
+} from "./plan-shared.ts";
 
 type LayerCutoverGateCause =
   | "DOMAIN_MIGRATION_CONFIG_SPLIT_NOT_DONE"
@@ -64,32 +69,6 @@ function gateFail(
   detail: string,
 ): LayerCutoverGateFailure {
   return { ok: false, causeCode, message, detail };
-}
-
-function entryStatesEqual(left: EntryState, right: EntryState): boolean {
-  return (
-    left.kind === right.kind &&
-    left.linkTarget === right.linkTarget &&
-    left.mode === right.mode &&
-    left.owner === right.owner &&
-    left.inode === right.inode &&
-    left.size === right.size &&
-    left.loaded === right.loaded
-  );
-}
-
-export function isUnchangedRow(row: LedgerRow): boolean {
-  return entryStatesEqual(row.before, row.after);
-}
-
-function pathExists(fullPath: string): boolean {
-  try {
-    lstatSync(fullPath);
-    return true;
-  } catch (error) {
-    if (isMissingFsError(error)) return false;
-    throw error;
-  }
 }
 
 function computeSetupCheckoutRoots(repoRoot: string): readonly string[] {
@@ -163,13 +142,8 @@ function checkGroupLedgerGate(
   stateRoot: string,
   group: LinkGroup,
 ): LayerCutoverGateFailure | null {
-  const dirs = findGroupLedgerDirs(stateRoot, group);
-  const latestDir = dirs[dirs.length - 1];
-  if (latestDir === undefined) return null;
-  const handle = ledgerHandleForDir(latestDir);
-  if (inspectRegularFileStatus(handle.revertedPath) === "regular") {
-    return null;
-  }
+  const latestDir = findActiveLedgerDir(findGroupLedgerDirs(stateRoot, group));
+  if (latestDir === null) return null;
   return gateFail(
     "DOMAIN_MIGRATION_LEDGER_EXISTS",
     `Refused: an un-reverted layer-cutover ledger already exists for group ${group} at ${latestDir}. Revert it before applying again.`,
@@ -205,23 +179,12 @@ function collectGroupLinkTargets(
   return [...byDestination.values()];
 }
 
-type RowPlanOutcome =
-  | { readonly ok: true; readonly row: LedgerRow; readonly repoint: boolean }
-  | {
-      readonly ok: false;
-      readonly causeCode:
-        | "DOMAIN_MIGRATION_PRECONDITION_FAILED"
-        | "DOMAIN_MIGRATION_DESTINATION_REAL";
-      readonly path: string;
-      readonly reason: string;
-    };
-
 function planSingleTarget(
   target: GroupLinkTarget,
   oldRoots: readonly string[],
   setupRoots: readonly string[],
-): RowPlanOutcome {
-  if (!pathExists(target.source)) {
+): PlanTargetOutcome {
+  if (!isPathPresent(target.source)) {
     return {
       ok: false,
       causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
@@ -230,7 +193,7 @@ function planSingleTarget(
     };
   }
   const tempPath = `${target.destination}.setup-tmp`;
-  if (pathExists(tempPath)) {
+  if (isPathPresent(tempPath)) {
     return {
       ok: false,
       causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
@@ -239,33 +202,17 @@ function planSingleTarget(
     };
   }
 
-  const before = statEntryState(target.destination);
-  if (before.kind === "missing") {
-    return {
-      ok: true,
-      repoint: false,
-      row: {
-        step: "layer-cutover",
-        action: "link",
-        destination: target.destination,
-        before,
-        after: before,
-        state: "done",
-      },
-    };
-  }
-  if (before.kind !== "symlink") {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_MIGRATION_DESTINATION_REAL",
-      path: target.destination,
-      reason: `${target.destination} is a real ${before.kind}`,
-    };
-  }
+  const inspected = inspectCutoverDestinationBeforeSymlink(
+    target.destination,
+    "layer-cutover",
+    "link",
+  );
+  if (inspected.kind === "outcome") return inspected.outcome;
+  const { before } = inspected;
   if (isSymlinkInsideRoots(target.destination, oldRoots)) {
     return {
       ok: true,
-      repoint: true,
+      active: true,
       row: {
         step: "layer-cutover",
         action: "link",
@@ -283,7 +230,7 @@ function planSingleTarget(
   if (isSymlinkInsideRoots(target.destination, setupRoots)) {
     return {
       ok: true,
-      repoint: false,
+      active: false,
       row: {
         step: "layer-cutover",
         action: "link",
@@ -333,55 +280,20 @@ export function prepareLayerCutover(
   const oldRoots = computeOldCheckoutRoots(options.home);
   const setupRoots = computeSetupCheckoutRoots(options.repoRoot);
 
-  const rows: LedgerRow[] = [];
-  const preconditionFailures: {
-    readonly path: string;
-    readonly reason: string;
-  }[] = [];
-  const realFailures: { readonly path: string; readonly reason: string }[] = [];
-  let repoint = 0;
-  let unchanged = 0;
-
-  for (const target of targets) {
-    const outcome = planSingleTarget(target, oldRoots, setupRoots);
-    if (!outcome.ok) {
-      if (outcome.causeCode === "DOMAIN_MIGRATION_PRECONDITION_FAILED") {
-        preconditionFailures.push({
-          path: outcome.path,
-          reason: outcome.reason,
-        });
-      } else {
-        realFailures.push({ path: outcome.path, reason: outcome.reason });
-      }
-      continue;
-    }
-    rows.push(outcome.row);
-    if (outcome.repoint) {
-      repoint += 1;
-    } else {
-      unchanged += 1;
-    }
-  }
-
-  if (preconditionFailures.length > 0) {
-    return gateFail(
-      "DOMAIN_MIGRATION_PRECONDITION_FAILED",
-      `Refused: ${preconditionFailures.map((item) => item.reason).join("; ")}.`,
-      preconditionFailures.map((item) => item.path).join(", "),
-    );
-  }
-  if (realFailures.length > 0) {
-    return gateFail(
-      "DOMAIN_MIGRATION_DESTINATION_REAL",
-      `Refused: ${realFailures.map((item) => item.reason).join("; ")}.`,
-      realFailures.map((item) => item.path).join(", "),
-    );
+  const collected = collectPlannedCutoverRows(targets, (target) =>
+    planSingleTarget(target, oldRoots, setupRoots),
+  );
+  if (!collected.ok) {
+    return gateFail(collected.causeCode, collected.message, collected.detail);
   }
 
   return {
     ok: true,
     group: options.group,
-    rows,
-    counts: { repoint, unchanged },
+    rows: collected.rows,
+    counts: {
+      repoint: collected.activeCount,
+      unchanged: collected.unchangedCount,
+    },
   };
 }

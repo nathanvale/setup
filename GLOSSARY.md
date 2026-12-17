@@ -66,13 +66,19 @@ The read-only command (`setup migration check layer-cutover --group <name>`) tha
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
 
+## Harness cutover
+
+**Harness cutover**:
+
+The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the four Instruction pointers. `plan` writes nothing; `apply` writes a Ledger before its first change and atomically replaces each pointer symlink resolving into the old checkout or graveyard with `setup`'s real pointer file, while refusing links outside the old checkout or existing real files untouched; `revert` restores each original symlink target string byte for byte from any interruption boundary.
+
 ## Harness destination
 
 Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
 
 ## Instruction pointer
 
-A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer instructs its harness to read `$HOME/code/agent-home/startup.md` and then `$HOME/code/wiki-personal/startup.md`, stopping with the exact path if either is missing or unreadable.
+A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
 
 ## Instruction repository
 
@@ -112,7 +118,7 @@ The non-agent scripts and credential helpers in this repository that connect mac
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, credential wrappers, and personal global agent instructions (`pointer/global.md`, the four `pointer/` harness pointers, and the owned `docs/agents/` pages). Unowned agent content (skills, plugin manifests, hooks, sub-agents, and unowned `docs/agents/**` or `pointer/**` files) is excluded and refused by the repository guard.
 
 ## Marketplace
 

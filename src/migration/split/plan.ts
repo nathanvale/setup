@@ -2,7 +2,9 @@ import type { commonCauses } from "agent-cli-kernel";
 import { command, station } from "agent-cli-kernel";
 import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
-import { isUnchangedRow, prepareLayerCutover } from "../cutover/plan.ts";
+import { prepareLayerCutover } from "../cutover/plan.ts";
+import { isUnchangedRow } from "../cutover/plan-shared.ts";
+import { prepareHarnessCutover } from "../harness/plan.ts";
 import {
   configSplitGateStations,
   gateFailureFacts,
@@ -63,6 +65,54 @@ export function createMigrationPlanCommand(
           {
             message: checkedGroup.message,
             data: { step: input.step, detail: checkedGroup.detail },
+            effects: migrationNothingChanged,
+          },
+        );
+      }
+
+      if (input.step === "harness-cutover") {
+        const prepared = prepareHarnessCutover({
+          home: options.home,
+          stateRoot: options.stateRoot,
+          repoRoot: options.repoRoot,
+          platform: options.platform,
+        });
+        if (!prepared.ok) {
+          return context.result(
+            {
+              commandIdentity: "setup.migration.plan",
+              causeCode: prepared.causeCode,
+            },
+            {
+              message: prepared.message,
+              data: {
+                step: input.step,
+                detail: prepared.detail,
+              },
+              effects: migrationNothingChanged,
+            },
+          );
+        }
+        return context.result(
+          {
+            commandIdentity: "setup.migration.plan",
+            causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
+          },
+          {
+            message: `Planned ${input.step}: ${String(prepared.counts.convert)} convert, ${String(prepared.counts.unchanged)} unchanged.`,
+            data: {
+              step: input.step,
+              counts: prepared.counts,
+              rowCount: prepared.rows.length,
+              rows: prepared.rows.map((row) => ({
+                action: row.action,
+                destination: row.destination,
+                unchanged: isUnchangedRow(row),
+                beforeTarget: row.before.linkTarget,
+                afterKind: row.after.kind,
+                state: row.state,
+              })),
+            },
             effects: migrationNothingChanged,
           },
         );

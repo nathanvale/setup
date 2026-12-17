@@ -10,10 +10,10 @@ named project-coordinator request through Project conversation.
 
 | Request | Read |
 | --- | --- |
-| Desktop typed or spoken request to a named project coordinator | Project conversation (`herdr-projects.md#desktop-conversations`) |
-| Herdr Projects board, tasks, coordinators, settings or completion | Board coordination (`herdr-projects.md`) |
-| Herdr sessions, workspaces, tabs, panes, terminal agents or remote control | Terminal control (`herdr-terminal.md`) |
-| Explicit Stage Manager or Cast workflow | Cast coordination (`herdr-cast.md`) |
+| Desktop typed or spoken request to a named project coordinator | [Project conversation](herdr-projects.md#desktop-conversations) |
+| Herdr Projects board, tasks, coordinators, settings or completion | [Board coordination](herdr-projects.md) |
+| Herdr sessions, workspaces, tabs, panes, terminal agents or remote control | [Terminal control](herdr-terminal.md) |
+| Explicit Stage Manager or Cast workflow | [Cast coordination](herdr-cast.md) |
 | Explicit Beads workflow | [Beads route](beads.md) |
 
 Answer direct questions, research and read-only reviews in the current chat

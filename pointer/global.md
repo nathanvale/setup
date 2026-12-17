@@ -88,7 +88,7 @@
 - Read the smallest sufficient owner. Point to it instead of copying its
   contract.
 - Agent-facing writing: read
-  `$HOME/code/agent-engineering/docs/instruction-maintenance.md` before changing
+  `$HOME/code/agent-engineering/docs/agents/instruction-maintenance.md` before changing
   `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, or a document they point to.
 - Skill or plugin authoring, installation, or routing (personal, Matt Pocock,
   pstack, Pi): read `$HOME/code/wiki-personal/wiki/systems/skills.md` and follow its
@@ -181,9 +181,9 @@
 - Beads-backed research, planning, implementation, or review: read
   `$HOME/code/setup/docs/agents/beads.md` before work.
 - Architecture decision proposal or lifecycle change: read
-  `$HOME/code/agent-engineering/docs/architecture-decisions.md` first.
+  `$HOME/code/agent-engineering/docs/agents/architecture-decisions.md` first.
 - Sorting a rule into gate, clause, or delete: read
-  `$HOME/code/agent-engineering/docs/determinism-and-steering.md` first.
+  `$HOME/code/agent-engineering/docs/agents/determinism-and-steering.md` first.
 - Code or test authoring, review, execution, coverage, repair or triage: read
   `$HOME/code/agent-engineering/docs/standards/CODING_STANDARDS.md`. A package's own
   `CODING_STANDARDS.md` extends it; neither restates the other.

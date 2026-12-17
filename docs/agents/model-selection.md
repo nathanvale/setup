@@ -25,7 +25,7 @@ Run the shared preflight on the execution host before selecting a route:
 model-selection-preflight --agent claude --model claude-opus-5-5 --effort high --json
 ```
 
-The source is `bin/model-selection-preflight` in Dotfiles. Default provider
+The source is `bin/model-selection-preflight` in setup. Default provider
 scope is `any`: inspect the current native personal subscription login and
 the installed employer catalogue independently. Earlier employer usage does
 not make a later model-only request employer-exclusive. Use `--provider monash`

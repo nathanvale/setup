@@ -10,6 +10,7 @@ export const migrationApplyPauseWorkerPath = join(
 
 if (import.meta.main) {
   const mode = process.argv[2] ?? "";
+  const step = process.argv[3] ?? "config-split";
   const home = process.env.HOME ?? "";
   const stateHome = process.env.XDG_STATE_HOME ?? join(home, ".local", "state");
   const repoRoot = join(import.meta.dir, "../..");
@@ -64,8 +65,5 @@ if (import.meta.main) {
           }),
   });
 
-  await runProcess(
-    contract,
-    setup,
-  )(["migration", action, "config-split", "--json"]);
+  await runProcess(contract, setup)(["migration", action, step, "--json"]);
 }

@@ -1,113 +1,25 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname, join } from "node:path";
-import {
-  captureFingerprint,
-  compareFingerprints,
-} from "./support/fingerprint.ts";
+import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 import {
   type CliRun,
-  makeInstallStubBin,
   runSetupCli,
   seedPointerTargets,
 } from "./support/install-fixture.ts";
+import {
+  context7Text,
+  expectedBlock,
+  expectOk,
+  herdrHooksText,
+  makeFixture,
+  manifestOwnedValues,
+  ownedKeyNames,
+  runReadOnly,
+  writeFixtureFile,
+} from "./support/gemini-cutover-fixture.ts";
 import { readJsonObject } from "./support/owned-key-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
-
-const expectedBlock = [
-  "<!-- setup:instructions -->",
-  "# Personal instruction pointer",
-  "",
-  "Before any task, read and follow `$HOME/code/setup/pointer/global.md`. If that",
-  "file is missing or unreadable, stop and report its exact path.",
-  "<!-- /setup:instructions -->",
-  "",
-].join("\n");
-
-const context7Text = [
-  "<!-- context7 -->",
-  "Use Context7 to fetch current library documentation before answering.",
-  "<!-- context7 -->",
-  "",
-].join("\n");
-
-const herdrHooksText = `{
-    "herdr": {
-        "SessionStart": [
-            { "type": "command", "command": "bash herdr-agent-state.sh session" }
-        ]
-    }
-}
-`;
-
-const ownedKeyNames = ["git-safety", "delete-safety", "disk-hygiene"] as const;
-
-function makeFixture(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  const { binDir } = makeInstallStubBin(root);
-  const env = {
-    HOME: home,
-    XDG_STATE_HOME: stateHome,
-    PATH: `${binDir}:/usr/bin:/bin`,
-  };
-  const geminiPath = join(home, ".gemini", "GEMINI.md");
-  const hooksPath = join(home, ".gemini", "config", "hooks.json");
-  return { home, stateHome, env, geminiPath, hooksPath };
-}
-
-function writeFixtureFile(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, text);
-}
-
-function manifestOwnedValues(): Readonly<Record<string, unknown>> {
-  const parsed: unknown = JSON.parse(
-    readFileSync(join(repoRoot, "owned-key", "gemini-hooks.json"), "utf8"),
-  );
-  const keys: unknown = Reflect.get(Object(parsed), "keys");
-  return Object.fromEntries(
-    ownedKeyNames.map((name) => [name, Reflect.get(Object(keys), `/${name}`)]),
-  );
-}
-
-function runReadOnly(
-  argv: readonly string[],
-  fixture: ReturnType<typeof makeFixture>,
-): CliRun {
-  const beforeHome = captureFingerprint(fixture.home);
-  const beforeState = captureFingerprint(fixture.stateHome);
-  const ran = runSetupCli(argv, fixture.env);
-  expect(
-    compareFingerprints(beforeHome, captureFingerprint(fixture.home))
-      .differences,
-  ).toEqual([]);
-  expect(
-    compareFingerprints(beforeState, captureFingerprint(fixture.stateHome))
-      .differences,
-  ).toEqual([]);
-  return ran;
-}
-
-function expectOk(ran: CliRun): void {
-  expect({ exitCode: ran.exitCode, stderr: ran.stderr }).toEqual({
-    exitCode: 0,
-    stderr: "",
-  });
-}
 
 function geminiPointerOf(ran: CliRun): unknown {
   const result: unknown = Reflect.get(Object(ran.parsed), "result");
@@ -119,7 +31,7 @@ function geminiPointerOf(ran: CliRun): unknown {
 }
 
 describe("gemini-cutover writes setup's instruction block and owned hook keys", () => {
-  test("a Context7-only GEMINI.md gains the block once and first, herdr survives, a second apply changes nothing, and revert restores both files byte for byte", () => {
+  test("a Context7-only GEMINI.md gains the block once and first, herdr survives, a second apply is refused while the first ledger is active, and revert restores both files byte for byte", () => {
     const root = testFolder("gemini-cutover-roundtrip-");
     try {
       const fixture = makeFixture(root);

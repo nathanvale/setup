@@ -2,10 +2,6 @@ import { readFileSync, unlinkSync } from "node:fs";
 import type { StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
-  ownedKeyManifestsForProfile,
-  type OwnedKeyFileSpec,
-} from "../../install/rules.ts";
-import {
   readInstructionBlock,
   withInstructionBlock,
 } from "../../shared/instruction-block.ts";
@@ -17,7 +13,6 @@ import {
   parseJsonPointer,
   setAtPointer,
 } from "../../shared/owned-key-doc.ts";
-import { loadOwnedKeySpecs } from "../../shared/owned-keys.ts";
 import { findLinkedPathInHome } from "../../shared/pointers.ts";
 import { isUnchangedRow } from "../cutover/plan-shared.ts";
 import {
@@ -38,14 +33,13 @@ import {
   revertValidationFail,
 } from "../split/revert-confinement.ts";
 import type { RevertProgressHook } from "../split/reverter.ts";
-import { beforeCopyPath, writeTextFile } from "./apply.ts";
+import { beforeCopyPath, ownedKeysRecordPath, writeTextFile } from "./apply.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
 type GeminiCutoverRevertOptions = {
   readonly home: string;
   readonly stateRoot: string;
-  readonly repoRoot: string;
   readonly state: SetupStateAddon;
   readonly onBeforeTransaction?: BeforeTransactionHook;
   readonly onRevertProgress?: RevertProgressHook;
@@ -123,18 +117,43 @@ function validateRow(
   });
 }
 
-function validatePriorCopies(
+function rowRecordPaths(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): readonly string[] {
+  return [
+    ...(row.before.kind === "file" ? [beforeCopyPath(handle, index)] : []),
+    ...(row.action === "owned-keys"
+      ? [ownedKeysRecordPath(handle, index)]
+      : []),
+  ];
+}
+
+function hasRowRecords(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): boolean {
+  return rowRecordPaths(handle, index, row).every(
+    (path) => inspectRegularFileStatus(path) === "regular",
+  );
+}
+
+function validateRowRecords(
   validated: ValidatedCutoverRevert,
 ): RevertValidationFailure | null {
   for (const [index, row] of validated.rows.entries()) {
-    if (row.before.kind !== "file" || isUnchangedRow(row)) continue;
-    if (row.state === "planned" || row.state === "reverted") continue;
-    const copy = beforeCopyPath(validated.handle, index);
-    if (inspectRegularFileStatus(copy) !== "regular") {
+    if (isUnchangedRow(row)) continue;
+    if (row.state !== "done" && row.state !== "reverting") continue;
+    const missing = rowRecordPaths(validated.handle, index, row).find(
+      (path) => inspectRegularFileStatus(path) !== "regular",
+    );
+    if (missing !== undefined) {
       return revertValidationFail(
         "DOMAIN_MIGRATION_LEDGER_INVALID",
-        `The gemini-cutover ledger has no prior copy for ${row.destination}. Repair: restore ${copy} from a backup, or reconcile ${row.destination} by hand.`,
-        copy,
+        `The gemini-cutover ledger is missing ${missing} for ${row.destination}. Repair: restore ${missing} from a backup, or reconcile ${row.destination} by hand.`,
+        missing,
       );
     }
   }
@@ -151,7 +170,7 @@ function validateGeminiCutoverRevert(
     validateRow: (row) => validateRow(row, options.home),
   });
   if (!validated.ok) return validated;
-  return validatePriorCopies(validated) ?? validated;
+  return validateRowRecords(validated) ?? validated;
 }
 
 function stripInstructionBlock(
@@ -196,12 +215,12 @@ function deleteAtPointer(doc: object, tokens: readonly string[]): void {
 function revertedOwnedKeysText(
   current: string,
   prior: string | null,
-  spec: OwnedKeyFileSpec,
+  ownedPointers: readonly string[],
 ): string {
   const doc = parseJsonObject(current);
   if (doc === null) throw new Error("The file is not a JSON object.");
   const priorDoc = parseJsonObject(prior);
-  for (const pointer of Object.keys(spec.keys)) {
+  for (const pointer of ownedPointers) {
     const tokens = parseJsonPointer(pointer);
     if (tokens === null) continue;
     const priorValue =
@@ -220,14 +239,25 @@ function revertedOwnedKeysText(
     : `${JSON.stringify(doc, null, 2)}\n`;
 }
 
-function revertRow(
-  row: LedgerRow,
-  index: number,
+function recordedOwnedPointers(
   handle: LedgerHandle,
-  spec: OwnedKeyFileSpec,
-): void {
+  index: number,
+): readonly string[] {
+  const recorded = parseJsonObject(
+    readFileSync(ownedKeysRecordPath(handle, index), "utf8"),
+  );
+  if (recorded === null) {
+    throw new Error(
+      `The owned-keys record ${ownedKeysRecordPath(handle, index)} is not a JSON object.`,
+    );
+  }
+  return Object.keys(recorded);
+}
+
+function revertRow(row: LedgerRow, index: number, handle: LedgerHandle): void {
   const tempPath = `${row.destination}.setup-tmp`;
   if (statEntryState(tempPath).kind === "file") unlinkSync(tempPath);
+  if (row.state === "started" && !hasRowRecords(handle, index, row)) return;
   const current = readTextOrNull(row.destination);
   if (current === null) return;
   const prior =
@@ -237,7 +267,11 @@ function revertRow(
   const next =
     row.action === "instruction-block"
       ? revertedBlockText(current, prior)
-      : revertedOwnedKeysText(current, prior, spec);
+      : revertedOwnedKeysText(
+          current,
+          prior,
+          recordedOwnedPointers(handle, index),
+        );
   if (next === current) return;
   if (next.length === 0 && prior === null) {
     unlinkSync(row.destination);
@@ -250,21 +284,10 @@ function revertRow(
   );
 }
 
-function loadGeminiSpec(repoRoot: string): OwnedKeyFileSpec | null {
-  const loaded = loadOwnedKeySpecs(
-    repoRoot,
-    ownedKeyManifestsForProfile("desktop").filter(
-      (item) => item.harness === "gemini",
-    ),
-  );
-  return loaded.ok ? (loaded.specs[0] ?? null) : null;
-}
-
 export function runGeminiCutoverRevert(
   options: GeminiCutoverRevertOptions,
   stateCapability: StateCapability<"migration.step">,
 ) {
-  const spec = loadGeminiSpec(options.repoRoot);
   return runCutoverRevertTransaction({
     step: "gemini-cutover",
     label: "gemini-cutover",
@@ -275,17 +298,8 @@ export function runGeminiCutoverRevert(
       `Reverted gemini-cutover: ${String(rowsUndone)} file(s) restored.`,
     state: options.state,
     stateCapability,
-    validate: () =>
-      spec === null
-        ? revertValidationFail(
-            "DOMAIN_MIGRATION_LEDGER_INVALID",
-            "Refused: setup's gemini owned-keys file owned-key/gemini-hooks.json is missing or invalid. Repair: restore it, then run setup migration revert gemini-cutover again.",
-            options.repoRoot,
-          )
-        : validateGeminiCutoverRevert(options),
-    revertRow: (row, index, handle) => {
-      if (spec !== null) revertRow(row, index, handle, spec);
-    },
+    validate: () => validateGeminiCutoverRevert(options),
+    revertRow,
     ...(options.onBeforeTransaction === undefined
       ? {}
       : { onBeforeTransaction: options.onBeforeTransaction }),

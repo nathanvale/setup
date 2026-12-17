@@ -15,7 +15,6 @@ import { writeAllBytes, writeFileDurable0600 } from "../../shared/ledger-io.ts";
 import {
   executeCutoverRowsApply,
   formatCutoverApplyFailedResult,
-  isUnchangedRow,
   type RowApplyOutcome,
   runAtomicRowWrite,
 } from "../cutover/plan-shared.ts";
@@ -51,6 +50,16 @@ export function beforeCopyPath(handle: LedgerHandle, rowIndex: number): string {
   return join(handle.dir, `before-${String(rowIndex)}`);
 }
 
+export function ownedKeysRecordPath(
+  handle: LedgerHandle,
+  rowIndex: number,
+): string {
+  return join(handle.dir, `owned-keys-${String(rowIndex)}.json`);
+}
+
+const applyFailedRepair =
+  "Repair: run setup migration revert gemini-cutover, then run setup migration apply gemini-cutover again.";
+
 function gateFailureFacts(failure: GeminiCutoverGateFailure) {
   return {
     message: failure.message,
@@ -77,11 +86,36 @@ export function writeTextFile(
   renameSync(tempPath, destination);
 }
 
-function writeRow(
+function keepRowRecords(
+  handle: LedgerHandle,
+  rowIndex: number,
   row: LedgerRow,
-  content: string | undefined,
+  ownedKeys: Readonly<Record<string, unknown>>,
+): void {
+  if (row.before.kind === "file") {
+    writeFileDurable0600(
+      beforeCopyPath(handle, rowIndex),
+      readFileSync(row.destination, "utf8"),
+    );
+  }
+  if (row.action === "owned-keys") {
+    writeFileDurable0600(
+      ownedKeysRecordPath(handle, rowIndex),
+      `${JSON.stringify(ownedKeys, null, 2)}\n`,
+    );
+  }
+}
+
+function writeRow(
+  handle: LedgerHandle,
+  plan: PlannedGeminiCutover,
+  row: LedgerRow,
 ): RowApplyOutcome {
-  if (content === undefined) {
+  const content = plan.contentByDestination.get(row.destination);
+  const rowIndex = plan.rows.findIndex(
+    (item) => item.destination === row.destination,
+  );
+  if (content === undefined || rowIndex < 0) {
     return {
       ok: false,
       errorCode: "EINVAL",
@@ -89,20 +123,8 @@ function writeRow(
     };
   }
   return runAtomicRowWrite(row, () => {
+    keepRowRecords(handle, rowIndex, row, plan.ownedKeySpec.keys);
     writeTextFile(row.destination, content, row.after.mode ?? 0o600);
-  });
-}
-
-function keepPriorCopies(
-  handle: LedgerHandle,
-  rows: readonly LedgerRow[],
-): void {
-  rows.forEach((row, index) => {
-    if (isUnchangedRow(row) || row.before.kind !== "file") return;
-    writeFileDurable0600(
-      beforeCopyPath(handle, index),
-      readFileSync(row.destination, "utf8"),
-    );
   });
 }
 
@@ -112,11 +134,10 @@ function executeGeminiCutoverApply(
   onProgress?: ApplyProgressHook,
 ): ApplyExecutionResult {
   const handle = createLedgerDir(stateRoot, "gemini-cutover");
-  keepPriorCopies(handle, plan.rows);
   return executeCutoverRowsApply(
     handle,
     plan.rows,
-    (row) => writeRow(row, plan.contentByDestination.get(row.destination)),
+    (row) => writeRow(handle, plan, row),
     onProgress,
   );
 }
@@ -168,11 +189,18 @@ export async function runGeminiCutoverApply(
   const execution = recorded.executed;
   const plan = recorded.prepared;
   if (!execution.ok) {
-    return formatCutoverApplyFailedResult(
+    const failed = formatCutoverApplyFailedResult(
       "Gemini-cutover",
       execution,
       recorded.proof,
     );
+    return {
+      ...failed,
+      facts: {
+        ...failed.facts,
+        message: `${failed.facts.message} ${applyFailedRepair}`,
+      },
+    };
   }
 
   return {

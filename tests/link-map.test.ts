@@ -6,13 +6,14 @@ import {
   linkGroupWatchedPlaces,
   parseLinkMap,
   parseSeedMap,
+  type LinkEntry,
 } from "../src/install/rules.ts";
 
 const repoRoot = join(import.meta.dir, "..");
 const linksJsonPath = join(repoRoot, "config", "links.json");
 const closedGroups = ["shell", "app-config", "vscode", "local-bin"] as const;
 const expectedGroupCounts: Readonly<Record<string, number>> = {
-  shell: 14,
+  shell: 15,
   "app-config": 21,
   vscode: 4,
   "local-bin": 2,
@@ -26,6 +27,36 @@ const expectedMixedConfigRows = [
   '["~/.config/karabiner/karabiner.json","config/karabiner/karabiner.json",["desktop","server"]]',
   '["~/.config/karabiner/assets","config/karabiner/assets",["desktop","server"]]',
 ] as const;
+
+const watchdogLaunchAgent =
+  "~/Library/LaunchAgents/com.nathanvale.mini-link-watchdog.plist";
+const watchdogLaunchAgentSource =
+  "config/launchd/com.nathanvale.mini-link-watchdog.plist";
+
+function isLaunchAgentDestination(destination: string): boolean {
+  return (
+    destination === "~/Library/LaunchAgents" ||
+    destination.startsWith("~/Library/LaunchAgents/")
+  );
+}
+
+function launchAgentProblems(
+  links: readonly Pick<LinkEntry, "destination" | "profiles">[],
+): readonly string[] {
+  return links
+    .filter((entry) => isLaunchAgentDestination(entry.destination))
+    .flatMap((entry) => {
+      if (entry.destination !== watchdogLaunchAgent) {
+        return [`${entry.destination} is not the one allowed LaunchAgent`];
+      }
+      if (entry.profiles.length !== 1 || entry.profiles[0] !== "desktop") {
+        return [
+          `${entry.destination} must be linked for the desktop profile only`,
+        ];
+      }
+      return [];
+    });
+}
 
 function runJq(args: readonly string[]): {
   readonly exitCode: number;
@@ -66,21 +97,51 @@ describe("link map rows for layer-cutover (AC-01)", () => {
     expect(lines).toEqual([...expectedMixedConfigRows]);
   });
 
-  test("contains no LaunchAgent destination for any profile", () => {
+  test("allows only the Mini link watchdog LaunchAgent, for the desktop profile only", () => {
     const parsedLinks = parseLinkMap(
       JSON.parse(readFileSync(linksJsonPath, "utf8")),
     );
-    expect(parsedLinks.length).toBeGreaterThan(0);
 
-    const launchAgentDestinations = parsedLinks
-      .filter(
-        (entry) =>
-          entry.destination === "~/Library/LaunchAgents" ||
-          entry.destination.startsWith("~/Library/LaunchAgents/"),
-      )
-      .map((entry) => entry.destination);
+    expect(
+      parsedLinks
+        .filter((entry) => isLaunchAgentDestination(entry.destination))
+        .map((entry) => [entry.destination, entry.source, entry.profiles]),
+    ).toEqual([[watchdogLaunchAgent, watchdogLaunchAgentSource, ["desktop"]]]);
+    expect(launchAgentProblems(parsedLinks)).toEqual([]);
+  });
 
-    expect(launchAgentDestinations).toEqual([]);
+  test("refuses any other LaunchAgent row and the watchdog row on another profile", () => {
+    const parsedLinks = parseLinkMap(
+      JSON.parse(readFileSync(linksJsonPath, "utf8")),
+    );
+    const watchdogRow = {
+      profiles: ["desktop"],
+      destination: watchdogLaunchAgent,
+    } as const;
+    expect(launchAgentProblems([watchdogRow])).toEqual([]);
+
+    const extraRow = {
+      ...watchdogRow,
+      destination: "~/Library/LaunchAgents/com.nathanvale.disk-hygiene.plist",
+    };
+    expect(launchAgentProblems([...parsedLinks, extraRow])).toEqual([
+      "~/Library/LaunchAgents/com.nathanvale.disk-hygiene.plist is not the one allowed LaunchAgent",
+    ]);
+
+    const folderRow = { ...watchdogRow, destination: "~/Library/LaunchAgents" };
+    expect(launchAgentProblems([folderRow])).toEqual([
+      "~/Library/LaunchAgents is not the one allowed LaunchAgent",
+    ]);
+
+    for (const profiles of [
+      ["server"],
+      ["desktop", "server"],
+      ["shell", "desktop"],
+    ] as const) {
+      expect(launchAgentProblems([{ ...watchdogRow, profiles }])).toEqual([
+        `${watchdogLaunchAgent} must be linked for the desktop profile only`,
+      ]);
+    }
   });
 
   test("every link-map source path exists in the setup checkout", () => {
@@ -114,7 +175,7 @@ describe("link map rows for layer-cutover (AC-01)", () => {
     const parsedLinks = parseLinkMap(
       JSON.parse(readFileSync(linksJsonPath, "utf8")),
     );
-    expect(parsedLinks.length).toBe(41);
+    expect(parsedLinks.length).toBe(42);
 
     const counts: Record<string, number> = {
       shell: 0,

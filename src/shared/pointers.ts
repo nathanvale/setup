@@ -15,6 +15,11 @@ import type {
   PointerInstallResult,
 } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
+import { instructionBlockRepair } from "./instruction-block.ts";
+import {
+  isInstructionBlockInPlace,
+  pointerContentFor,
+} from "./pointer-block.ts";
 
 export type LinkedHarnessDestination = {
   readonly harness: HarnessName;
@@ -131,6 +136,7 @@ export function findConflictingPointerPaths(
 }
 
 function inspectPointerStatus(
+  entry: PointerEntry,
   destination: string,
   expectedSource: string,
   home: string,
@@ -141,6 +147,11 @@ function inspectPointerStatus(
   const stat = lstatOrNull(destination);
   if (stat === null) return "missing";
   if (!stat.isFile()) return "different";
+  if (entry.placement === "block") {
+    return isInstructionBlockInPlace(destination, expectedSource)
+      ? "in-place"
+      : "different";
+  }
   const actual = readFileSync(destination);
   const expected = readFileSync(expectedSource);
   return actual.equals(expected) ? "in-place" : "different";
@@ -337,7 +348,7 @@ export function inspectPointerEntries(
   return entries.map((entry) => {
     const destination = expandHomePath(entry.destination, home);
     const source = join(repoRoot, entry.source);
-    const status = inspectPointerStatus(destination, source, home);
+    const status = inspectPointerStatus(entry, destination, source, home);
     if (options?.checkTargets === true) {
       const dotfilesTargets = findDotfilesPointerTargets(destination, home);
       if (dotfilesTargets.length > 0) {
@@ -402,7 +413,7 @@ export async function applyAtomicPointerFile(
       `Refused to write harness pointer through link: ${linkedPath}`,
     );
   }
-  const current = inspectPointerStatus(destination, source, home);
+  const current = inspectPointerStatus(entry, destination, source, home);
   if (current === "in-place") {
     return {
       harness: entry.harness,
@@ -412,8 +423,13 @@ export async function applyAtomicPointerFile(
       changed: false,
     };
   }
-  const sourceBytes = readFileSync(source);
-  await writeAtomicFile(destination, sourceBytes);
+  const content = pointerContentFor(entry, destination, source);
+  if (!content.ok) {
+    throw new Error(
+      `Refused to write harness pointer: ${content.reason} Repair: ${instructionBlockRepair}.`,
+    );
+  }
+  await writeAtomicFile(destination, content.content);
   return {
     harness: entry.harness,
     destination: entry.destination,
@@ -431,6 +447,8 @@ export function allPointersInPlace(
   return entries.every((entry) => {
     const destination = expandHomePath(entry.destination, home);
     const source = join(repoRoot, entry.source);
-    return inspectPointerStatus(destination, source, home) === "in-place";
+    return (
+      inspectPointerStatus(entry, destination, source, home) === "in-place"
+    );
   });
 }

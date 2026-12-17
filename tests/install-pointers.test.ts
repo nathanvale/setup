@@ -43,9 +43,9 @@ const expectedPointers = [
   },
   {
     harness: "gemini",
-    destination: "~/.gemini/AGENTS.md",
-    relDest: ".gemini/AGENTS.md",
-    source: "pointer/gemini/AGENTS.md",
+    destination: "~/.gemini/GEMINI.md",
+    relDest: ".gemini/GEMINI.md",
+    source: "pointer/gemini/GEMINI.md",
   },
   {
     harness: "pi",
@@ -54,6 +54,16 @@ const expectedPointers = [
     source: "pointer/pi/AGENTS.md",
   },
 ] as const;
+
+const blockStart = "<!-- setup:instructions -->";
+const blockEnd = "<!-- /setup:instructions -->";
+
+function expectedPointerText(entry: (typeof expectedPointers)[number]): string {
+  const source = readFileSync(join(repoRoot, entry.source), "utf8");
+  return entry.harness === "gemini"
+    ? `${blockStart}\n${source}${blockEnd}\n`
+    : source;
+}
 
 function runWithoutMutation(
   argv: readonly string[],
@@ -148,11 +158,7 @@ describe("harness instruction pointers (AC-04)", () => {
         const stat = lstatSync(destPath);
         expect(stat.isFile()).toBe(true);
         expect(stat.isSymbolicLink()).toBe(false);
-        expect(
-          readFileSync(destPath).equals(
-            readFileSync(join(repoRoot, entry.source)),
-          ),
-        ).toBe(true);
+        expect(readFileSync(destPath, "utf8")).toBe(expectedPointerText(entry));
       }
 
       const secondInstall = runSetupCli(
@@ -438,6 +444,71 @@ describe("harness instruction pointers (AC-04)", () => {
       expect(lstatSync(codexPointerPath).mode & 0o777).toBe(0o600);
     } finally {
       process.umask(previousUmask);
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  test("install puts setup's block first in an existing GEMINI.md, keeps the rest byte for byte, and a second install changes nothing", () => {
+    const root = testFolder("pointers-gemini-block-");
+    try {
+      const { home, env } = makeFixtureEnv(root);
+      seedPointerTargets(home);
+      seedAppRepoCommands(home);
+      const context7Text =
+        "<!-- context7 -->\nUse Context7 for library docs.\n<!-- context7 -->\n";
+      const geminiPath = join(home, ".gemini", "GEMINI.md");
+      mkdirSync(join(home, ".gemini"), { recursive: true });
+      writeFileSync(geminiPath, context7Text);
+      const gemini = expectedPointers.find((item) => item.harness === "gemini");
+      if (gemini === undefined) throw new Error("gemini pointer missing");
+
+      const installed = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect({
+        exitCode: installed.exitCode,
+        stderr: installed.stderr,
+      }).toEqual({ exitCode: 0, stderr: "" });
+      expect(readFileSync(geminiPath, "utf8")).toBe(
+        `${expectedPointerText(gemini)}\n${context7Text}`,
+      );
+
+      const again = runSetupCli(
+        ["install", "--profile", "desktop", "--json"],
+        env,
+      );
+      expect(again.parsed).toMatchObject({
+        result: { data: { changedCount: 0 } },
+      });
+      expect(readFileSync(geminiPath, "utf8")).toBe(
+        `${expectedPointerText(gemini)}\n${context7Text}`,
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("install refuses a GEMINI.md holding two setup blocks with a cause and a Repair line, changing nothing", () => {
+    const root = testFolder("pointers-gemini-malformed-");
+    try {
+      const { home, stateHome, env } = makeFixtureEnv(root);
+      const block = `${blockStart}\nold\n${blockEnd}\n`;
+      mkdirSync(join(home, ".gemini"), { recursive: true });
+      writeFileSync(join(home, ".gemini", "GEMINI.md"), `${block}${block}`);
+
+      const refused = runWithoutMutation(
+        ["install", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(refused.exitCode).toBe(3);
+      expect(refused.parsed).toMatchObject({
+        result: { causeCode: "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID" },
+      });
+      expect(refused.stdout).toContain("~/.gemini/GEMINI.md");
+      expect(refused.stdout).toContain("Repair:");
+    } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });

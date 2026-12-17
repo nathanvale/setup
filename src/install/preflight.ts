@@ -30,6 +30,8 @@ import {
   findConflictingPointerPaths,
   findLinkedHarnessDestinations,
 } from "../shared/pointers.ts";
+import { instructionBlockRepair } from "../shared/instruction-block.ts";
+import { findMalformedPointerBlocks } from "../shared/pointer-block.ts";
 import { resolveExecutable } from "../shared/programs.ts";
 import {
   findConflictingSeedAncestors,
@@ -165,6 +167,7 @@ type InstallPreflightRefusal =
         | "DOMAIN_SETUP_BACKUP_LINKED"
         | "DOMAIN_SETUP_INSTALL_CONFLICT"
         | "DOMAIN_SETUP_SETTINGS_INVALID_JSON"
+        | "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID"
         | "DOMAIN_SETUP_INSTALL_TOOL_MISSING";
       readonly message: string;
       readonly data: JsonValue;
@@ -180,6 +183,36 @@ type InstallPreflightReady = {
   readonly brewPath: string | null;
   readonly misePath: string | null;
 };
+
+function findHarnessContentRefusal(params: {
+  readonly profile: Profile;
+  readonly home: string;
+  readonly activePointers: readonly PointerEntry[];
+  readonly ownedKeySpecs: readonly OwnedKeyFileSpec[];
+}): InstallPreflightRefusal | null {
+  const { profile, home, activePointers, ownedKeySpecs } = params;
+  const malformedBlocks = findMalformedPointerBlocks(activePointers, home);
+  if (malformedBlocks.length > 0) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_INSTRUCTION_BLOCK_INVALID",
+      message: `Refused: ${malformedBlocks.map((item) => `${item.destination}: ${item.reason}`).join(" ")} Repair: ${instructionBlockRepair}, then run setup install again.`,
+      data: { profile, malformedBlocks },
+    };
+  }
+
+  const invalidSettings = findInvalidOwnedKeyTargets(ownedKeySpecs, home);
+  if (invalidSettings.length > 0) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
+      message: `Refused: ${String(invalidSettings.length)} harness settings file(s) contain invalid JSON.`,
+      data: { profile, invalidSettings },
+    };
+  }
+
+  return null;
+}
 
 export function runInstallPreflight(params: {
   readonly profile: Profile;
@@ -342,15 +375,13 @@ export function runInstallPreflight(params: {
     };
   }
 
-  const invalidSettings = findInvalidOwnedKeyTargets(ownedKeySpecs, home);
-  if (invalidSettings.length > 0) {
-    return {
-      ok: false,
-      causeCode: "DOMAIN_SETUP_SETTINGS_INVALID_JSON",
-      message: `Refused: ${String(invalidSettings.length)} harness settings file(s) contain invalid JSON.`,
-      data: { profile, invalidSettings },
-    };
-  }
+  const contentRefusal = findHarnessContentRefusal({
+    profile,
+    home,
+    activePointers,
+    ownedKeySpecs,
+  });
+  if (contentRefusal !== null) return contentRefusal;
 
   const agentCliPins = validatePinnedAgentCliTools(repoRoot);
   if (!agentCliPins.ok) {

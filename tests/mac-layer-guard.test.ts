@@ -42,20 +42,27 @@ const allowedPointerSkillPaths = new Set([
 ]);
 
 const allowedInstructionPointerPaths = new Set([
+  "pointer/global.md",
   "pointer/claude/CLAUDE.md",
   "pointer/codex/AGENTS.md",
   "pointer/gemini/AGENTS.md",
   "pointer/pi/AGENTS.md",
 ]);
 
-const allowedIssueTrackerDocPaths = new Set([
+const allowedAgentDocPaths = new Set([
+  "docs/agents/beads.md",
+  "docs/agents/browser-authorization.md",
   "docs/agents/domain.md",
+  "docs/agents/herdr-control.md",
   "docs/agents/issue-tracker.md",
+  "docs/agents/mac-storage.md",
+  "docs/agents/model-selection.md",
+  "docs/agents/personal-bills.md",
   "docs/agents/triage-labels.md",
 ]);
 
-function isAllowedIssueTrackerDocPath(relPath: string): boolean {
-  return allowedIssueTrackerDocPaths.has(relPath);
+function isAllowedAgentDocPath(relPath: string): boolean {
+  return allowedAgentDocPaths.has(relPath);
 }
 
 function isAllowedPointerSkillPath(relPath: string): boolean {
@@ -127,7 +134,7 @@ function fileViolation(rel: string): string | null {
   if (isClaudeSubAgentPath(rel)) {
     return `forbidden sub-agent file: ${rel}`;
   }
-  if (rel.startsWith("docs/agents/") && !isAllowedIssueTrackerDocPath(rel)) {
+  if (rel.startsWith("docs/agents/") && !isAllowedAgentDocPath(rel)) {
     return `forbidden docs/agents file: ${rel}`;
   }
   if (rel.startsWith("pointer/") && !isAllowedInstructionPointerPath(rel)) {
@@ -276,6 +283,7 @@ describe("mac-layer repository guard", () => {
         JSON.stringify({ version: 1, links: [] }),
       );
       for (const rel of [
+        "pointer/global.md",
         "pointer/claude/CLAUDE.md",
         "pointer/codex/AGENTS.md",
         "pointer/gemini/AGENTS.md",

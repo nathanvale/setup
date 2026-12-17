@@ -282,6 +282,7 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
       expect(installed.exitCode).toBe(0);
 
       mkdirSync(join(home, "code"), { recursive: true });
+      rmSync(join(home, "code", "setup"), { recursive: true, force: true });
       symlinkSync(repoRoot, join(home, "code", "setup"));
       const miseBunBinDir = join(
         home,

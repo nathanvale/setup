@@ -81,8 +81,13 @@ describe("mise check, config binding, and dangling links", () => {
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
       mkdirSync(join(home, "code", "agent-home"), { recursive: true });
       mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      writeFileSync(
+        join(home, "code", "setup", "pointer", "global.md"),
+        "# ok\n",
+      );
       writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
       writeFileSync(
         join(home, "code", "wiki-personal", "startup.md"),
@@ -184,8 +189,13 @@ exit 0
       mkdirSync(home, { recursive: true });
       mkdirSync(stateHome, { recursive: true });
       mkdirSync(binDir, { recursive: true });
+      mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
       mkdirSync(join(home, "code", "agent-home"), { recursive: true });
       mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      writeFileSync(
+        join(home, "code", "setup", "pointer", "global.md"),
+        "# ok\n",
+      );
       writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
       writeFileSync(
         join(home, "code", "wiki-personal", "startup.md"),

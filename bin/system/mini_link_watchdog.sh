@@ -122,8 +122,17 @@ read_backoff() {
   fi
 }
 
+STATE_WRITE_REPORTED=0
 write_state() {
-  printf '%s %s %s\n' "$LAST_TOGGLE" "$TOGGLES" "$1" >"$STATE_FILE"
+  if { printf '%s %s %s\n' "$LAST_TOGGLE" "$TOGGLES" "$1" >"$STATE_FILE"; } 2>/dev/null; then
+    return 0
+  fi
+  exit_code=2
+  if ((!STATE_WRITE_REPORTED)); then
+    STATE_WRITE_REPORTED=1
+    printf 'mini_link_watchdog: could not write %s. Repair: check permissions on %s or delete it.\n' "$STATE_FILE" "$STATE_FILE" >&2
+  fi
+  return 1
 }
 
 seconds_left() {
@@ -156,7 +165,7 @@ if [[ "$status" != Connected ]] && ((PENDING)); then
     action=would-restart
   elif scutil --nc start "$SERVICE"; then
     action=restart
-    write_state 0
+    write_state 0 || true
   else
     action=restart-failed
     printf 'mini_link_watchdog: scutil could not start %s after this watchdog stopped it. Repair: turn on "Mini link" in the WireGuard app.\n' "$SERVICE" >&2
@@ -182,14 +191,25 @@ else
   LAST_TOGGLE=$NOW
   left="$(wait_after "$TOGGLES")"
   if ! scutil --nc stop "$SERVICE"; then
-    write_state 0
+    write_state 0 || true
     action=toggle-failed
     printf 'mini_link_watchdog: scutil could not stop %s. Repair: toggle "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
-  elif write_state 1 && sleep "$SETTLE_SECONDS" && scutil --nc start "$SERVICE"; then
-    write_state 0
   else
-    action=toggle-failed
-    printf 'mini_link_watchdog: scutil stopped %s but could not start it; the next run retries the start. Repair: turn on "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
+    pending_saved=0
+    if write_state 1; then
+      pending_saved=1
+    fi
+    sleep "$SETTLE_SECONDS"
+    if scutil --nc start "$SERVICE"; then
+      write_state 0 || true
+    else
+      action=toggle-failed
+      if ((pending_saved)); then
+        printf 'mini_link_watchdog: scutil stopped %s but could not start it; the next run retries the start. Repair: turn on "Mini link" in the WireGuard app, then check scutil --nc status %s.\n' "$SERVICE" "$SERVICE" >&2
+      else
+        printf 'mini_link_watchdog: scutil stopped %s and could not start it, and the pending flag was not saved. Repair: turn on "Mini link" in the WireGuard app, check scutil --nc status %s, and fix or delete %s.\n' "$SERVICE" "$SERVICE" "$STATE_FILE" >&2
+      fi
+    fi
   fi
 fi
 

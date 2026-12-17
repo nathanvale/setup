@@ -46,6 +46,12 @@ A test snapshot of every entry under a root directory used to prove that read-on
 
 A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
 
+## Gemini cutover
+
+**Gemini cutover**:
+
+The gated migration step (`setup migration plan|apply|revert gemini-cutover`) that writes only the Instruction block in `~/.gemini/GEMINI.md` and the Owned keys in `~/.gemini/config/hooks.json`, for a machine where `setup install` cannot run yet. `apply` keeps a copy of each changed file in its Ledger folder; `revert` removes only `setup`'s block and restores only the owned keys' earlier values.
+
 ## Git safety
 
 **Git safety**:
@@ -70,15 +76,19 @@ One of the four supported coding-agent clients whose global instruction pointer 
 
 **Harness cutover**:
 
-The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the four Instruction pointers. `plan` writes nothing; `apply` writes a Ledger before its first change and atomically replaces each pointer symlink resolving into the old checkout or graveyard with `setup`'s real pointer file, while refusing links outside the old checkout or existing real files untouched; `revert` restores each original symlink target string byte for byte from any interruption boundary.
+The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the three whole-file Instruction pointers (Claude Code, Codex and Pi). `plan` writes nothing; `apply` writes a Ledger before its first change and atomically replaces each pointer symlink resolving into the old checkout or graveyard with `setup`'s real pointer file, while refusing links outside the old checkout or existing real files untouched; `revert` restores each original symlink target string byte for byte from any interruption boundary.
 
 ## Harness destination
 
-Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
+Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
+
+## Instruction block
+
+The lines from `<!-- setup:instructions -->` through `<!-- /setup:instructions -->` that `setup` owns inside a harness instruction file it shares with other writers, such as `~/.gemini/GEMINI.md` beside the Context7 installer's block. `setup` writes the block first in a new or block-free file, rewrites only the block when it drifts, leaves every other byte unchanged, and refuses a file holding a start or end marker without its partner, or two blocks.
 
 ## Instruction pointer
 
-A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
+A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or `~/.pi/agent/AGENTS.md`), or, for Antigravity, an Instruction block in `~/.gemini/GEMINI.md`. Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
 
 ## Instruction repository
 

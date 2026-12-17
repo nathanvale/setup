@@ -45,7 +45,7 @@ const allowedInstructionPointerPaths = new Set([
   "pointer/global.md",
   "pointer/claude/CLAUDE.md",
   "pointer/codex/AGENTS.md",
-  "pointer/gemini/AGENTS.md",
+  "pointer/gemini/GEMINI.md",
   "pointer/pi/AGENTS.md",
 ]);
 
@@ -289,7 +289,7 @@ describe("mac-layer repository guard", () => {
         "pointer/global.md",
         "pointer/claude/CLAUDE.md",
         "pointer/codex/AGENTS.md",
-        "pointer/gemini/AGENTS.md",
+        "pointer/gemini/GEMINI.md",
         "pointer/pi/AGENTS.md",
       ]) {
         const full = join(fixture, rel);

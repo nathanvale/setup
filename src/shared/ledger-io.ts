@@ -25,6 +25,8 @@ export const ledgerActions = [
   "file",
   "codex-key",
   "launch-agent",
+  "instruction-block",
+  "owned-keys",
 ] as const;
 
 export type LedgerAction = (typeof ledgerActions)[number];

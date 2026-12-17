@@ -253,7 +253,12 @@ export const migrationStepArgument = {
     kind: "string",
     minLength: 1,
     maxLength: 32,
-    choices: ["config-split", "harness-cutover", "layer-cutover"],
+    choices: [
+      "config-split",
+      "gemini-cutover",
+      "harness-cutover",
+      "layer-cutover",
+    ],
     pattern: null,
   },
 } as const;
@@ -262,7 +267,7 @@ export const migrationGroupOption = {
   name: "--group",
   aliases: [],
   summary:
-    "Link group name (required for layer-cutover, refused for config-split and harness-cutover).",
+    "Link group name (required for layer-cutover, refused for every other step).",
   required: false,
   repeatable: false,
   value: {
@@ -280,7 +285,7 @@ export function resolveStepGroup(
 ):
   | { readonly ok: true; readonly group: LinkGroup | null }
   | { readonly ok: false; readonly message: string; readonly detail: string } {
-  if (step === "config-split" || step === "harness-cutover") {
+  if (step !== "layer-cutover") {
     if (rawGroup !== undefined) {
       return {
         ok: false,

@@ -16,6 +16,7 @@ export {
 
 export const migrationSteps = [
   "config-split",
+  "gemini-cutover",
   "harness-cutover",
   "layer-cutover",
 ] as const;

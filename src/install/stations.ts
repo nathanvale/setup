@@ -133,11 +133,11 @@ export function installStations(repoRoot: string) {
       trigger:
         "A harness destination or one of its ancestors between HOME and it is a symlink.",
       repairAction:
-        "Convert each linked harness destination with setup migration harness-cutover before running setup install again.",
+        "Convert each linked harness destination with setup migration apply harness-cutover before running setup install again.",
       guidance: {
         next: {
           kind: "instruction",
-          text: "Convert each linked harness destination with setup migration harness-cutover, then run setup install again.",
+          text: "Convert each linked harness destination with setup migration apply harness-cutover, then run setup install again.",
         },
       },
       independentObservable: "setup.install:harness-linked",

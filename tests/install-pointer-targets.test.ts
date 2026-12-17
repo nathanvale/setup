@@ -64,14 +64,14 @@ describe("instruction pointer target checks", () => {
         stderr: installed.stderr,
       }).toEqual({ exitCode: 0, stderr: "" });
 
-      const missingBoth = runWithoutMutation(
+      const missingGlobal = runWithoutMutation(
         ["check", "--profile", "desktop", "--json"],
         home,
         stateHome,
         env,
       );
-      expect(missingBoth.exitCode).toBe(3);
-      expect(missingBoth.parsed).toMatchObject({
+      expect(missingGlobal.exitCode).toBe(3);
+      expect(missingGlobal.parsed).toMatchObject({
         result: {
           causeCode: "DOMAIN_SETUP_CHECK_DRIFT",
           data: {
@@ -79,34 +79,27 @@ describe("instruction pointer target checks", () => {
               harness: entry.harness,
               destination: entry.destination,
               status: "missing-target",
-              missingTargets: [
-                "~/code/agent-home/startup.md",
-                "~/code/wiki-personal/startup.md",
-              ],
+              missingTargets: ["~/code/setup/pointer/global.md"],
             })),
           },
         },
       });
-      expect(missingBoth.stdout).toContain("~/code/agent-home/startup.md");
-      expect(missingBoth.stdout).toContain("~/code/wiki-personal/startup.md");
+      expect(missingGlobal.stdout).toContain("~/code/setup/pointer/global.md");
 
-      mkdirSync(join(home, "code", "agent-home"), { recursive: true });
-      writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
-
-      const missingOne = runWithoutMutation(
+      const missingHuman = runWithoutMutation(
         ["check", "--profile", "desktop"],
         home,
         stateHome,
         env,
       );
-      expect(missingOne.exitCode).toBe(3);
-      expect(`${missingOne.stdout}\n${missingOne.stderr}`).toContain(
-        "~/code/wiki-personal/startup.md",
+      expect(missingHuman.exitCode).toBe(3);
+      expect(`${missingHuman.stdout}\n${missingHuman.stderr}`).toContain(
+        "~/code/setup/pointer/global.md",
       );
 
-      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
       writeFileSync(
-        join(home, "code", "wiki-personal", "startup.md"),
+        join(home, "code", "setup", "pointer", "global.md"),
         "# ok\n",
       );
       seedAppRepoCommands(home);

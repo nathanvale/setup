@@ -352,6 +352,7 @@ describe("fallow-gate owned hook installation and minimal PATH execution", () =>
       expect(installed.exitCode).toBe(0);
 
       mkdirSync(join(home, "code"), { recursive: true });
+      rmSync(join(home, "code", "setup"), { recursive: true, force: true });
       symlinkSync(repoRoot, join(home, "code", "setup"));
 
       const claudeDoc = readJsonObject(join(home, ".claude", "settings.json"));

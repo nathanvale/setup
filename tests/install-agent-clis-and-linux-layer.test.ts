@@ -211,7 +211,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("skips ~/code/wiki-personal with gh auth login repair when gh auth status fails, and check exits 3 naming the missing target", () => {
+  test("skips ~/code/wiki-personal with gh auth login repair when gh auth status fails, and check exits 3 when setup global.md is missing", () => {
     const root = testFolder("install-skip-wiki-personal-");
     try {
       const home = join(root, "home");
@@ -272,7 +272,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
         env,
       );
       expect(checked.exitCode).toBe(3);
-      expect(checked.stdout).toContain("~/code/wiki-personal/startup.md");
+      expect(checked.stdout).toContain("~/code/setup/pointer/global.md");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -283,6 +283,11 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
+      mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
+      writeFileSync(
+        join(home, "code", "setup", "pointer", "global.md"),
+        "# global\n",
+      );
       mkdirSync(join(home, "code", "agent-home"), { recursive: true });
       writeFileSync(
         join(home, "code", "agent-home", "startup.md"),

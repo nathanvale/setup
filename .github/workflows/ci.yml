@@ -99,7 +99,8 @@ jobs:
         run: |
           T="$(mktemp -d)"
           trap 'rm -rf "$T"' EXIT
-          mkdir -p "$T/home" "$T/state" "$T/stub-bin"
+          mkdir -p "$T/home/code" "$T/state" "$T/stub-bin"
+          ln -s "$GITHUB_WORKSPACE" "$T/home/code/setup"
           cat > "$T/stub-bin/brew" <<'EOF'
           #!/bin/sh
           echo "brew must not be called on Linux" >&2

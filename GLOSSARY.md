@@ -46,6 +46,12 @@ A test snapshot of every entry under a root directory used to prove that read-on
 
 A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
 
+## Git safety
+
+**Git safety**:
+
+The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (with policy data in `bin/git-safety/git-policy.ts`, pull request policy matching in `bin/git-safety/pull-request-policy.ts`, and shell tokenization in `bin/git-safety/shell-tokenizer.ts`) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. In addition to destructive git operations, its `gh pr` policy refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), whether called as `gh`, through `ghh exec --account <login> -- ...`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
+
 ## Graveyard
 
 The post-gate local rename target for the retired checkout at `$HOME/code/dotfiles-graveyard`. `setup migration scan` treats the graveyard path as an old-checkout root so nothing can silently depend on it after rename.
@@ -60,13 +66,19 @@ The read-only command (`setup migration check layer-cutover --group <name>`) tha
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
 
+## Harness cutover
+
+**Harness cutover**:
+
+The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the four Instruction pointers. `plan` writes nothing; `apply` writes a Ledger before its first change and atomically replaces each pointer symlink resolving into the old checkout or graveyard with `setup`'s real pointer file, while refusing links outside the old checkout or existing real files untouched; `revert` restores each original symlink target string byte for byte from any interruption boundary.
+
 ## Harness destination
 
 Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
 
 ## Instruction pointer
 
-A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer instructs its harness to read `$HOME/code/agent-home/startup.md` and then `$HOME/code/wiki-personal/startup.md`, stopping with the exact path if either is missing or unreadable.
+A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
 
 ## Instruction repository
 
@@ -84,7 +96,7 @@ _Avoid_: ticket system, backlog.
 
 **Launchd job**:
 
-A per-user macOS LaunchAgent: a plist in `config/launchd/`, named by its Nathanvale label, that the Link map links into `~/Library/LaunchAgents/`. Nathan dropped every LaunchAgent on 6 December 2026 and allowed one back on 13 December: the Mini link watchdog's, for the `desktop` profile only. `tests/link-map.test.ts` refuses any other.
+A per-user macOS LaunchAgent: a plist in `config/launchd/`, named by its Nathanvale label, that the Link map links into `~/Library/LaunchAgents/`. Only the Mini link watchdog's is allowed, for the `desktop` profile; `tests/link-map.test.ts` refuses any other.
 
 ## Layer cutover
 
@@ -112,7 +124,7 @@ The non-agent scripts, the one Launchd job, and credential helpers in this repos
 
 ## Mac layer
 
-The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, the one Launchd job (the Mini link watchdog's, `desktop` profile only), and credential wrappers. Agent content (skills, plugin manifests, hooks, sub-agents, and `docs/agents/**` other than the three Issue tracker docs `issue-tracker.md`, `triage-labels.md` and `domain.md`) is excluded and refused by the repository guard.
+The machine-configuration portion of `nathanvale/setup`: shell startup files, Git configuration, Homebrew `Brewfile`, mise toolchain configuration, macOS application configs, credential wrappers, and personal global agent instructions (`pointer/global.md`, the four `pointer/` harness pointers, and the owned `docs/agents/` pages). Unowned agent content (skills, plugin manifests, hooks, sub-agents, and unowned `docs/agents/**` or `pointer/**` files) is excluded and refused by the repository guard.
 
 ## Marketplace
 
@@ -128,7 +140,7 @@ The gated, ledgered command group (`setup migration plan|apply|revert|scan`) tha
 
 **Mini link watchdog**:
 
-The laptop check `bin/system/mini_link_watchdog.sh` that looks once at the WireGuard service "Mini link": when the link reports Connected but the Mini at `192.168.1.100` answers neither SSH nor ping, it stops and starts that one service, with a backoff from 300 to 3600 seconds, and logs one tab-separated line per run under `$XDG_STATE_HOME/my-agent-dojo/mini-link-watchdog/`. It never starts a link that is not Connected and never touches another VPN service.
+The laptop check `bin/system/mini_link_watchdog.sh` that looks once at the WireGuard service "Mini link": when the link reports Connected but the Mini at `192.168.1.100` answers neither SSH nor ping, it stops and starts that one service, with a backoff from 300 to 3600 seconds, and logs one line per run. It never starts a link that is not Connected and never touches another VPN service.
 
 ## Nathanvale label
 

@@ -1,6 +1,12 @@
-import { lstatSync, readFileSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { chmod, mkdir, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   CheckItemStatus,
   HarnessName,
@@ -150,6 +156,148 @@ function statOrNull(filePath: string) {
 }
 
 const pointerTargetPattern = /(?:~|\$HOME)\/[A-Za-z0-9._/-]+/g;
+const atImportPattern = /^@((?:~|\$HOME)\/[^\s]+)$/gm;
+const oldCheckoutRelativeDirs = ["code/dotfiles", "code/dotfiles-graveyard"];
+const maxPointerInspectBytes = 256 * 1024;
+const maxPointerFollowDepth = 8;
+
+function realpathOrNull(filePath: string): string | null {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return null;
+  }
+}
+
+export function computeDotfilesRoots(home: string): readonly string[] {
+  const realHome = realpathOrNull(home) ?? resolve(home);
+  const roots = new Set<string>();
+  for (const rel of oldCheckoutRelativeDirs) {
+    const rawRoot = resolve(home, rel);
+    roots.add(rawRoot);
+    roots.add(resolve(realHome, rel));
+    const resolvedRoot = realpathOrNull(rawRoot);
+    if (resolvedRoot !== null) roots.add(resolvedRoot);
+  }
+  return [...roots];
+}
+
+function isPathInsideAnyRoot(
+  candidate: string,
+  roots: readonly string[],
+): boolean {
+  const normalized = resolve(candidate);
+  return roots.some(
+    (root) => normalized === root || normalized.startsWith(`${root}${sep}`),
+  );
+}
+
+function expandHomeRef(ref: string, home: string): string {
+  if (ref.startsWith("$HOME/")) {
+    return join(home, ref.slice("$HOME/".length));
+  }
+  return expandHomePath(ref, home);
+}
+
+function resolveLinkRawTarget(filePath: string): string | null {
+  const stat = lstatOrNull(filePath);
+  if (stat === null || !stat.isSymbolicLink()) return null;
+  const raw = readlinkSync(filePath);
+  return isAbsolute(raw) ? resolve(raw) : resolve(dirname(filePath), raw);
+}
+
+function recordDirectLinkHits(
+  normalizedPath: string,
+  home: string,
+  roots: readonly string[],
+  hits: Set<string>,
+): string | null {
+  const rawLinkTarget = resolveLinkRawTarget(normalizedPath);
+  if (rawLinkTarget !== null && isPathInsideAnyRoot(rawLinkTarget, roots)) {
+    hits.add(rawLinkTarget);
+  }
+
+  const linkedAncestor = findLinkedPathInHome(normalizedPath, home);
+  if (linkedAncestor !== null) {
+    const ancestorRaw = resolveLinkRawTarget(linkedAncestor);
+    if (ancestorRaw !== null && isPathInsideAnyRoot(ancestorRaw, roots)) {
+      hits.add(ancestorRaw);
+    }
+  }
+
+  const resolved = realpathOrNull(normalizedPath);
+  if (resolved !== null && isPathInsideAnyRoot(resolved, roots)) {
+    hits.add(resolved);
+  }
+  return resolved;
+}
+
+function recordTextReferenceHits(
+  text: string,
+  home: string,
+  roots: readonly string[],
+  hits: Set<string>,
+): void {
+  for (const ref of extractPointerTargets(text)) {
+    const expanded = resolve(expandHomeRef(ref, home));
+    const resolvedRef = realpathOrNull(expanded);
+    if (
+      isPathInsideAnyRoot(expanded, roots) ||
+      (resolvedRef !== null && isPathInsideAnyRoot(resolvedRef, roots))
+    ) {
+      hits.add(ref);
+    }
+  }
+}
+
+function collectDotfilesTargetsFromPath(
+  filePath: string,
+  home: string,
+  roots: readonly string[],
+  visited: Set<string>,
+  hits: Set<string>,
+  depth: number,
+): void {
+  if (depth > maxPointerFollowDepth) return;
+  const normalizedPath = resolve(filePath);
+  if (visited.has(normalizedPath)) return;
+  visited.add(normalizedPath);
+
+  const resolved = recordDirectLinkHits(normalizedPath, home, roots, hits);
+  const targetToRead = resolved ?? normalizedPath;
+  const stat = statOrNull(targetToRead);
+  if (stat === null || !stat.isFile() || stat.size > maxPointerInspectBytes) {
+    return;
+  }
+
+  const text = readFileSync(targetToRead, "utf8");
+  recordTextReferenceHits(text, home, roots, hits);
+
+  for (const match of text.matchAll(atImportPattern)) {
+    const importedRef = match[1];
+    if (importedRef === undefined) continue;
+    const expanded = resolve(expandHomeRef(importedRef, home));
+    collectDotfilesTargetsFromPath(
+      expanded,
+      home,
+      roots,
+      visited,
+      hits,
+      depth + 1,
+    );
+  }
+}
+
+function findDotfilesPointerTargets(
+  destination: string,
+  home: string,
+): readonly string[] {
+  const roots = computeDotfilesRoots(home);
+  const visited = new Set<string>();
+  const hits = new Set<string>();
+  collectDotfilesTargetsFromPath(destination, home, roots, visited, hits, 0);
+  return [...hits].sort();
+}
 
 function extractPointerTargets(sourceText: string): readonly string[] {
   const seen = new Set<string>();
@@ -190,16 +338,28 @@ export function inspectPointerEntries(
     const destination = expandHomePath(entry.destination, home);
     const source = join(repoRoot, entry.source);
     const status = inspectPointerStatus(destination, source, home);
-    if (status === "in-place" && options?.checkTargets === true) {
-      const missingTargets = findMissingPointerTargets(source, home);
-      if (missingTargets.length > 0) {
+    if (options?.checkTargets === true) {
+      const dotfilesTargets = findDotfilesPointerTargets(destination, home);
+      if (dotfilesTargets.length > 0) {
         return {
           harness: entry.harness,
           destination: entry.destination,
           source: entry.source,
-          status: "missing-target",
-          missingTargets,
+          status: status === "in-place" ? "different" : status,
+          dotfilesTargets,
         };
+      }
+      if (status === "in-place") {
+        const missingTargets = findMissingPointerTargets(source, home);
+        if (missingTargets.length > 0) {
+          return {
+            harness: entry.harness,
+            destination: entry.destination,
+            source: entry.source,
+            status: "missing-target",
+            missingTargets,
+          };
+        }
       }
     }
     return {

@@ -18,12 +18,6 @@ A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setu
 
 One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
 
-## Browser authorization
-
-**Browser authorization**:
-
-The agent-managed handoff documented in `docs/agents/browser-authorization.md` for connectors and integrations that require browser consent (OAuth, device code, or provider-issued links). The agent owns the login process, callback forwarding, live verification, and cleanup while Nathan completes consent in the browser.
-
 ## Config split
 
 The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
@@ -81,12 +75,6 @@ The gated migration step (`setup migration plan|apply|revert harness-cutover`) f
 ## Harness destination
 
 Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
-
-## Herdr control
-
-**Herdr control**:
-
-The routing, update, verification, and coordinator-managed worktree rules documented in `docs/agents/herdr-control.md` for Herdr and Herdr Projects sessions, panes, tasks, and plugins.
 
 ## Instruction pointer
 
@@ -163,12 +151,6 @@ A harness hook entry declared in an `owned-key/*.json` file by its event name, o
 ## Owned key
 
 A single JSON Pointer path declared in an `owned-key/*.json` file whose exact value `setup` manages in a harness settings file (such as an entry under `/extraKnownMarketplaces` or `/enabledPlugins`). Every unowned key-including `model`, which an owned-keys file may never name at any depth-is left untouched.
-
-## Personal bills
-
-**Personal bills**:
-
-The workflow documented in `docs/agents/personal-bills.md` for understanding, planning, paying, or confirming personal and household bills, payment notices, renewals, billing accounts, and bill-payment portals.
 
 ## Pi skill path
 

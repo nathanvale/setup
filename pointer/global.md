@@ -91,12 +91,12 @@
   `$HOME/code/agent-engineering/docs/agents/instruction-maintenance.md` before changing
   `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, or a document they point to.
 - Skill or plugin authoring, installation, or routing (personal, Matt Pocock,
-  pstack, Pi): read `$HOME/code/wiki-personal/wiki/systems/skills.md` and follow its
+  pstack, Pi): read `$HOME/code/my-wiki/wiki/systems/skills.md` and follow its
   owner map.
 - Generated file: edit its named source, then regenerate the output.
 - New or relocated code, repository, project packet, note, plan,
   specification, ticket, research, finding, proof, or runtime evidence: read
-  `$HOME/code/wiki-personal/wiki/systems/work-placement.md` before choosing its owner.
+  `$HOME/code/my-wiki/wiki/systems/work-placement.md` before choosing its owner.
 - New Bun or TypeScript repository: after choosing its owner, use
   `$HOME/code/bun-typescript-template/README.md` for bootstrap.
 - All personal, project and engineering work: enter through
@@ -154,7 +154,7 @@
 - Ovis or Home Assistant browser access, home network or WireGuard access to
   the Mini, or cross-device previews of local apps, Storybook or Herdr review
   pages: read
-  `$HOME/code/wiki-personal/wiki/systems/browser-access.md#private-previews` before
+  `$HOME/code/my-wiki/wiki/systems/browser-access.md#private-previews` before
   selecting the route.
 - Coordinator or worker startup, resume, or model change (Herdr, Herdr
   Projects, or a Monash worker such as Sol 6.1): read
@@ -163,7 +163,7 @@
 - Prior shell activity: when recent terminal state may explain a task, use
   `atuin-agent-history recent --limit 20`; use `search --limit 20 -- <terms>` for a targeted lookup.
 - Accessible email question: read
-  `$HOME/code/wiki-personal/startup.md` before answering.
+  `$HOME/code/my-wiki/startup.md` before answering.
 - Long unattended local run on a sleep-capable Mac: launch it under
   `caffeinate -dimsu`, then prove the process completed. This does not protect
   a closed laptop lid.

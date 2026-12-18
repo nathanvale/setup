@@ -142,11 +142,10 @@
 - GitHub CLI: `ghh exec --account <login> -- <gh arguments>`, where the login
   is the account with access (`nathanvale` for personal repositories);
   `ghh check --account <login>` verifies it.
-- Signed-in Chrome work when more than one Chrome profile is connected:
-  personal tasks run in Nathan's personal profile, the one signed in to Chrome
-  as `hi@nathanvale.com`. Select it before opening a tab; when the harness does
-  not show which connected browser that is, ask Nathan, because the default
-  can be a work profile.
+- Signed-in Chrome work when more than one Chrome profile is connected: before
+  opening a tab, select the profile through
+  `$HOME/code/setup/docs/agents/chrome-profiles.md` (personal tasks use
+  `nathanvale.com`), because the default can be a work profile.
 - Pull request body: write or revise it with the `pr` skill.
 - Herdr or Herdr Projects (installation, coordinators, tasks, sessions, panes,
   agents, a defect report, or any change to its source): read

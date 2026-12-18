@@ -52,6 +52,7 @@ const allowedInstructionPointerPaths = new Set([
 const allowedAgentDocPaths = new Set([
   "docs/agents/beads.md",
   "docs/agents/browser-authorization.md",
+  "docs/agents/chrome-profiles.md",
   "docs/agents/domain.md",
   "docs/agents/herdr-cast.md",
   "docs/agents/herdr-control.md",

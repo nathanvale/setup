@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# publish-page - Copy one self-contained HTML file to the Mac Mini and print
+# its pages.nathanvale.com URL.
+#
+# The Mini serves ~/Sites/pages/<name>/index.html through Caddy (home network
+# and Mini link) and the Cloudflare tunnel behind the hi@nathanvale.com Google
+# login (everywhere else). Owner doc: the wiki note "Home Web Access".
+
+set -euo pipefail
+
+PROGRAM_NAME='publish-page'
+MINI_HOST="${PUBLISH_PAGE_HOST:-mac-mini}"
+PAGES_ROOT="${PUBLISH_PAGE_ROOT:-Sites/pages}"
+BASE_URL="${PUBLISH_PAGE_BASE_URL:-https://pages.nathanvale.com}"
+
+usage() {
+  cat <<'EOF'
+Usage: publish-page [--replace] FILE.html [NAME]
+
+Copies FILE.html to the Mac Mini as pages/NAME/index.html and prints its URL:
+  https://pages.nathanvale.com/NAME/
+
+NAME defaults to the file name without .html, in lower case with spaces
+turned into hyphens. It may use a-z, 0-9 and hyphens only.
+
+The page must be one self-contained file (images embedded). Off the home
+network it opens only after Google sign-in as hi@nathanvale.com.
+
+Options:
+  --replace   overwrite a page that is already published under NAME
+  -h, --help  show this help
+EOF
+}
+
+fail() {
+  printf '%s:error:%s:%s\n' "$PROGRAM_NAME" "$1" "$2" >&2
+  exit "${3:-1}"
+}
+
+replace=false
+positional=()
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --replace) replace=true ;;
+    --) shift; positional+=("$@"); break ;;
+    -*) fail 'usage-invalid' "unknown option '$1'; see publish-page --help" 2 ;;
+    *) positional+=("$1") ;;
+  esac
+  shift
+done
+
+[[ "${#positional[@]}" -ge 1 && "${#positional[@]}" -le 2 ]] \
+  || fail 'usage-invalid' 'give FILE.html and an optional NAME; see publish-page --help' 2
+
+source_file="${positional[0]}"
+[[ -f "$source_file" ]] || fail 'file-missing' "no file at '$source_file'" 2
+case "$source_file" in
+  *.html | *.htm) ;;
+  *) fail 'file-not-html' "'$source_file' is not an .html file" 2 ;;
+esac
+
+if [[ "${#positional[@]}" -eq 2 ]]; then
+  page_name="${positional[1]}"
+else
+  page_name="$(basename "$source_file")"
+  page_name="${page_name%.*}"
+  page_name="$(printf '%s' "$page_name" | tr '[:upper:] _' '[:lower:]--')"
+fi
+
+[[ "$page_name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] \
+  || fail 'name-invalid' "page name '$page_name' must be a-z, 0-9 and hyphens (pass NAME to choose one)" 2
+
+page_dir="$PAGES_ROOT/$page_name"
+staging_file="$page_dir/.index.html.publishing"
+
+if [[ "$replace" == false ]] \
+  && ssh -o BatchMode=yes "$MINI_HOST" "test -e '$page_dir/index.html'"; then
+  fail 'page-exists' "a page is already published as '$page_name'; pass --replace to overwrite it" 3
+fi
+
+ssh -o BatchMode=yes "$MINI_HOST" "mkdir -p '$page_dir' && chmod 755 '$page_dir'" \
+  || fail 'mini-unreachable' "cannot reach '$MINI_HOST' over SSH; check Mini link or home Wi-Fi" 4
+scp -q -o BatchMode=yes "$source_file" "$MINI_HOST:$staging_file" \
+  || fail 'copy-failed' "could not copy '$source_file' to '$MINI_HOST'" 4
+ssh -o BatchMode=yes "$MINI_HOST" \
+  "chmod 644 '$staging_file' && mv -f '$staging_file' '$page_dir/index.html'" \
+  || fail 'copy-failed' "could not move the page into place on '$MINI_HOST'" 4
+
+printf '%s/%s/\n' "$BASE_URL" "$page_name"

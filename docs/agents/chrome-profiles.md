@@ -23,12 +23,15 @@ in that profile's folder.
    cd "$HOME/Library/Application Support/Google/Chrome" && grep -rlaF "<deviceId>" */"Local Extension Settings"/fcoeoabgfenejglbffodgkkbkcdhcgfn | cut -d/ -f1 | sort -u
    ```
 
-4. Call `select_browser` with the `deviceId` whose folder is named
+4. Join the two outputs: the folder step 3 prints (for example
+   `Profile 13`) is a key in step 2's list, and that row's name is the
+   profile. Call `select_browser` with the `deviceId` whose folder's name is
    `nathanvale.com` (personal) or `Monash` (work). Selecting it is read-only.
 
-The commands only read files. A `deviceId` that matches no folder, matches
-more than one, or makes zsh print `no matches found` falls through to the
-fallback.
+The commands only read files. Use the fallback when a `deviceId` matches no
+folder or more than one, when zsh prints `no matches found`, or when `grep`
+prints any error (an unreadable profile folder makes the search incomplete,
+even if it also prints one folder).
 
 ## Fallback
 
@@ -37,12 +40,16 @@ was cleared, or the connection is on another Mac):
 
 1. Select each connection in turn and open `https://myaccount.google.com` in
    a new tab.
-2. The connection showing a Google account on the `nathanvale.com` domain is
-   the personal profile. One that shows another account, or redirects to
-   Monash's sign-in page, is not.
+2. Pick a connection as personal only when exactly one connection shows a
+   Google account on the `nathanvale.com` domain and every other connection
+   shows another account or redirects to Monash's sign-in page.
 3. Close each tab you opened.
 
-Ask Nathan only when both checks fail, and say which one failed.
+The page shows a profile's default account, and a profile signed in to
+several Google accounts can show the personal one even when it is the Monash
+profile. Personal data must never go to the Monash profile, so when the
+fallback does not give exactly one personal connection, stop and ask Nathan,
+saying which check failed.
 
 ## Limits
 

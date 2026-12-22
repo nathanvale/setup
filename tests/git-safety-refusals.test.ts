@@ -103,6 +103,7 @@ describe("narrow mode", () => {
     ["git branch -f feat/x main"],
     ["git worktree remove wt"],
     ["git worktree add -f wt main"],
+    ["git worktree add remove -f main"],
     ["git stash drop"],
     ["rm -rf dist"],
     ["git reset --soft HEAD~1"],

@@ -537,7 +537,7 @@ function isForcedBranchDelete(args: string[]): boolean {
 }
 
 function isForcedWorktreeRemove(args: string[]): boolean {
-	return (args[0] === 'remove' || args[1] === 'remove') && hasForceFlag(args)
+	return args[0] === 'remove' && hasForceFlag(args)
 }
 
 function checkBranchSafety(args: string[]): SafetyFinding {

@@ -528,6 +528,18 @@ function checkRestoreSafety(args: string[]): SafetyFinding {
 	return null
 }
 
+function isForcedBranchDelete(args: string[]): boolean {
+	return (
+		hasShortFlag(args, 'D') ||
+		((hasLongFlag(args, '--delete') || hasShortFlag(args, 'd')) &&
+			hasForceFlag(args))
+	)
+}
+
+function isForcedWorktreeRemove(args: string[]): boolean {
+	return (args[0] === 'remove' || args[1] === 'remove') && hasForceFlag(args)
+}
+
 function checkBranchSafety(args: string[]): SafetyFinding {
 	if (hasShortFlag(args, 'D')) {
 		return {
@@ -535,10 +547,7 @@ function checkBranchSafety(args: string[]): SafetyFinding {
 			reason: 'git branch -D force-deletes a branch even if not merged.',
 		}
 	}
-	if (
-		(hasLongFlag(args, '--delete') || hasShortFlag(args, 'd')) &&
-		hasForceFlag(args)
-	) {
+	if (isForcedBranchDelete(args)) {
 		return {
 			blocked: true,
 			reason:
@@ -549,7 +558,7 @@ function checkBranchSafety(args: string[]): SafetyFinding {
 }
 
 function checkWorktreeSafety(args: string[]): SafetyFinding {
-	if ((args[0] === 'remove' || args[1] === 'remove') && hasForceFlag(args)) {
+	if (isForcedWorktreeRemove(args)) {
 		return {
 			blocked: true,
 			reason:
@@ -890,6 +899,8 @@ export type NarrowRuleId =
 	| 'whole-tree-discard'
 	| 'forced-switch'
 	| 'stage-everything'
+	| 'forced-worktree-remove'
+	| 'forced-branch-delete'
 	| PullRequestRefusalId
 
 interface NarrowRule {
@@ -979,6 +990,23 @@ const NARROW_RULES: readonly NarrowRule[] = [
 				hasShortFlag(args, 'A')),
 		reason: 'Stages every file, including ones you did not mean to commit.',
 		saferWay: 'Stage named paths: git add <path> <path>',
+	},
+	{
+		id: 'forced-worktree-remove',
+		matches: ({ subcommand, args }) =>
+			subcommand === 'worktree' && isForcedWorktreeRemove(args),
+		reason:
+			'Deletes the worktree folder with its uncommitted and untracked files, which git cannot restore.',
+		saferWay:
+			'Check it is clean with git -C <path> status --short, then remove it: git worktree remove <path>',
+	},
+	{
+		id: 'forced-branch-delete',
+		matches: ({ subcommand, args }) =>
+			subcommand === 'branch' && isForcedBranchDelete(args),
+		reason: 'Deletes the branch even when its commits are merged nowhere.',
+		saferWay:
+			'Delete it only once merged: git branch -d <branch> (after a squash merge, git fetch --no-prune first)',
 	},
 ]
 

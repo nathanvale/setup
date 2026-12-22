@@ -273,6 +273,22 @@ describe("narrow mode", () => {
     ["git add -- .", "stage-everything"],
     ["git -C /x add -A", "stage-everything"],
     ['git status && git add -A && git commit -m "x"', "stage-everything"],
+    ["git worktree remove wt --force", "forced-worktree-remove"],
+    ["git worktree remove -f wt", "forced-worktree-remove"],
+    ["git worktree remove -f -f wt", "forced-worktree-remove"],
+    ["git worktree remove -ff wt", "forced-worktree-remove"],
+    ["git -C /x worktree remove --force wt", "forced-worktree-remove"],
+    [
+      "cd repo && git worktree remove .worktrees/wt --force",
+      "forced-worktree-remove",
+    ],
+    ["git branch -D old", "forced-branch-delete"],
+    ["git branch -D -r origin/old", "forced-branch-delete"],
+    ["git branch --delete --force old", "forced-branch-delete"],
+    ["git branch -d --force old", "forced-branch-delete"],
+    ["git branch -df old", "forced-branch-delete"],
+    ["git branch --delete -f old", "forced-branch-delete"],
+    ["git -C /x branch -D old", "forced-branch-delete"],
   ])("refuses %s as %s", (command, ruleId) => {
     const verdict = checkNarrowCommand(command);
     expect(verdict.decision).toBe("refuse");
@@ -299,8 +315,11 @@ describe("narrow mode", () => {
     ["git push"],
     ["git push -u origin feat/x"],
     ["git push --no-force-with-lease origin feat/x"],
-    ["git branch -D old"],
+    ["git branch -d old"],
+    ["git branch --delete old"],
+    ["git branch -f feat/x main"],
     ["git worktree remove wt"],
+    ["git worktree add -f wt main"],
     ["git stash drop"],
     ["rm -rf dist"],
     ["git reset --soft HEAD~1"],
@@ -336,8 +355,26 @@ EOF
     expect(checkNarrowCommand(command).decision).toBe("allow");
   });
 
+  test("git worktree remove --force carries its reason and safer way", () => {
+    expect(checkNarrowCommand("git worktree remove wt --force")).toMatchObject({
+      decision: "refuse",
+      reason:
+        "Deletes the worktree folder with its uncommitted and untracked files, which git cannot restore.",
+      saferWay:
+        "Check it is clean with git -C <path> status --short, then remove it: git worktree remove <path>",
+    });
+  });
+
+  test("git branch -D carries its reason and safer way", () => {
+    expect(checkNarrowCommand("git branch -D old")).toMatchObject({
+      decision: "refuse",
+      reason: "Deletes the branch even when its commits are merged nowhere.",
+      saferWay:
+        "Delete it only once merged: git branch -d <branch> (after a squash merge, git fetch --no-prune first)",
+    });
+  });
+
   test.each([
-    ["git branch -D old", "force-deletes a branch"],
     ["git stash drop", "stash drop"],
     ["git checkout main -- src/a.ts", "overwrites files without backup"],
     ['python3 -c "print(1)"', "Inline interpreter execution"],

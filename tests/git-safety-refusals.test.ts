@@ -144,7 +144,7 @@ EOF
       reason:
         "Deletes the worktree folder with its uncommitted and untracked files, which git cannot restore.",
       saferWay:
-        "Check it is clean with git -C <path> status --short, then remove it: git worktree remove <path>",
+        "Check it is clean with git -C <path> status --short --ignored, then remove it: git worktree remove <path>",
     });
   });
 
@@ -153,7 +153,7 @@ EOF
       decision: "refuse",
       reason: "Deletes the branch even when its commits are merged nowhere.",
       saferWay:
-        "Delete it only once merged: git branch -d <branch> (after a squash merge, git fetch --no-prune first)",
+        "Delete it only once merged: git branch -d <branch> (after a squash merge, run it while origin/<branch> still exists, before any pruning fetch)",
     });
   });
 

@@ -1,6 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
-  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -36,11 +35,6 @@ const harnesses = [
   {
     harness: "codex",
     relDest: ".codex/AGENTS.md",
-    oldRelTarget: "code/dotfiles/config/agents/global.md",
-  },
-  {
-    harness: "gemini",
-    relDest: ".gemini/AGENTS.md",
     oldRelTarget: "code/dotfiles/config/agents/global.md",
   },
   {
@@ -119,7 +113,7 @@ function resolvePointerRoute(
 }
 
 describe("harness-cutover migration and instruction pointer resolution", () => {
-  test("plan is read-only, apply converts all four dotfiles pointer links into real files resolving to setup global.md with marker, and revert restores exact link targets byte for byte", () => {
+  test("plan is read-only, apply converts the three whole-file dotfiles pointer links into real files resolving to setup global.md with marker, and revert restores exact link targets byte for byte", () => {
     const root = testFolder("harness-cutover-roundtrip-");
     try {
       const { home, stateHome, env } = makeFixture(root);
@@ -287,6 +281,11 @@ describe("harness-cutover migration and instruction pointer resolution", () => {
       symlinkSync(claudeTarget, claudeDest);
       symlinkSync(codexTarget, codexDest);
       symlinkSync(piTarget, piDest);
+      const geminiDest = join(home, ".gemini", "GEMINI.md");
+      const geminiText =
+        "<!-- context7 -->\nUse Context7.\n<!-- context7 -->\n";
+      mkdirSync(dirname(geminiDest), { recursive: true });
+      writeFileSync(geminiDest, geminiText);
 
       const applied = runSetupCli(
         ["migration", "apply", "harness-cutover", "--json"],
@@ -296,7 +295,7 @@ describe("harness-cutover migration and instruction pointer resolution", () => {
       expect(lstatSync(claudeDest).isFile()).toBe(true);
       expect(lstatSync(codexDest).isFile()).toBe(true);
       expect(lstatSync(piDest).isFile()).toBe(true);
-      expect(existsSync(join(home, ".gemini", "AGENTS.md"))).toBe(false);
+      expect(readFileSync(geminiDest, "utf8")).toBe(geminiText);
 
       const reverted = runSetupCli(
         ["migration", "revert", "harness-cutover", "--json"],
@@ -306,7 +305,7 @@ describe("harness-cutover migration and instruction pointer resolution", () => {
       expect(readlinkSync(claudeDest)).toBe(claudeTarget);
       expect(readlinkSync(codexDest)).toBe(codexTarget);
       expect(readlinkSync(piDest)).toBe(piTarget);
-      expect(existsSync(join(home, ".gemini", "AGENTS.md"))).toBe(false);
+      expect(readFileSync(geminiDest, "utf8")).toBe(geminiText);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

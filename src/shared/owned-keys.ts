@@ -389,6 +389,38 @@ export function allOwnedKeysInPlace(
   );
 }
 
+type OwnedKeysMerge =
+  | { readonly kind: "invalid"; readonly reason: string }
+  | {
+      readonly kind: "merged";
+      readonly text: string;
+      readonly missing: boolean;
+      readonly mutated: boolean;
+      readonly structureIssue: string | null;
+    };
+
+export function mergeOwnedKeys(
+  spec: OwnedKeyFileSpec,
+  sourcePath: string,
+): OwnedKeysMerge {
+  const read = readSettingsJsonObject(sourcePath);
+  if (read.kind === "invalid") return { kind: "invalid", reason: read.reason };
+  const missing = read.kind === "missing";
+  const doc: object = missing ? {} : structuredClone(read.doc);
+  if (!isPlainObject(doc)) {
+    return { kind: "invalid", reason: "Target JSON root must be an object." };
+  }
+  const structureIssue = validateDocStructureForSpec(doc, spec);
+  const mutated = mergeSpecIntoDoc(doc, spec);
+  return {
+    kind: "merged",
+    text: `${JSON.stringify(doc, null, 2)}\n`,
+    missing,
+    mutated,
+    structureIssue,
+  };
+}
+
 export async function applyOwnedKeysFile(
   spec: OwnedKeyFileSpec,
   options: {
@@ -406,17 +438,12 @@ export async function applyOwnedKeysFile(
       `Refused to write harness settings through link: ${linkedPath}`,
     );
   }
-  const read = readSettingsJsonObject(sourcePath);
-  if (read.kind === "invalid") {
-    throw new Error(read.reason);
+  const merged = mergeOwnedKeys(spec, sourcePath);
+  if (merged.kind === "invalid") {
+    throw new Error(merged.reason);
   }
-  const missingTarget = read.kind === "missing";
-  const doc: object = missingTarget ? {} : structuredClone(read.doc);
-  if (!isPlainObject(doc)) {
-    throw new Error("Target JSON root must be an object.");
-  }
-  const mutated = mergeSpecIntoDoc(doc, spec);
-  const changed = missingTarget || sourcePath !== destination || mutated;
+  const missingTarget = merged.missing;
+  const changed = missingTarget || sourcePath !== destination || merged.mutated;
   if (!changed) {
     return {
       harness: spec.harness,
@@ -426,7 +453,7 @@ export async function applyOwnedKeysFile(
       changed: false,
     };
   }
-  await writeAtomicFile(destination, `${JSON.stringify(doc, null, 2)}\n`);
+  await writeAtomicFile(destination, merged.text);
   return {
     harness: spec.harness,
     destination: spec.file,

@@ -180,7 +180,7 @@ export function prepareHarnessCutover(
 
   const profile = resolveProfile(undefined, options.platform);
   const targets = collectPointerTargets(
-    pointersForProfile(profile),
+    pointersForProfile(profile).filter((entry) => entry.placement === "file"),
     options.home,
     options.repoRoot,
   );

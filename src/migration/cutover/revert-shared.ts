@@ -147,10 +147,24 @@ export function validateCutoverRevertLedger(params: {
   return { ok: true, handle, rows };
 }
 
+type CutoverRowRevert = (
+  row: LedgerRow,
+  rowIndex: number,
+  handle: LedgerHandle,
+) => void;
+
+function restoreRowSymlink(row: LedgerRow): void {
+  const origTarget = row.before.linkTarget;
+  if (origTarget !== null) {
+    restoreSymlinkAtomically(row.destination, origTarget);
+  }
+}
+
 function executeCutoverRowsRevert(params: {
   readonly handle: LedgerHandle;
   readonly rows: readonly LedgerRow[];
   readonly summary: Readonly<Record<string, unknown>>;
+  readonly revertRow: CutoverRowRevert;
   readonly onProgress?: RevertProgressHook;
 }): { readonly rowsUndone: number } {
   const rows: LedgerRow[] = [...params.rows];
@@ -174,10 +188,7 @@ function executeCutoverRowsRevert(params: {
       rows[index] = { ...row, state: "reverting" };
       writeLedgerRows(params.handle, rows);
     }
-    const origTarget = row.before.linkTarget;
-    if (origTarget !== null) {
-      restoreSymlinkAtomically(row.destination, origTarget);
-    }
+    params.revertRow(row, index, params.handle);
     rows[index] = { ...row, state: "reverted" };
     writeLedgerRows(params.handle, rows);
     rowsUndone += 1;
@@ -209,6 +220,7 @@ export async function runCutoverRevertTransaction(params: {
   readonly state: SetupStateAddon;
   readonly stateCapability: StateCapability<"migration.step">;
   readonly validate: () => ValidatedCutoverRevert | RevertValidationFailure;
+  readonly revertRow?: CutoverRowRevert;
   readonly onBeforeTransaction?: BeforeTransactionHook;
   readonly onRevertProgress?: RevertProgressHook;
 }) {
@@ -239,6 +251,7 @@ export async function runCutoverRevertTransaction(params: {
         handle: validatedInside.handle,
         rows: validatedInside.rows,
         summary: params.summary,
+        revertRow: params.revertRow ?? restoreRowSymlink,
         ...(params.onRevertProgress === undefined
           ? {}
           : { onProgress: params.onRevertProgress }),

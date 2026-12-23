@@ -4,6 +4,7 @@ import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
 import { prepareLayerCutover } from "../cutover/plan.ts";
 import { isUnchangedRow } from "../cutover/plan-shared.ts";
+import { prepareGeminiCutover } from "../gemini/plan.ts";
 import { prepareHarnessCutover } from "../harness/plan.ts";
 import {
   configSplitGateStations,
@@ -24,6 +25,30 @@ type MigrationPlanCommandOptions = {
   readonly platform: string;
   readonly validatePath: PathValidator;
 };
+
+function prepareFileStep(
+  step: "gemini-cutover" | "harness-cutover",
+  options: MigrationPlanCommandOptions,
+) {
+  if (step === "gemini-cutover") {
+    const prepared = prepareGeminiCutover(options);
+    if (!prepared.ok) return prepared;
+    return {
+      ok: true as const,
+      summary: `${String(prepared.counts.write)} write, ${String(prepared.counts.unchanged)} unchanged`,
+      counts: prepared.counts,
+      rows: prepared.rows,
+    };
+  }
+  const prepared = prepareHarnessCutover(options);
+  if (!prepared.ok) return prepared;
+  return {
+    ok: true as const,
+    summary: `${String(prepared.counts.convert)} convert, ${String(prepared.counts.unchanged)} unchanged`,
+    counts: prepared.counts,
+    rows: prepared.rows,
+  };
+}
 
 export function createMigrationPlanCommand(
   options: MigrationPlanCommandOptions,
@@ -70,13 +95,8 @@ export function createMigrationPlanCommand(
         );
       }
 
-      if (input.step === "harness-cutover") {
-        const prepared = prepareHarnessCutover({
-          home: options.home,
-          stateRoot: options.stateRoot,
-          repoRoot: options.repoRoot,
-          platform: options.platform,
-        });
+      if (input.step === "gemini-cutover" || input.step === "harness-cutover") {
+        const prepared = prepareFileStep(input.step, options);
         if (!prepared.ok) {
           return context.result(
             {
@@ -85,10 +105,7 @@ export function createMigrationPlanCommand(
             },
             {
               message: prepared.message,
-              data: {
-                step: input.step,
-                detail: prepared.detail,
-              },
+              data: { step: input.step, detail: prepared.detail },
               effects: migrationNothingChanged,
             },
           );
@@ -99,7 +116,7 @@ export function createMigrationPlanCommand(
             causeCode: "SUCCESS_UNCHANGED" satisfies keyof typeof commonCauses,
           },
           {
-            message: `Planned ${input.step}: ${String(prepared.counts.convert)} convert, ${String(prepared.counts.unchanged)} unchanged.`,
+            message: `Planned ${input.step}: ${prepared.summary}.`,
             data: {
               step: input.step,
               counts: prepared.counts,

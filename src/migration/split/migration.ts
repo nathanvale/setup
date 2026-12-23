@@ -5,6 +5,8 @@ import { causes } from "../../shared/causes.ts";
 import type { PathValidator } from "../../shared/programs.ts";
 import { runLayerCutoverApply } from "../cutover/apply.ts";
 import { runLayerCutoverRevert } from "../cutover/revert.ts";
+import { runGeminiCutoverApply } from "../gemini/apply.ts";
+import { runGeminiCutoverRevert } from "../gemini/revert.ts";
 import { runHarnessCutoverApply } from "../harness/apply.ts";
 import { runHarnessCutoverRevert } from "../harness/revert.ts";
 import { type BeforeTransactionHook, runMigrationApply } from "./apply.ts";
@@ -215,6 +217,20 @@ export function createMigrationCommand(options: MigrationCommandOptions) {
             data: { step: input.step, detail: checkedGroup.detail },
             effects: migrationNothingChanged,
           },
+        );
+      }
+
+      if (input.step === "gemini-cutover") {
+        const outcome =
+          input.action === "apply"
+            ? await runGeminiCutoverApply(options, context.state)
+            : await runGeminiCutoverRevert(options, context.state);
+        return context.result(
+          {
+            commandIdentity: "setup.migration",
+            causeCode: outcome.causeCode,
+          },
+          outcome.facts,
         );
       }
 

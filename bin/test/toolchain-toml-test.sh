@@ -59,4 +59,22 @@ for ((layout = 1; layout <= array_layout_cases; layout++)); do
   array_layout_matches=$((array_layout_matches + 1))
 done
 assert_equals "$array_layout_cases" "$array_layout_matches" 'every generated multi-line array layout reads as the same records as its one-line form'
+toml_reads() {
+  printf '%b' "$2" >"$TEST_ROOT/$1.toml"
+  toml_records "$TEST_ROOT/$1.toml" | tr '\t' '|'
+}
+assert_toml_refusal() {
+  assert_equals "$3" "$(toml_reads "$1" "$2")" "$1 is refused as [$3] (rerun: bash bin/test/toolchain-toml-test.sh)"
+}
+assert_toml_refusal 'duplicate key after a multi-line array' '[[tools.a]]\nx = [\n"a",\n]\nx = "b"\n' 'error|5|duplicate key'
+assert_toml_refusal 'duplicate multi-line array key' '[[tools.a]]\nx = [\n"a",\n]\nx = [\n"b",\n]\n' 'error|5|duplicate key'
+assert_toml_refusal 'bare scalars on separate lines with no separator' 'x = [\n1\n2\n]\n' 'error|1|invalid array separator'
+assert_toml_refusal 'table header inside an open array' 'x = [\n"a",\n[tools.b]\n]\n' 'error|1|nested array or inline table unsupported'
+assert_toml_refusal 'array table header inside an open array' 'x = [\n"a",\n[[tools.b]]\n]\n' 'error|1|nested array or inline table unsupported'
+assert_toml_refusal 'key line inside an open array' 'x = [\n"a",\nb = "c"\n]\n' 'error|1|invalid array element'
+assert_toml_refusal 'multi-line basic string inside an array' 'x = [\n"""a\nb""",\n]\n' 'error|1|unterminated string'
+assert_toml_refusal 'multi-line literal string inside an array' "x = [\n'''a\nb''',\n]\n" 'error|1|unterminated string'
+crlf_records="$(toml_reads 'crlf-spread' 'x = [\r\n"a",\r\n  2,\r\n]\r\n')"
+assert_equals 'key||x|array|2' "$(head -n 1 <<<"$crlf_records")" 'a CRLF multi-line array reads its two items'
+assert_equals "$(toml_reads 'lf-one-line' 'x = ["a", 2]\n')" "$crlf_records" 'a CRLF multi-line array reads as the same records as its LF one-line form'
 printf '1..%d\n' "$assertion_count"

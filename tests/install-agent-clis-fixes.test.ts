@@ -420,7 +420,7 @@ describe("agent CLIs check drift, atomic clones, named clone failures, and prefl
           root,
           "fake-mise-installs",
           "aqua-anthropics-claude-code",
-          "2.1.332",
+          "2.1.354",
           "claude",
         ),
       );

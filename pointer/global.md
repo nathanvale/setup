@@ -105,6 +105,10 @@
 - Connector or integration needing browser consent: read
   `$HOME/code/setup/docs/agents/browser-authorization.md` first, then run
   the login yourself and follow its handoff flow.
+- "Remind me", a calendar request, planning Nathan's day or week, or a scan or
+  personal file he says he has saved, in any session: read
+  `$HOME/code/my-wiki/.agents/skills/wiki-assistant/SKILL.md` and act on it
+  there and then. On a Monash model, ask him to use a personal session instead.
 - Personal bill, payment notice, billing renewal, billing account, or
   bill-payment portal: read
   `$HOME/code/setup/docs/agents/personal-bills.md` before advising or acting.

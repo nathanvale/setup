@@ -172,8 +172,8 @@
 - Wayfinder maps and tickets: track them as GitHub issues on the owning
   repository, like specs and tickets, following that repository's
   `docs/agents/issue-tracker.md#wayfinding-operations` so Linear syncs them in.
-- Cross-ecosystem agent planning: read the configured vault's
-  `projects/mac-mini-development-migration/research/linear-project-planning.md`
+- Cross-ecosystem agent planning: read
+  `$HOME/code/my-second-brain-playground/projects/mac-mini-development-migration/research/linear-project-planning.md`
   for the live Linear map, subsystem questions, and cutover ledger.
 - Give capable agents maps, invariants, owner paths, inspectable state, and the
   next safe action.

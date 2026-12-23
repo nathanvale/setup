@@ -11,6 +11,7 @@ desktop	required	cask	lm-studio	LM Studio	app	/Applications/LM Studio.app	applic
 desktop	warn	cask	visual-studio-code	VS Code	app	/Applications/Visual Studio Code.app	applications	omit
 desktop	warn	cask	slack	Slack	app	/Applications/Slack.app	applications	omit
 desktop	warn	cask	discord	Discord	app	/Applications/Discord.app	applications	omit
+desktop	warn	cask	libreoffice	LibreOffice	app	/Applications/LibreOffice.app	applications	omit
 server	warn	cask	orbstack	OrbStack	app	/Applications/OrbStack.app	applications	omit
 server	warn	brew	ollama	Ollama	command	ollama	applications	omit
 server	required	preexisting	-	LM Studio CLI (preexisting server prerequisite)	home-executable	.lmstudio/bin/lms	server	omit

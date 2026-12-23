@@ -99,9 +99,11 @@
   `$HOME/code/my-wiki/wiki/systems/work-placement.md` before choosing its owner.
 - New Bun or TypeScript repository: after choosing its owner, use
   `$HOME/code/bun-typescript-template/README.md` for bootstrap.
-- All personal, project and engineering work: enter through
-  `$HOME/.config/context/vault.md` before execution. Follow the selected vault's
-  Repository Instructions and workflow owners.
+- Personal life (people, places, trips, home, health, money, purchases,
+  calendar, reminders): read `$HOME/code/my-wiki/AGENTS.md` first and follow it.
+- Project and engineering work: enter through `$HOME/.config/context/vault.md`
+  before execution. Follow the selected vault's Repository Instructions and
+  workflow owners.
 - Connector or integration needing browser consent: read
   `$HOME/code/setup/docs/agents/browser-authorization.md` first, then run
   the login yourself and follow its handoff flow.

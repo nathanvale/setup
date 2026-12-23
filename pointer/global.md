@@ -99,11 +99,9 @@
   `$HOME/code/my-wiki/wiki/systems/work-placement.md` before choosing its owner.
 - New Bun or TypeScript repository: after choosing its owner, use
   `$HOME/code/bun-typescript-template/README.md` for bootstrap.
-- Personal life (people, places, trips, home, health, money, purchases,
-  calendar, reminders): read `$HOME/code/my-wiki/AGENTS.md` first and follow it.
-- Project and engineering work: enter through `$HOME/.config/context/vault.md`
-  before execution. Follow the selected vault's Repository Instructions and
-  workflow owners.
+- All personal, project and engineering work: enter through
+  `$HOME/.config/context/vault.md` before execution. Follow the selected vault's
+  Repository Instructions and workflow owners.
 - Connector or integration needing browser consent: read
   `$HOME/code/setup/docs/agents/browser-authorization.md` first, then run
   the login yourself and follow its handoff flow.
@@ -174,8 +172,8 @@
 - Wayfinder maps and tickets: track them as GitHub issues on the owning
   repository, like specs and tickets, following that repository's
   `docs/agents/issue-tracker.md#wayfinding-operations` so Linear syncs them in.
-- Cross-ecosystem agent planning: read the configured vault's
-  `projects/mac-mini-development-migration/research/linear-project-planning.md`
+- Cross-ecosystem agent planning: read
+  `$HOME/code/my-second-brain-playground/projects/mac-mini-development-migration/research/linear-project-planning.md`
   for the live Linear map, subsystem questions, and cutover ledger.
 - Give capable agents maps, invariants, owner paths, inspectable state, and the
   next safe action.

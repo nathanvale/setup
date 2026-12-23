@@ -40,11 +40,10 @@
 2. Extract exact entity names and stable aliases or relationships, including
    the people, organization, property, owners corporation, manager, billing
    account label, and portal when relevant.
-3. Search my-wiki first with the extracted terms, following
-   `$HOME/code/my-wiki/AGENTS.md`. When it has no answer, search the vault
-   resolved through `$HOME/.config/context/vault.md`, read-only, including
-   Area, System, and Organization notes. Verify every indexed result against
-   the live file and read only the strong matches needed for the bill.
+3. Resolve the canonical vault through `$HOME/.config/context/vault.md`. Search
+   the configured vault using the extracted terms, including Area, System, and
+   Organization notes. Verify every indexed result against the live vault file
+   and read only the strong matches needed for the bill.
 4. Use durable context for relationships, responsibilities, history, and prior
    decisions. Use the live evidence as current truth for mutable amounts, due
    dates, payment status, terms, and portal state. Surface conflicts instead of

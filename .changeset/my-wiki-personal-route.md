@@ -2,4 +2,4 @@
 "setup": patch
 ---
 
-Route personal-life work to `~/code/my-wiki/AGENTS.md` in `pointer/global.md`, keep project and engineering work on the vault in `~/.config/context/vault.md`, and have `docs/agents/personal-bills.md` search my-wiki before the vault.
+Name the Linear planning ledger in `pointer/global.md` by its path in the old vault (`~/code/my-second-brain-playground`), so it still resolves once `~/.config/context/vault.md` names `~/code/my-wiki` as the vault root.

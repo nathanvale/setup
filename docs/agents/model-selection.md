@@ -22,7 +22,7 @@ in its owning plugin, reached through the installed skill.
 Run the shared preflight on the execution host before selecting a route:
 
 ```sh
-model-selection-preflight --agent claude --model claude-opus-5-5 --effort high --json
+model-selection-preflight --agent claude --model claude-opus-5-6 --effort high --json
 ```
 
 The source is `bin/model-selection-preflight` in setup. Default provider

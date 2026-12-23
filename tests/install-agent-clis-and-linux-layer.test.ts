@@ -31,7 +31,7 @@ const repoRoot = join(import.meta.dir, "..");
 const expectedGitSafetyCommand =
   'CLAUDE_GIT_SAFETY_MODE=narrow MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/git-safety/git-safety.ts"';
 const expectedPinnedAgentCliSpecs = [
-  "aqua:anthropics/claude-code@2.1.332",
+  "aqua:anthropics/claude-code@2.1.354",
   "aqua:openai/codex@0.172.0",
   "aqua:google-antigravity/antigravity-cli@1.5.17",
 ] as const;
@@ -414,7 +414,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
         expect(installed.exitCode).toBe(0);
 
         for (const [binName, slug, ver] of [
-          ["claude", "aqua-anthropics-claude-code", "2.1.332"],
+          ["claude", "aqua-anthropics-claude-code", "2.1.354"],
           ["codex", "aqua-openai-codex", "0.172.0"],
           ["agy", "aqua-google-antigravity-antigravity-cli", "1.5.17"],
         ] as const) {

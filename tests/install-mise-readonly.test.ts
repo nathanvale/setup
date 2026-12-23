@@ -65,8 +65,8 @@ case "$*" in
     exit 0
     ;;
   *--json*)
-    if [ -d "$installs_root/aqua-anthropics-claude-code/2.1.332" ]; then
-      printf '{"aqua:anthropics/claude-code":[{"version":"2.1.332","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
+    if [ -d "$installs_root/aqua-anthropics-claude-code/2.1.354" ]; then
+      printf '{"aqua:anthropics/claude-code":[{"version":"2.1.354","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
     else
       printf '{}\\n'
     fi
@@ -452,8 +452,8 @@ describe("setup check keeps mise read-only", () => {
                   agentClis: [
                     {
                       tool: "aqua:anthropics/claude-code",
-                      expectedVersion: "2.1.332",
-                      installedVersion: "2.1.332",
+                      expectedVersion: "2.1.354",
+                      installedVersion: "2.1.354",
                       status: "in-place",
                     },
                     {

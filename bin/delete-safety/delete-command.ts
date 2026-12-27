@@ -5,19 +5,36 @@ import {
 	normalizeExecutableName,
 	splitShellSegments,
 	splitShellWords,
+	tokenizeShell,
 } from '../git-safety/shell-tokenizer'
+import {
+	collectPositionalTargets,
+	DELETE_EXECUTABLES,
+	DELETE_KEYWORD_PATTERN,
+	extractCdTarget,
+	extractWrapperChdirTarget,
+	planFindDelete,
+	resolveDeleteMode,
+	resolveFindDeleteMode,
+	stripRedirectionTokens,
+} from './delete-command-parse'
 import {
 	type DeleteCheckVerdict,
 	evaluateTargetWord,
+	resolveKnownDirectoryLexicalPath,
 	resolveKnownDirectoryPath,
+	resolveMktempDirectoryChange,
+	TEMP_ROOT_REPAIR_LINE,
+	type WorkingFolder,
 } from './delete-target'
+import type { DeleteTargetMode } from './delete-target-policy'
 import { type MktempDirSpec, parseMktempDirSpec } from './session-ledger-record'
 import type { LedgerEntry } from './session-ledger'
 import { collectTempRoots } from './temp-root'
 
 interface AnalysisContext {
 	readonly host: string
-	readonly cwd: string | null
+	readonly workingFolder: WorkingFolder
 	readonly env: Readonly<Record<string, string | undefined>>
 	readonly tempRoots: readonly string[]
 	readonly recordedEntries: readonly LedgerEntry[]
@@ -26,8 +43,9 @@ interface AnalysisContext {
 }
 
 const MAX_DEPTH = 4
-const DELETE_EXECUTABLES = new Set(['rm', 'rmdir', 'trash'])
-const FIND_EXEC_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir'])
+const IN_SHELL_WRAPPERS = new Set(['command', 'builtin'])
+const LEADING_CONTROL_FLOW_KEYWORD =
+	/^(?:if|then|elif|else|fi|while|until|do|done|esac|!)(?=\s|$)/
 const ASSIGNMENT_DECLARATION_HEADS = new Set([
 	'export',
 	'local',
@@ -58,31 +76,40 @@ const SSH_OPTIONS_WITH_VALUE = new Set([
 	'-W',
 	'-w',
 ])
-const DELETE_KEYWORD_PATTERN = /\b(?:rm|rmdir|trash|find|xargs|ssh)\b/
-
-function extractCdTarget(args: readonly string[]): string | null {
-	let afterDoubleDash = false
-	for (const arg of args) {
-		if (!afterDoubleDash && arg === '--') {
-			afterDoubleDash = true
-			continue
-		}
-		if (!afterDoubleDash && arg.startsWith('-') && arg !== '-') continue
-		return arg
-	}
-	return null
-}
+const UNKNOWN_WORKING_FOLDER: WorkingFolder = { kind: 'unknown' }
 
 function resolveDirectoryChangeCwd(
 	exe: 'cd' | 'pushd',
 	args: readonly string[],
 	ctx: AnalysisContext,
-): string | null {
-	const targetArg = extractCdTarget(args)
-	if (targetArg === null) {
-		return exe === 'cd' ? resolveKnownDirectoryPath('~', ctx) : null
-	}
-	return resolveKnownDirectoryPath(targetArg, ctx)
+): WorkingFolder {
+	const cleanedArgs = stripRedirectionTokens(args)
+	const targetArg = extractCdTarget(cleanedArgs) ?? (exe === 'cd' ? '~' : null)
+	if (targetArg === null) return UNKNOWN_WORKING_FOLDER
+	const mktempFolder = resolveMktempDirectoryChange(
+		targetArg,
+		ctx.host,
+		ctx.workingFolder,
+		ctx.mktempVars,
+	)
+	if (mktempFolder !== null) return mktempFolder
+	const currentCwd =
+		ctx.workingFolder.kind === 'known' ? ctx.workingFolder.cwd : null
+	const currentLexicalCwd =
+		ctx.workingFolder.kind === 'known' ? ctx.workingFolder.lexicalCwd : null
+	const cwd = resolveKnownDirectoryPath(targetArg, {
+		host: ctx.host,
+		cwd: currentCwd,
+		env: ctx.env,
+	})
+	if (cwd === null) return UNKNOWN_WORKING_FOLDER
+	const lexicalCwd = resolveKnownDirectoryLexicalPath(targetArg, {
+		host: ctx.host,
+		cwd: currentCwd,
+		lexicalCwd: currentLexicalCwd,
+		env: ctx.env,
+	})
+	return { kind: 'known', cwd, lexicalCwd }
 }
 
 export function parseSshInvocation(
@@ -105,7 +132,9 @@ export function parseSshInvocation(
 	}
 	const host = words[i]
 	if (!host) return null
-	const remoteParts = words.slice(i + 1)
+	const rawRemoteParts = words.slice(i + 1)
+	const remoteParts =
+		rawRemoteParts[0] === '--' ? rawRemoteParts.slice(1) : rawRemoteParts
 	if (remoteParts.length === 0) return null
 	return { host, remoteCommand: remoteParts.join(' ') }
 }
@@ -188,82 +217,13 @@ function updateMktempVars(segment: string, ctx: AnalysisContext): void {
 	ctx.mktempVars.delete(assignment.name)
 }
 
-function collectPositionalTargets(args: readonly string[]): readonly string[] {
-	const targets: string[] = []
-	let afterDoubleDash = false
-	for (const arg of args) {
-		if (!afterDoubleDash && arg === '--') {
-			afterDoubleDash = true
-			continue
-		}
-		if (!afterDoubleDash && arg.startsWith('-')) continue
-		targets.push(arg)
-	}
-	return targets
-}
-
-function collectFindExecActionArgs(
-	args: readonly string[],
-	startIndex: number,
-): { readonly actionArgs: readonly string[]; readonly nextIndex: number } {
-	const actionArgs: string[] = []
-	let index = startIndex
-	while (index < args.length) {
-		const token = args[index] ?? ''
-		if (token === ';' || token === '+') break
-		actionArgs.push(token)
-		index++
-	}
-	return { actionArgs, nextIndex: index }
-}
-
-function findDeleteTargets(args: readonly string[]): readonly string[] | null {
-	let isDeleting = false
-	const actionTargets: string[] = []
-	for (let i = 0; i < args.length; i++) {
-		const arg = args[i] ?? ''
-		if (arg === '-delete') {
-			isDeleting = true
-			continue
-		}
-		if (FIND_EXEC_FLAGS.has(arg)) {
-			const execTarget = normalizeExecutableName(args[i + 1] ?? null)
-			const { actionArgs, nextIndex } = collectFindExecActionArgs(args, i + 2)
-			if (execTarget !== null && DELETE_EXECUTABLES.has(execTarget)) {
-				isDeleting = true
-				for (const target of collectPositionalTargets(actionArgs)) {
-					if (target !== '{}') {
-						actionTargets.push(target)
-					}
-				}
-			}
-			i = nextIndex
-		}
-	}
-	if (!isDeleting) return null
-	const searchRoots: string[] = []
-	for (const arg of args) {
-		if (
-			arg.startsWith('-') ||
-			arg === '!' ||
-			arg === '(' ||
-			arg === ')' ||
-			arg === ','
-		) {
-			break
-		}
-		searchRoots.push(arg)
-	}
-	const roots = searchRoots.length > 0 ? searchRoots : ['.']
-	return [...roots, ...actionTargets]
-}
-
 function checkTargets(
 	targets: readonly string[],
 	ctx: AnalysisContext,
+	deleteMode: DeleteTargetMode = 'recursive-or-directory',
 ): DeleteCheckVerdict {
 	for (const target of targets) {
-		const verdict = evaluateTargetWord(target, ctx)
+		const verdict = evaluateTargetWord(target, { ...ctx, deleteMode })
 		if (verdict.decision === 'refuse') return verdict
 	}
 	return { decision: 'allow' }
@@ -272,120 +232,220 @@ function checkTargets(
 function checkSegment(
 	segment: string,
 	ctx: AnalysisContext,
-): { readonly verdict: DeleteCheckVerdict; readonly nextCwd: string | null } {
+): {
+	readonly verdict: DeleteCheckVerdict
+	readonly nextFolder: WorkingFolder
+} {
 	updateMktempVars(segment, ctx)
 	const { words, cmdIndex, head } = getCommandWords(segment)
-	let nextCwd = ctx.cwd
+	let nextFolder: WorkingFolder = ctx.workingFolder
+	let exe: string | null = null
+	let args: readonly string[] = []
 
 	if (cmdIndex >= 0 && head) {
-		const exe = normalizeExecutableName(head)
-		const args = words.slice(cmdIndex + 1)
+		exe = normalizeExecutableName(head)
+		args = words.slice(cmdIndex + 1)
 
 		if (exe === 'cd' || exe === 'pushd') {
-			nextCwd = resolveDirectoryChangeCwd(exe, args, ctx)
+			nextFolder = resolveDirectoryChangeCwd(exe, args, ctx)
 		} else if (exe === 'popd') {
-			nextCwd = null
+			nextFolder = UNKNOWN_WORKING_FOLDER
 		} else if (exe !== null && DELETE_EXECUTABLES.has(exe)) {
-			const verdict = checkTargets(collectPositionalTargets(args), ctx)
-			if (verdict.decision === 'refuse') return { verdict, nextCwd }
+			const cleanedArgs = stripRedirectionTokens(args)
+			const deleteMode = resolveDeleteMode(exe, cleanedArgs)
+			const verdict = checkTargets(
+				collectPositionalTargets(cleanedArgs),
+				ctx,
+				deleteMode,
+			)
+			if (verdict.decision === 'refuse') return { verdict, nextFolder }
 		} else if (exe === 'find') {
-			const findTargets = findDeleteTargets(args)
-			if (findTargets !== null) {
-				const verdict = checkTargets(findTargets, ctx)
-				if (verdict.decision === 'refuse') return { verdict, nextCwd }
+			const plan = planFindDelete(args)
+			for (const script of plan.inlineScripts) {
+				const scriptResult = checkCommandState(script, {
+					...ctx,
+					depth: ctx.depth + 1,
+				})
+				if (scriptResult.verdict.decision === 'refuse') {
+					return { verdict: scriptResult.verdict, nextFolder }
+				}
+			}
+			if (plan.targets.length > 0) {
+				const verdict = checkTargets(
+					plan.targets,
+					ctx,
+					resolveFindDeleteMode(args),
+				)
+				if (verdict.decision === 'refuse') return { verdict, nextFolder }
 			}
 		} else if (exe === 'ssh') {
 			const ssh = parseSshInvocation(words, cmdIndex)
 			if (ssh) {
-				const remoteVerdict = checkCommandWithContext(ssh.remoteCommand, {
+				const remoteResult = checkCommandState(ssh.remoteCommand, {
 					...ctx,
 					host: ssh.host,
-					cwd: null,
+					workingFolder: UNKNOWN_WORKING_FOLDER,
 					depth: ctx.depth + 1,
 				})
-				if (remoteVerdict.decision === 'refuse') {
-					return { verdict: remoteVerdict, nextCwd }
+				if (remoteResult.verdict.decision === 'refuse') {
+					return { verdict: remoteResult.verdict, nextFolder }
 				}
 			}
 		} else if (exe === 'xargs') {
-			const wrapped = extractWrappedShellCommand(segment)
-			if (wrapped) {
-				const wrappedWords = getCommandWords(wrapped)
+			let currentWrapped = extractWrappedShellCommand(segment)
+			for (
+				let stepCount = 0;
+				currentWrapped && stepCount <= MAX_DEPTH;
+				stepCount++
+			) {
+				const wrappedWords = getCommandWords(currentWrapped)
 				const wrappedExe = normalizeExecutableName(wrappedWords.head)
 				if (wrappedExe !== null && DELETE_EXECUTABLES.has(wrappedExe)) {
-					const explicitTargets = collectPositionalTargets(
+					const wrappedArgs = stripRedirectionTokens(
 						wrappedWords.words.slice(wrappedWords.cmdIndex + 1),
 					)
-					const explicitVerdict = checkTargets(explicitTargets, ctx)
+					const deleteMode = resolveDeleteMode(wrappedExe, wrappedArgs)
+					const explicitTargets = collectPositionalTargets(wrappedArgs)
+					const explicitVerdict = checkTargets(explicitTargets, ctx, deleteMode)
 					if (explicitVerdict.decision === 'refuse') {
-						return { verdict: explicitVerdict, nextCwd }
+						return { verdict: explicitVerdict, nextFolder }
 					}
 					return {
 						verdict: {
 							decision: 'refuse',
 							cause: `Refused delete via xargs ${wrappedExe}: targets from stdin are unknown and could resolve inside a temp root.`,
+							repair: TEMP_ROOT_REPAIR_LINE,
 						},
-						nextCwd,
+						nextFolder,
 					}
 				}
+				currentWrapped = extractWrappedShellCommand(currentWrapped)
 			}
 		}
 	}
 
 	const wrapped = extractWrappedShellCommand(segment)
 	if (wrapped) {
-		const wrappedVerdict = checkCommandWithContext(wrapped, {
+		let wrappedFolder = nextFolder
+		if (exe === 'env' || exe === 'sudo') {
+			const chdirTarget = extractWrapperChdirTarget(exe, args)
+			if (chdirTarget !== null) {
+				wrappedFolder = resolveDirectoryChangeCwd('cd', [chdirTarget], ctx)
+			}
+		}
+		const wrappedResult = checkCommandState(wrapped, {
 			...ctx,
-			cwd: nextCwd,
+			workingFolder: wrappedFolder,
 			depth: ctx.depth + 1,
 		})
-		if (wrappedVerdict.decision === 'refuse') {
-			return { verdict: wrappedVerdict, nextCwd }
+		if (wrappedResult.verdict.decision === 'refuse') {
+			return { verdict: wrappedResult.verdict, nextFolder }
+		}
+		if (exe !== null && IN_SHELL_WRAPPERS.has(exe)) {
+			nextFolder = wrappedResult.nextFolder
 		}
 	}
 
 	for (const nested of extractCommandSubstitutions(segment)) {
-		const nestedVerdict = checkCommandWithContext(nested, {
+		const nestedResult = checkCommandState(nested, {
 			...ctx,
-			cwd: nextCwd,
+			workingFolder: nextFolder,
 			depth: ctx.depth + 1,
 		})
-		if (nestedVerdict.decision === 'refuse') {
-			return { verdict: nestedVerdict, nextCwd }
+		if (nestedResult.verdict.decision === 'refuse') {
+			return { verdict: nestedResult.verdict, nextFolder }
 		}
 	}
 
-	return { verdict: { decision: 'allow' }, nextCwd }
+	return { verdict: { decision: 'allow' }, nextFolder }
 }
 
-function checkCommandWithContext(
+function stripLeadingKeywords(segment: string): string {
+	let current = segment.trim()
+	while (current.length > 0) {
+		const match = current.match(LEADING_CONTROL_FLOW_KEYWORD)
+		if (!match) break
+		current = current.slice(match[0].length).trimStart()
+	}
+	return current
+}
+
+function checkCommandState(
 	command: string,
 	ctx: AnalysisContext,
-): DeleteCheckVerdict {
+): {
+	readonly verdict: DeleteCheckVerdict
+	readonly nextFolder: WorkingFolder
+} {
 	if (ctx.depth > MAX_DEPTH) {
-		return DELETE_KEYWORD_PATTERN.test(command)
-			? {
-					decision: 'refuse',
-					cause: 'Refused delete command: shell nesting too deep to verify safely.',
-				}
-			: { decision: 'allow' }
+		return {
+			verdict: DELETE_KEYWORD_PATTERN.test(command)
+				? {
+						decision: 'refuse',
+						cause:
+							'Refused delete command: shell nesting too deep to verify safely.',
+						repair: TEMP_ROOT_REPAIR_LINE,
+					}
+				: { decision: 'allow' },
+			nextFolder: ctx.workingFolder,
+		}
 	}
-	const parsed = splitShellSegments(command)
-	if (parsed.unbalanced) {
-		return DELETE_KEYWORD_PATTERN.test(command)
-			? {
-					decision: 'refuse',
-					cause: 'Refused delete command: shell syntax could not be parsed safely.',
-				}
-			: { decision: 'allow' }
+	const { tokens, unbalanced } = tokenizeShell(command)
+	if (unbalanced) {
+		return {
+			verdict: DELETE_KEYWORD_PATTERN.test(command)
+				? {
+						decision: 'refuse',
+						cause:
+							'Refused delete command: shell syntax could not be parsed safely.',
+						repair: TEMP_ROOT_REPAIR_LINE,
+					}
+				: { decision: 'allow' },
+			nextFolder: ctx.workingFolder,
+		}
 	}
-	let currentCwd = ctx.cwd
-	for (const segment of parsed.segments) {
-		const step = checkSegment(segment, { ...ctx, cwd: currentCwd })
+	let currentFolder: WorkingFolder = ctx.workingFolder
+	const folderStack: WorkingFolder[] = []
+	let currentText = ''
+
+	const runCurrentSegment = (
+		followingOp: string | null,
+	): DeleteCheckVerdict | null => {
+		const normalized = stripLeadingKeywords(currentText)
+		currentText = ''
+		if (normalized.length === 0) return null
+		const step = checkSegment(normalized, {
+			...ctx,
+			workingFolder: currentFolder,
+		})
 		if (step.verdict.decision === 'refuse') return step.verdict
-		currentCwd = step.nextCwd
+		if (followingOp !== '||' && followingOp !== '|' && followingOp !== '&') {
+			currentFolder = step.nextFolder
+		}
+		return null
 	}
-	return { decision: 'allow' }
+
+	for (const token of tokens) {
+		if (token.type === 'operator') {
+			const refused = runCurrentSegment(token.value)
+			if (refused !== null) {
+				return { verdict: refused, nextFolder: currentFolder }
+			}
+			if (token.value === '(') {
+				folderStack.push(currentFolder)
+			} else if (token.value === ')') {
+				currentFolder = folderStack.pop() ?? currentFolder
+			}
+		} else if (token.type === 'text') {
+			currentText += token.value
+		}
+	}
+
+	const trailingRefusal = runCurrentSegment(null)
+	if (trailingRefusal !== null) {
+		return { verdict: trailingRefusal, nextFolder: currentFolder }
+	}
+	return { verdict: { decision: 'allow' }, nextFolder: currentFolder }
 }
 
 export function checkDeleteCommand(params: {
@@ -393,17 +453,22 @@ export function checkDeleteCommand(params: {
 	readonly cwd: string | null
 	readonly env: Readonly<Record<string, string | undefined>>
 	readonly recordedEntries: readonly LedgerEntry[]
+	readonly tempRoots?: readonly string[]
 }): DeleteCheckVerdict {
-	const tempRoots = collectTempRoots(params.env)
-	return checkCommandWithContext(params.command, {
+	const tempRoots = params.tempRoots ?? collectTempRoots(params.env)
+	const initialFolder: WorkingFolder =
+		params.cwd !== null
+			? { kind: 'known', cwd: params.cwd, lexicalCwd: params.cwd }
+			: UNKNOWN_WORKING_FOLDER
+	return checkCommandState(params.command, {
 		host: 'local',
-		cwd: params.cwd,
+		workingFolder: initialFolder,
 		env: params.env,
 		tempRoots,
 		recordedEntries: params.recordedEntries,
 		mktempVars: new Map(),
 		depth: 0,
-	})
+	}).verdict
 }
 
 function collectMktempSpecs(

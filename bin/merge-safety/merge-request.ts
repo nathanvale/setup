@@ -8,6 +8,7 @@ import {
   GITHUB_API_GRAPHQL_URL_PATTERN,
   GITHUB_API_REST_MERGE_URL_PATTERN,
   INLINE_QUERY_REPAIR,
+  isPlainRecord,
   MERGE_MUTATION_PATTERN,
   MERGE_PR_REPAIR,
   type MergeCheckVerdict,
@@ -17,6 +18,7 @@ import {
 export interface ParsedSegment {
   readonly text: string;
   readonly heredocBodies: readonly string[];
+  readonly herestringBodies: readonly string[];
   readonly pipedFrom: string | null;
 }
 
@@ -57,6 +59,23 @@ const CURL_DATA_FLAGS = new Set([
   "--json",
 ]);
 
+const CURL_DATA_EQUALS_PREFIXES = [
+  "--data=",
+  "--data-raw=",
+  "--data-binary=",
+  "--data-ascii=",
+  "--data-urlencode=",
+  "--json=",
+] as const;
+
+const HTTPIE_FILE_ITEM_PATTERN = /^[^=]+:?=@(.+)$/;
+
+const MERGE_MUTATION_NAMES = new Set([
+  "mergePullRequest",
+  "enablePullRequestAutoMerge",
+  "enqueuePullRequest",
+]);
+
 const WGET_DATA_FLAGS = new Set(["--post-data", "--body-data"]);
 const WGET_FILE_FLAGS = new Set(["--post-file", "--body-file"]);
 
@@ -85,11 +104,137 @@ function normalizeApiEndpoint(rawEndpoint: string): string {
   return pathOnly.replace(/^\/+/, "");
 }
 
+function skipGraphqlTrivia(document: string, start: number): number {
+  let i = start;
+  while (i < document.length) {
+    const ch = document[i] ?? "";
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === ",") {
+      i++;
+      continue;
+    }
+    if (ch === "#") {
+      while (i < document.length && document[i] !== "\n") i++;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function skipGraphqlStringLiteral(
+  document: string,
+  start: number,
+): { readonly next: number; readonly unterminated: boolean } {
+  if (document.startsWith('"""', start)) {
+    let i = start + 3;
+    while (i < document.length) {
+      if (document[i] === "\\" && document.startsWith('"""', i + 1)) {
+        i += 4;
+        continue;
+      }
+      if (document.startsWith('"""', i)) {
+        return { next: i + 3, unterminated: false };
+      }
+      i++;
+    }
+    return { next: document.length, unterminated: true };
+  }
+  let i = start + 1;
+  while (i < document.length) {
+    const ch = document[i] ?? "";
+    if (ch === "\\" && i + 1 < document.length) {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return { next: i + 1, unterminated: false };
+    }
+    if (ch === "\n" || ch === "\r") {
+      return { next: i, unterminated: true };
+    }
+    i++;
+  }
+  return { next: document.length, unterminated: true };
+}
+
+function hasGraphqlMergeMutation(document: string): boolean {
+  let i = 0;
+  let prevToken = "";
+
+  while (i < document.length) {
+    i = skipGraphqlTrivia(document, i);
+    if (i >= document.length) break;
+    const ch = document[i] ?? "";
+
+    if (ch === '"') {
+      const skipped = skipGraphqlStringLiteral(document, i);
+      if (
+        skipped.unterminated &&
+        MERGE_MUTATION_PATTERN.test(document.slice(i))
+      ) {
+        return true;
+      }
+      prevToken = "string";
+      i = skipped.next;
+      continue;
+    }
+
+    if (/[_A-Za-z]/.test(ch)) {
+      const nameStart = i;
+      i++;
+      while (i < document.length && /[_0-9A-Za-z]/.test(document[i] ?? "")) {
+        i++;
+      }
+      const name = document.slice(nameStart, i);
+      if (MERGE_MUTATION_NAMES.has(name) && prevToken !== "$" && prevToken !== "@") {
+        const afterName = skipGraphqlTrivia(document, i);
+        if (document[afterName] !== ":") {
+          return true;
+        }
+      }
+      prevToken = name;
+      continue;
+    }
+
+    prevToken = ch;
+    i++;
+  }
+
+  return false;
+}
+
+function hasGraphqlBodyMergeMutation(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (isPlainRecord(parsed)) {
+        return (
+          typeof parsed.query === "string" &&
+          hasGraphqlMergeMutation(parsed.query)
+        );
+      }
+      if (Array.isArray(parsed)) {
+        return parsed.some(
+          (item) =>
+            isPlainRecord(item) &&
+            typeof item.query === "string" &&
+            hasGraphqlMergeMutation(item.query),
+        );
+      }
+      return false;
+    } catch {
+      return hasGraphqlMergeMutation(text);
+    }
+  }
+  return hasGraphqlMergeMutation(text);
+}
+
 function checkGraphqlQueryText(
   text: string,
   sourceLabel: string,
 ): MergeCheckVerdict {
-  if (MERGE_MUTATION_PATTERN.test(text)) {
+  if (hasGraphqlBodyMergeMutation(text)) {
     return {
       decision: "refuse",
       cause: `refused: GraphQL merge mutation in ${sourceLabel} is not allowed.`,
@@ -99,28 +244,42 @@ function checkGraphqlQueryText(
   return { decision: "allow" };
 }
 
+function extractPrintedCommandText(segmentText: string): string | null {
+  const { words, cmdIndex, head } = getCommandWords(segmentText);
+  const exe = normalizeExecutableName(head);
+  if (cmdIndex < 0 || (exe !== "echo" && exe !== "printf")) return null;
+  const args = words.slice(cmdIndex + 1);
+  let start = 0;
+  if (exe === "echo") {
+    while (start < args.length && /^-[neE]+$/.test(args[start] ?? "")) {
+      start++;
+    }
+  }
+  return args.slice(start).join(" ");
+}
+
 function checkStdinGraphqlSource(
   segment: ParsedSegment,
   sourceLabel: string,
 ): MergeCheckVerdict {
-  if (segment.heredocBodies.length > 0) {
-    for (const body of segment.heredocBodies) {
+  const inlineBodies = [...segment.heredocBodies, ...segment.herestringBodies];
+  if (inlineBodies.length > 0) {
+    for (const body of inlineBodies) {
       const verdict = checkGraphqlQueryText(body, `${sourceLabel} heredoc`);
       if (verdict.decision === "refuse") return verdict;
     }
     return { decision: "allow" };
   }
   if (segment.pipedFrom !== null) {
+    const printed = extractPrintedCommandText(segment.pipedFrom);
+    if (printed !== null) {
+      return checkGraphqlQueryText(printed, `${sourceLabel} stdin`);
+    }
     const pipeVerdict = checkGraphqlQueryText(
       segment.pipedFrom,
       `${sourceLabel} stdin`,
     );
     if (pipeVerdict.decision === "refuse") return pipeVerdict;
-    const { head } = getCommandWords(segment.pipedFrom);
-    const pipeExe = normalizeExecutableName(head);
-    if (pipeExe === "echo" || pipeExe === "printf") {
-      return { decision: "allow" };
-    }
   }
   return {
     decision: "refuse",
@@ -236,7 +395,7 @@ function checkGhApiGraphql(
     }
   }
 
-  for (const body of segment.heredocBodies) {
+  for (const body of [...segment.heredocBodies, ...segment.herestringBodies]) {
     const verdict = checkGraphqlQueryText(body, "gh api graphql heredoc");
     if (verdict.decision === "refuse") return verdict;
   }
@@ -341,16 +500,33 @@ export function checkHttpClientCommand(
       if (verdict.decision === "refuse") return verdict;
       continue;
     }
-    if (
-      arg.startsWith("--data=") ||
-      arg.startsWith("--data-raw=") ||
-      arg.startsWith("--data-binary=") ||
-      arg.startsWith("--json=")
-    ) {
-      const value = arg.slice(arg.indexOf("=") + 1);
+    if (arg.startsWith("-d") && arg.length > 2) {
+      const verdict = checkHttpBodyValue(arg.slice(2), true, cwd, segment, exe);
+      if (verdict.decision === "refuse") return verdict;
+      continue;
+    }
+    const equalsPrefix = CURL_DATA_EQUALS_PREFIXES.find((prefix) =>
+      arg.startsWith(prefix),
+    );
+    if (equalsPrefix !== undefined) {
+      const value = arg.slice(equalsPrefix.length);
       const verdict = checkHttpBodyValue(value, true, cwd, segment, exe);
       if (verdict.decision === "refuse") return verdict;
       continue;
+    }
+    if (exe === "http" || exe === "https") {
+      const httpieFileMatch = arg.match(HTTPIE_FILE_ITEM_PATTERN);
+      if (httpieFileMatch?.[1]) {
+        const verdict = checkHttpBodyValue(
+          `@${httpieFileMatch[1]}`,
+          true,
+          cwd,
+          segment,
+          exe,
+        );
+        if (verdict.decision === "refuse") return verdict;
+        continue;
+      }
     }
     if (WGET_DATA_FLAGS.has(arg)) {
       const value = args[++i] ?? "";
@@ -396,13 +572,17 @@ export function checkHttpClientCommand(
     if (inlineVerdict.decision === "refuse") return inlineVerdict;
   }
 
-  for (const body of segment.heredocBodies) {
+  for (const body of [...segment.heredocBodies, ...segment.herestringBodies]) {
     const verdict = checkGraphqlQueryText(body, `${exe} graphql heredoc`);
     if (verdict.decision === "refuse") return verdict;
   }
   if (segment.pipedFrom !== null) {
+    if (exe === "http" || exe === "https") {
+      return checkStdinGraphqlSource(segment, `${exe} graphql`);
+    }
+    const printed = extractPrintedCommandText(segment.pipedFrom);
     const verdict = checkGraphqlQueryText(
-      segment.pipedFrom,
+      printed ?? segment.pipedFrom,
       `${exe} graphql stdin`,
     );
     if (verdict.decision === "refuse") return verdict;

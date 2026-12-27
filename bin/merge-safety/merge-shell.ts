@@ -1,12 +1,15 @@
 import { type Token, tokenizeShell } from "../git-safety/shell-tokenizer";
-import { extractHeredocMarkers, preprocessShellCommand } from "./merge-shell-input";
+import {
+  extractShellInputMarkers,
+  preprocessShellCommand,
+} from "./merge-shell-input";
 import type { ParsedSegment } from "./merge-request";
 
 export type ShellStatement =
   | {
       readonly kind: "command";
       readonly segment: ParsedSegment;
-      readonly pipedTo: string | null;
+      readonly pipelineTail: readonly string[];
     }
   | {
       readonly kind: "function-def";
@@ -39,36 +42,48 @@ function stripLeadingControlFlowKeywords(segment: string): string {
 function tokensToParsedSegments(
   tokens: readonly Token[],
   heredocs: ReadonlyMap<string, string>,
+  herestrings: ReadonlyMap<string, string>,
 ): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   let currentText = "";
   let currentHeredocs: string[] = [];
   let pendingPipeSource: string | null = null;
 
-  const flush = (nextPipeSource: string | null): void => {
-    const { cleanedText, bodies } = extractHeredocMarkers(
-      currentText,
-      heredocs,
-    );
+  const flush = (nextIsPipe: boolean): void => {
+    const { cleanedText, heredocBodies, herestringBodies } =
+      extractShellInputMarkers(currentText, heredocs, herestrings);
     const normalized = stripLeadingControlFlowKeywords(cleanedText);
-    const allBodies = [...currentHeredocs, ...bodies];
+    const allBodies = [...currentHeredocs, ...heredocBodies];
     if (normalized.length > 0) {
       segments.push({
         text: normalized,
         heredocBodies: allBodies,
+        herestringBodies,
         pipedFrom: pendingPipeSource,
       });
-      pendingPipeSource = nextPipeSource === "|" ? normalized : null;
-    } else if (nextPipeSource !== "|") {
+      pendingPipeSource = nextIsPipe ? normalized : null;
+    } else if (!nextIsPipe) {
       pendingPipeSource = null;
     }
     currentText = "";
     currentHeredocs = [];
   };
 
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) break;
     if (token.type === "operator") {
-      flush(token.value);
+      const isPipe = token.value === "|";
+      if (
+        isPipe &&
+        tokens[i + 1]?.type === "operator" &&
+        tokens[i + 1]?.value === "&"
+      ) {
+        flush(true);
+        i++;
+        continue;
+      }
+      flush(isPipe);
     } else if (token.type === "heredoc-body") {
       if (currentText.trim().length > 0) {
         currentHeredocs.push(token.value);
@@ -85,7 +100,7 @@ function tokensToParsedSegments(
       currentText += token.value;
     }
   }
-  flush(null);
+  flush(false);
 
   return segments;
 }
@@ -165,6 +180,7 @@ function tryConsumeFunctionDef(
   trimmedText: string,
   operatorIndex: number,
   heredocs: ReadonlyMap<string, string>,
+  herestrings: ReadonlyMap<string, string>,
 ): { readonly statement: ShellStatement; readonly nextIndex: number } | null {
   const op = tokens[operatorIndex];
   if (op?.type !== "operator") return null;
@@ -195,7 +211,11 @@ function tryConsumeFunctionDef(
     statement: {
       kind: "function-def",
       name: funcName,
-      bodySegments: tokensToParsedSegments(collected.bodyTokens, heredocs),
+      bodySegments: tokensToParsedSegments(
+        collected.bodyTokens,
+        heredocs,
+        herestrings,
+      ),
     },
     nextIndex: collected.nextIndex,
   };
@@ -206,6 +226,7 @@ function tryConsumeProcessSubstitution(
   currentText: string,
   operatorIndex: number,
   heredocs: ReadonlyMap<string, string>,
+  herestrings: ReadonlyMap<string, string>,
 ): { readonly statements: readonly ShellStatement[]; readonly nextIndex: number } | null {
   const op = tokens[operatorIndex];
   if (op?.type !== "operator" || op.value !== "(") return null;
@@ -231,13 +252,13 @@ function tryConsumeProcessSubstitution(
   }
   if (depth !== 0) return null;
 
-  const innerSegments = tokensToParsedSegments(innerTokens, heredocs);
-  const pipedTo = outerText.length > 0 ? outerText : null;
+  const innerSegments = tokensToParsedSegments(innerTokens, heredocs, herestrings);
+  const pipelineTail = outerText.length > 0 ? [outerText] : [];
   return {
     statements: innerSegments.map((segment) => ({
       kind: "command" as const,
       segment,
-      pipedTo,
+      pipelineTail,
     })),
     nextIndex: i,
   };
@@ -284,22 +305,29 @@ function tryConsumeArrayAssign(
     : null;
 }
 
-function peekNextCommandText(
-  tokens: readonly Token[],
-  start: number,
-): string | null {
-  let buf = "";
-  for (let i = start; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (!tok) break;
-    if (tok.type === "operator") {
-      if (buf.trim().length > 0) break;
-      continue;
+function finalizePipelineTails(
+  statements: ShellStatement[],
+  pipelineIndices: number[],
+): void {
+  if (pipelineIndices.length <= 1) return;
+  for (let p = 0; p < pipelineIndices.length - 1; p++) {
+    const stmtIdx = pipelineIndices[p];
+    if (stmtIdx === undefined) continue;
+    const stmt = statements[stmtIdx];
+    if (stmt?.kind !== "command") continue;
+    const tail: string[] = [];
+    for (let q = p + 1; q < pipelineIndices.length; q++) {
+      const nextIdx = pipelineIndices[q];
+      const nextStmt = nextIdx !== undefined ? statements[nextIdx] : undefined;
+      if (nextStmt?.kind === "command") {
+        tail.push(nextStmt.segment.text);
+      }
     }
-    if (tok.type === "text") buf += tok.value;
+    statements[stmtIdx] = {
+      ...stmt,
+      pipelineTail: tail,
+    };
   }
-  const normalized = stripLeadingControlFlowKeywords(buf);
-  return normalized.length > 0 ? normalized : null;
 }
 
 export function parseShellStatements(command: string): {
@@ -313,27 +341,41 @@ export function parseShellStatements(command: string): {
   let currentText = "";
   let currentHeredocs: string[] = [];
   let pendingPipeSource: string | null = null;
+  let currentPipelineIndices: number[] = [];
 
-  const flushCommand = (nextOp: string | null): void => {
-    const { cleanedText, bodies } = extractHeredocMarkers(
-      currentText,
-      preprocessed.heredocs,
-    );
+  const closePipeline = (): void => {
+    finalizePipelineTails(statements, currentPipelineIndices);
+    currentPipelineIndices = [];
+  };
+
+  const flushCommand = (nextIsPipe: boolean): void => {
+    const { cleanedText, heredocBodies, herestringBodies } =
+      extractShellInputMarkers(
+        currentText,
+        preprocessed.heredocs,
+        preprocessed.herestrings,
+      );
     const normalized = stripLeadingControlFlowKeywords(cleanedText);
-    const allBodies = [...currentHeredocs, ...bodies];
+    const allBodies = [...currentHeredocs, ...heredocBodies];
     if (normalized.length > 0) {
+      const stmtIdx = statements.length;
       statements.push({
         kind: "command",
         segment: {
           text: normalized,
           heredocBodies: allBodies,
+          herestringBodies,
           pipedFrom: pendingPipeSource,
         },
-        pipedTo: null,
+        pipelineTail: [],
       });
-      pendingPipeSource = nextOp === "|" ? normalized : null;
-    } else if (nextOp !== "|") {
+      currentPipelineIndices.push(stmtIdx);
+      pendingPipeSource = nextIsPipe ? normalized : null;
+    } else if (!nextIsPipe) {
       pendingPipeSource = null;
+    }
+    if (!nextIsPipe) {
+      closePipeline();
     }
     currentText = "";
     currentHeredocs = [];
@@ -350,6 +392,7 @@ export function parseShellStatements(command: string): {
         currentText,
         i,
         preprocessed.heredocs,
+        preprocessed.herestrings,
       );
       if (procSub !== null) {
         for (const subStmt of procSub.statements) {
@@ -362,10 +405,16 @@ export function parseShellStatements(command: string): {
       const trimmed = stripLeadingControlFlowKeywords(currentText);
       const consumed =
         trimmed.length > 0
-          ? (tryConsumeFunctionDef(tokens, trimmed, i, preprocessed.heredocs) ??
-            tryConsumeArrayAssign(tokens, trimmed, i))
+          ? (tryConsumeFunctionDef(
+              tokens,
+              trimmed,
+              i,
+              preprocessed.heredocs,
+              preprocessed.herestrings,
+            ) ?? tryConsumeArrayAssign(tokens, trimmed, i))
           : null;
       if (consumed !== null) {
+        closePipeline();
         currentText = "";
         currentHeredocs = [];
         pendingPipeSource = null;
@@ -374,19 +423,13 @@ export function parseShellStatements(command: string): {
         continue;
       }
 
-      const prevCount = statements.length;
-      flushCommand(token.value);
-      if (token.value === "|" && statements.length > prevCount) {
-        const lastIndex = statements.length - 1;
-        const lastStmt = statements[lastIndex];
-        if (lastStmt?.kind === "command") {
-          statements[lastIndex] = {
-            ...lastStmt,
-            pipedTo: peekNextCommandText(tokens, i + 1),
-          };
-        }
-      }
-      i++;
+      const isPipe = token.value === "|";
+      const isPipeAmpersand =
+        isPipe &&
+        tokens[i + 1]?.type === "operator" &&
+        tokens[i + 1]?.value === "&";
+      flushCommand(isPipe);
+      i += isPipeAmpersand ? 2 : 1;
       continue;
     }
 
@@ -414,6 +457,6 @@ export function parseShellStatements(command: string): {
     i++;
   }
 
-  flushCommand(null);
+  flushCommand(false);
   return { statements, unbalanced };
 }

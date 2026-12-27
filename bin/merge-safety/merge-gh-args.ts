@@ -5,6 +5,45 @@ import {
 } from "../git-safety/shell-tokenizer";
 
 const STDIN_FIELD_PATTERN = /^[^=]+=@-$/;
+const GHH_EXEC_OPTIONS_WITH_VALUE = new Set([
+  "-a",
+  "--account",
+  "-p",
+  "--profile",
+  "--hostname",
+  "--host",
+  "-c",
+  "--config",
+]);
+
+function extractGhhExecArgs(
+  words: readonly string[],
+  cmdIndex: number,
+): readonly string[] | null {
+  if (words[cmdIndex + 1] !== "exec") return null;
+  let afterIndex = -1;
+  for (let i = cmdIndex + 2; i < words.length; i++) {
+    const word = words[i] ?? "";
+    if (word === "--") {
+      afterIndex = i + 1;
+      break;
+    }
+    if (word.startsWith("-")) {
+      if (!word.includes("=") && GHH_EXEC_OPTIONS_WITH_VALUE.has(word)) {
+        i++;
+      }
+      continue;
+    }
+    afterIndex = i;
+    break;
+  }
+  if (afterIndex < 0 || afterIndex >= words.length) return null;
+  const afterExec = words.slice(afterIndex);
+  if (normalizeExecutableName(afterExec[0] ?? null) === "gh") {
+    return afterExec.slice(1);
+  }
+  return afterExec;
+}
 
 export function extractGhArgs(
   words: readonly string[],
@@ -15,14 +54,7 @@ export function extractGhArgs(
     return words.slice(cmdIndex + 1);
   }
   if (head === "ghh") {
-    if (words[cmdIndex + 1] !== "exec") return null;
-    const dashIndex = words.indexOf("--", cmdIndex + 2);
-    if (dashIndex === -1) return null;
-    const afterDash = words.slice(dashIndex + 1);
-    if (normalizeExecutableName(afterDash[0] ?? null) === "gh") {
-      return afterDash.slice(1);
-    }
-    return afterDash;
+    return extractGhhExecArgs(words, cmdIndex);
   }
   return null;
 }

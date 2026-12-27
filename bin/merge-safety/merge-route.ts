@@ -10,6 +10,16 @@ import { isArgumentRunnerProgram } from "./merge-text";
 
 const MAX_SCAN_DEPTH = 6;
 
+const TEST_RUNNER_PROGRAMS = new Set([
+  "vitest",
+  "jest",
+  "mocha",
+  "ava",
+  "tap",
+  "playwright",
+  "pytest",
+]);
+
 const LOCAL_TEXT_PROGRAMS = new Set([
   "cat",
   "ls",
@@ -19,9 +29,14 @@ const LOCAL_TEXT_PROGRAMS = new Set([
   "jq",
   "yq",
   "grep",
+  "egrep",
+  "fgrep",
   "rg",
+  "ag",
+  "ack",
   "echo",
   "printf",
+  "read",
   "git",
   "diff",
   "sort",
@@ -40,10 +55,24 @@ const LOCAL_TEXT_PROGRAMS = new Set([
   "cp",
   "mv",
   "tee",
+  ...TEST_RUNNER_PROGRAMS,
 ]);
 
+function isTestScriptName(name: string | undefined): boolean {
+  if (name === undefined) return false;
+  return name === "test" || name.startsWith("test:");
+}
+
 function isLocalTextProgram(exe: string, args: readonly string[]): boolean {
-  if (exe === "bun") return args[0] === "test";
+  if (exe === "bun") {
+    return (
+      args[0] === "test" || (args[0] === "run" && isTestScriptName(args[1]))
+    );
+  }
+  if (exe === "bunx" || exe === "npx") {
+    const tool = normalizeExecutableName(args[0] ?? null);
+    return tool !== null && TEST_RUNNER_PROGRAMS.has(tool);
+  }
   return LOCAL_TEXT_PROGRAMS.has(exe);
 }
 

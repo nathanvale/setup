@@ -32,6 +32,8 @@ import {
   recordScalarBindings,
   SHELL_INTERPRETERS,
   type ShellBindings,
+  substituteScalarVariables,
+  substituteScalarWords,
 } from "./merge-bindings";
 import { commandMaySendToGitHub } from "./merge-route";
 import { parseShellStatements } from "./merge-shell";
@@ -39,6 +41,7 @@ import {
   extractAdditionalWrappedCommand,
   isHeredocExecConsumer,
   isQuotedArgExecProgram,
+  isShellStdinRunner,
   isWrappedHeredocRunner,
   stripQuotedArgumentText,
 } from "./merge-text";
@@ -62,7 +65,15 @@ interface CommandScanOptions extends MergeCommandOptions {
 }
 
 const MAX_DEPTH = 6;
-const SHELL_SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const SHELL_SCRIPT_RUNNERS = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "dash",
+  "ksh",
+  "source",
+  ".",
+]);
 
 function parseBooleanFlagValue(rawValue: string): boolean {
   const normalized = rawValue.trim().toLowerCase();
@@ -171,7 +182,11 @@ function extractMergeScriptInvocation(
         }
         return null;
       }
-      if (arg.startsWith("-")) continue;
+      if (arg === "-o" || arg === "+o") {
+        i++;
+        continue;
+      }
+      if (arg.startsWith("-") || arg.startsWith("+")) continue;
       if (normalizeExecutableName(arg) === "merge-pr.sh") {
         return {
           repository: args[i + 1],
@@ -191,21 +206,99 @@ const MERGE_WORDS_VERDICT: MergeCheckVerdict = {
   repair: UNSENT_MERGE_WORDS_REPAIR,
 };
 
+function extractEchoOrPrintfArgs(segmentText: string): string | null {
+  const { words, cmdIndex, head } = getCommandWords(segmentText);
+  const exe = normalizeExecutableName(head);
+  if (cmdIndex < 0 || (exe !== "echo" && exe !== "printf")) return null;
+  const args = words.slice(cmdIndex + 1);
+  let start = 0;
+  if (exe === "echo") {
+    while (start < args.length && /^-[neE]+$/.test(args[start] ?? "")) {
+      start++;
+    }
+  }
+  const joined = args.slice(start).join(" ").trim();
+  return joined.length > 0 ? joined : null;
+}
+
+function collectXargsStdinChunks(segment: ParsedSegment): readonly string[] {
+  const chunks: string[] = [
+    ...segment.heredocBodies,
+    ...segment.herestringBodies,
+  ];
+  if (segment.pipedFrom !== null) {
+    const printed = extractEchoOrPrintfArgs(segment.pipedFrom);
+    if (printed !== null) chunks.push(printed);
+  }
+  return chunks;
+}
+
+function checkExpandedInvocationWords(
+  expanded: readonly string[],
+  segment: ParsedSegment,
+  options: CommandScanOptions,
+  depth: number,
+  bindings: ShellBindings,
+): { readonly attributed: boolean; readonly verdict: MergeCheckVerdict } {
+  const head = expanded[0] ?? null;
+  const exe = normalizeExecutableName(head);
+  const args = expanded.slice(1);
+  const mergeScript = extractMergeScriptInvocation(exe, args);
+  if (mergeScript !== null) {
+    if (options.checkMergeScript) {
+      const verdict = options.checkMergeScript(mergeScript);
+      if (verdict.decision === "refuse") {
+        return { attributed: true, verdict };
+      }
+    }
+    return { attributed: true, verdict: { decision: "allow" } };
+  }
+  const ghArgs = extractGhArgs(expanded, 0);
+  if (ghArgs !== null) {
+    return {
+      attributed: true,
+      verdict: checkGhInvocation(ghArgs, options.cwd, segment),
+    };
+  }
+  if (exe !== null && HTTP_CLIENT_EXECUTABLES.has(exe)) {
+    return {
+      attributed: true,
+      verdict: checkHttpClientCommand(exe, args, options.cwd, segment),
+    };
+  }
+  if (exe !== null && SHELL_INTERPRETERS.has(exe)) {
+    const shellWrapped = extractShellInterpreterCommand(exe, args);
+    if (shellWrapped !== null) {
+      return {
+        attributed: true,
+        verdict: checkCommandAtDepth(
+          shellWrapped,
+          options,
+          depth + 1,
+          cloneShellBindings(bindings),
+        ),
+      };
+    }
+  }
+  return { attributed: false, verdict: { decision: "allow" } };
+}
+
 function checkSegmentBackstop(
   segment: ParsedSegment,
   words: readonly string[],
   cmdIndex: number,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
   attributed: boolean,
   maySend: boolean,
 ): MergeCheckVerdict {
   if (!maySend) return { decision: "allow" };
+  const inlineBodies = [...segment.heredocBodies, ...segment.herestringBodies];
   if (attributed) {
     if (
-      segment.heredocBodies.length > 0 &&
-      isWrappedHeredocRunner(words, cmdIndex, pipedTo, bindings) &&
-      segment.heredocBodies.some((body) => hasMergeSignature(body))
+      inlineBodies.length > 0 &&
+      isWrappedHeredocRunner(words, cmdIndex, pipelineTail, bindings) &&
+      inlineBodies.some((body) => hasMergeSignature(body))
     ) {
       return MERGE_WORDS_VERDICT;
     }
@@ -215,13 +308,13 @@ function checkSegmentBackstop(
   const checkHeredocs = isHeredocExecConsumer(
     words,
     cmdIndex,
-    pipedTo,
+    pipelineTail,
     bindings,
   );
   const checkQuotedArgs = isQuotedArgExecProgram(
     words,
     cmdIndex,
-    pipedTo,
+    pipelineTail,
     bindings,
   );
   const textToCheck = checkQuotedArgs
@@ -229,25 +322,35 @@ function checkSegmentBackstop(
     : stripQuotedArgumentText(segment.text);
   const holdsSignature =
     hasMergeSignature(textToCheck) ||
-    (checkHeredocs &&
-      segment.heredocBodies.some((body) => hasMergeSignature(body)));
+    (checkHeredocs && inlineBodies.some((body) => hasMergeSignature(body)));
   if (!holdsSignature) return { decision: "allow" };
   return MERGE_WORDS_VERDICT;
 }
 
 function checkSegment(
   segment: ParsedSegment,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   options: CommandScanOptions,
   depth: number,
   bindings: ShellBindings,
 ): MergeCheckVerdict {
-  const { words, cmdIndex, head } = getCommandWords(segment.text);
+  const { words: rawWords, cmdIndex, head: rawHead } = getCommandWords(
+    segment.text,
+  );
   let attributed = false;
 
-  if (recordScalarBindings(words, bindings)) {
+  if (recordScalarBindings(rawWords, bindings)) {
     attributed = true;
-  } else if (cmdIndex >= 0 && head) {
+  } else if (cmdIndex >= 0 && rawHead) {
+    const words = substituteScalarWords(rawWords, bindings);
+    const head = words[cmdIndex] ?? rawHead;
+    const resolvedSegment: ParsedSegment =
+      segment.pipedFrom !== null
+        ? {
+            ...segment,
+            pipedFrom: substituteScalarVariables(segment.pipedFrom, bindings),
+          }
+        : segment;
     const exe = normalizeExecutableName(head);
     const args = words.slice(cmdIndex + 1);
     const mergeScript = extractMergeScriptInvocation(exe, args);
@@ -259,72 +362,128 @@ function checkSegment(
         if (verdict.decision === "refuse") return verdict;
       }
     } else {
-      const expandedList = expandTrackedInvocation(words, cmdIndex, bindings);
-      const ghArgsList: (readonly string[])[] = [];
+      const expandedList = expandTrackedInvocation(rawWords, cmdIndex, bindings).map(
+        (expanded) => substituteScalarWords(expanded, bindings),
+      );
       if (expandedList.length > 0) {
         for (const expanded of expandedList) {
-          const extracted = extractGhArgs(expanded, 0);
-          if (extracted !== null) ghArgsList.push(extracted);
+          const result = checkExpandedInvocationWords(
+            expanded,
+            resolvedSegment,
+            options,
+            depth,
+            bindings,
+          );
+          if (result.attributed) attributed = true;
+          if (result.verdict.decision === "refuse") return result.verdict;
         }
       } else {
         const direct = extractGhArgs(words, cmdIndex);
-        if (direct !== null) ghArgsList.push(direct);
-      }
-      if (ghArgsList.length > 0) {
-        attributed = true;
-        for (const ghArgs of ghArgsList) {
-          const ghVerdict = checkGhInvocation(ghArgs, options.cwd, segment);
+        if (direct !== null) {
+          attributed = true;
+          const ghVerdict = checkGhInvocation(
+            direct,
+            options.cwd,
+            resolvedSegment,
+          );
           if (ghVerdict.decision === "refuse") return ghVerdict;
+        } else if (exe !== null && HTTP_CLIENT_EXECUTABLES.has(exe)) {
+          attributed = true;
+          const httpVerdict = checkHttpClientCommand(
+            exe,
+            args,
+            options.cwd,
+            resolvedSegment,
+          );
+          if (httpVerdict.decision === "refuse") return httpVerdict;
+        } else if (exe === "ssh") {
+          const ssh = parseSshInvocation(words, cmdIndex);
+          if (ssh) {
+            attributed = true;
+            const remoteVerdict = checkCommandAtDepth(
+              ssh.remoteCommand,
+              { ...options, cwd: null },
+              depth + 1,
+              createShellBindings(),
+            );
+            if (remoteVerdict.decision === "refuse") return remoteVerdict;
+          }
+        } else if (exe !== null && SHELL_INTERPRETERS.has(exe)) {
+          const shellWrapped = extractShellInterpreterCommand(exe, args);
+          if (shellWrapped !== null) {
+            attributed = true;
+            const wrappedVerdict = checkCommandAtDepth(
+              shellWrapped,
+              options,
+              depth + 1,
+              cloneShellBindings(bindings),
+            );
+            if (wrappedVerdict.decision === "refuse") return wrappedVerdict;
+          }
+        } else {
+          const wrapped =
+            extractWrappedShellCommand(segment.text) ??
+            (exe !== null
+              ? extractAdditionalWrappedCommand(exe, args, cmdIndex, segment.text)
+              : null);
+          if (wrapped) {
+            attributed = true;
+            const wrappedVerdict = checkCommandAtDepth(
+              wrapped,
+              options,
+              depth + 1,
+              cloneShellBindings(bindings),
+            );
+            if (wrappedVerdict.decision === "refuse") return wrappedVerdict;
+            if (exe === "xargs") {
+              for (const chunk of collectXargsStdinChunks(resolvedSegment)) {
+                const combinedVerdict = checkCommandAtDepth(
+                  `${wrapped} ${chunk}`,
+                  options,
+                  depth + 1,
+                  cloneShellBindings(bindings),
+                );
+                if (combinedVerdict.decision === "refuse") {
+                  return combinedVerdict;
+                }
+              }
+            }
+          }
         }
-      } else if (exe !== null && HTTP_CLIENT_EXECUTABLES.has(exe)) {
-        attributed = true;
-        const httpVerdict = checkHttpClientCommand(
-          exe,
-          args,
-          options.cwd,
-          segment,
+      }
+    }
+
+    const inlineBodies = [...segment.heredocBodies, ...segment.herestringBodies];
+    if (
+      inlineBodies.length > 0 &&
+      isShellStdinRunner(words, cmdIndex, pipelineTail, bindings)
+    ) {
+      for (const body of inlineBodies) {
+        const bodyVerdict = checkCommandAtDepth(
+          body,
+          options,
+          depth + 1,
+          cloneShellBindings(bindings),
         );
-        if (httpVerdict.decision === "refuse") return httpVerdict;
-      } else if (exe === "ssh") {
-        const ssh = parseSshInvocation(words, cmdIndex);
-        if (ssh) {
-          attributed = true;
-          const remoteVerdict = checkCommandAtDepth(
-            ssh.remoteCommand,
-            { ...options, cwd: null },
-            depth + 1,
-            createShellBindings(),
-          );
-          if (remoteVerdict.decision === "refuse") return remoteVerdict;
-        }
-      } else if (exe !== null && SHELL_INTERPRETERS.has(exe)) {
-        const shellWrapped = extractShellInterpreterCommand(exe, args);
-        if (shellWrapped !== null) {
-          attributed = true;
-          const wrappedVerdict = checkCommandAtDepth(
-            shellWrapped,
-            options,
-            depth + 1,
-            cloneShellBindings(bindings),
-          );
-          if (wrappedVerdict.decision === "refuse") return wrappedVerdict;
-        }
-      } else {
-        const wrapped =
-          extractWrappedShellCommand(segment.text) ??
-          (exe !== null
-            ? extractAdditionalWrappedCommand(exe, args, cmdIndex, segment.text)
-            : null);
-        if (wrapped) {
-          attributed = true;
-          const wrappedVerdict = checkCommandAtDepth(
-            wrapped,
-            options,
-            depth + 1,
-            cloneShellBindings(bindings),
-          );
-          if (wrappedVerdict.decision === "refuse") return wrappedVerdict;
-        }
+        if (bodyVerdict.decision === "refuse") return bodyVerdict;
+      }
+    }
+
+    if (
+      (exe === "echo" || exe === "printf") &&
+      isShellStdinRunner([], -1, pipelineTail, bindings)
+    ) {
+      const printed = extractEchoOrPrintfArgs(
+        substituteScalarVariables(segment.text, bindings),
+      );
+      if (printed !== null) {
+        const printedVerdict = checkCommandAtDepth(
+          printed,
+          options,
+          depth + 1,
+          cloneShellBindings(bindings),
+        );
+        if (printedVerdict.decision === "refuse") return printedVerdict;
       }
     }
   }
@@ -339,15 +498,18 @@ function checkSegment(
     if (nestedVerdict.decision === "refuse") return nestedVerdict;
   }
 
-  if (!attributed && isTextOnlyProgramSegment(segment.text, pipedTo, bindings)) {
+  if (
+    !attributed &&
+    isTextOnlyProgramSegment(segment.text, pipelineTail, bindings)
+  ) {
     attributed = true;
   }
 
   return checkSegmentBackstop(
     segment,
-    words,
+    rawWords,
     cmdIndex,
-    pipedTo,
+    pipelineTail,
     bindings,
     attributed,
     options.maySend,
@@ -393,7 +555,7 @@ function checkCommandAtDepth(
       for (const bodySeg of statement.bodySegments) {
         const bodyVerdict = checkSegment(
           bodySeg,
-          null,
+          [],
           options,
           depth,
           bindings,
@@ -421,7 +583,7 @@ function checkCommandAtDepth(
 
     const verdict = checkSegment(
       statement.segment,
-      statement.pipedTo,
+      statement.pipelineTail,
       options,
       depth,
       bindings,

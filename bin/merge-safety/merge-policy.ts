@@ -26,11 +26,18 @@ export const INLINE_QUERY_REPAIR = "pass the query inline";
 export const MERGE_MUTATION_PATTERN =
   /\b(?:mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest)\b/;
 
-export const REST_MERGE_PATH_PATTERN =
-  /^\/?repos\/[^/]+\/[^/]+\/pulls\/\d+\/merge$/i;
+const PULL_NUMBER_SEGMENT =
+  "(?:\\d+|\\$[A-Za-z_][A-Za-z0-9_]*|\\$\\{[^}]+\\}|\\{\\})";
 
-export const GITHUB_API_REST_MERGE_URL_PATTERN =
-  /api\.github\.com\/[^\s"'?]*\/pulls\/\d+\/merge(?:[/?#]|$)/i;
+export const REST_MERGE_PATH_PATTERN = new RegExp(
+  `^/?repos/[^/]+/[^/]+/pulls/${PULL_NUMBER_SEGMENT}/merge$`,
+  "i",
+);
+
+export const GITHUB_API_REST_MERGE_URL_PATTERN = new RegExp(
+  `api\\.github\\.com/[^\\s"'?]*/pulls/${PULL_NUMBER_SEGMENT}/merge(?:[/?#]|$)`,
+  "i",
+);
 
 export const GITHUB_API_GRAPHQL_URL_PATTERN =
   /api\.github\.com\/graphql(?:[/?#]|$)/i;

@@ -55,15 +55,44 @@ const TIMEOUT_OPTIONS_WITH_VALUE = new Set([
 const ENV_ASSIGN_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 function isPipeExecTarget(
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
 ): boolean {
-  if (pipedTo === null) return false;
-  const { words, cmdIndex, head } = getCommandWords(pipedTo);
-  const exe = normalizeExecutableName(head);
-  if (exe !== null && WRAPPED_HEREDOC_RUNNERS.has(exe)) return true;
-  if (ghReadsStdinAsRequest(pipedTo)) return true;
-  return isTrackedCommandHead(words, cmdIndex, bindings);
+  for (const stage of pipelineTail) {
+    const { words, cmdIndex, head } = getCommandWords(stage);
+    const exe = normalizeExecutableName(head);
+    if (exe !== null && WRAPPED_HEREDOC_RUNNERS.has(exe)) return true;
+    if (ghReadsStdinAsRequest(stage)) return true;
+    if (isTrackedCommandHead(words, cmdIndex, bindings)) return true;
+  }
+  return false;
+}
+
+export function isShellStdinRunner(
+  words: readonly string[],
+  cmdIndex: number,
+  pipelineTail: readonly string[],
+  bindings: ShellBindings,
+): boolean {
+  const exe = normalizeExecutableName(words[cmdIndex] ?? null);
+  if (exe !== null && exe !== "xargs" && WRAPPED_HEREDOC_RUNNERS.has(exe)) {
+    return true;
+  }
+  for (const stage of pipelineTail) {
+    const stageCmd = getCommandWords(stage);
+    const stageExe = normalizeExecutableName(stageCmd.head);
+    if (
+      stageExe !== null &&
+      stageExe !== "xargs" &&
+      WRAPPED_HEREDOC_RUNNERS.has(stageExe)
+    ) {
+      return true;
+    }
+    if (isTrackedCommandHead(stageCmd.words, stageCmd.cmdIndex, bindings)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function isArgumentRunnerProgram(
@@ -78,30 +107,30 @@ export function isArgumentRunnerProgram(
 export function isHeredocExecConsumer(
   words: readonly string[],
   cmdIndex: number,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
 ): boolean {
   const exe = normalizeExecutableName(words[cmdIndex] ?? null);
   if (exe !== null && HEREDOC_EXEC_PROGRAMS.has(exe)) return true;
   if (isTrackedCommandHead(words, cmdIndex, bindings)) return true;
-  return isPipeExecTarget(pipedTo, bindings);
+  return isPipeExecTarget(pipelineTail, bindings);
 }
 
 export function isWrappedHeredocRunner(
   words: readonly string[],
   cmdIndex: number,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
 ): boolean {
   const exe = normalizeExecutableName(words[cmdIndex] ?? null);
   if (exe !== null && WRAPPED_HEREDOC_RUNNERS.has(exe)) return true;
-  return isPipeExecTarget(pipedTo, bindings);
+  return isPipeExecTarget(pipelineTail, bindings);
 }
 
 export function isQuotedArgExecProgram(
   words: readonly string[],
   cmdIndex: number,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
 ): boolean {
   const exe = normalizeExecutableName(words[cmdIndex] ?? null);
@@ -111,7 +140,7 @@ export function isQuotedArgExecProgram(
     if (args.some((arg) => FIND_EXEC_FLAGS.has(arg))) return true;
   }
   if (isTrackedCommandHead(words, cmdIndex, bindings)) return true;
-  return isPipeExecTarget(pipedTo, bindings);
+  return isPipeExecTarget(pipelineTail, bindings);
 }
 
 function skipQuotedSpan(text: string, start: number): number {

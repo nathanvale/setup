@@ -7,11 +7,17 @@ import {
 } from "../git-safety/shell-tokenizer";
 import { ghReadsStdinAsRequest } from "./merge-gh-args";
 import { MERGE_MUTATION_PATTERN } from "./merge-policy";
-import type { ParsedSegment } from "./merge-request";
+import { HTTP_CLIENT_EXECUTABLES, type ParsedSegment } from "./merge-request";
+
+export interface CommandTemplate {
+  readonly before: readonly string[];
+  readonly after: readonly string[];
+}
 
 export interface ShellBindings {
-  readonly functions: Map<string, readonly (readonly string[])[]>;
-  readonly variables: Map<string, readonly (readonly string[])[]>;
+  readonly functions: Map<string, readonly CommandTemplate[]>;
+  readonly variables: Map<string, readonly CommandTemplate[]>;
+  readonly scalars: Map<string, string>;
 }
 
 export const SHELL_INTERPRETERS = new Set([
@@ -75,6 +81,7 @@ const ENV_ASSIGN_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const TRACKED_RUNNER_EXECUTABLES = new Set<string>([
   "gh",
   "ghh",
+  ...HTTP_CLIENT_EXECUTABLES,
   ...SHELL_INTERPRETERS,
   "eval",
   "source",
@@ -126,11 +133,14 @@ const DECLARATION_KEYWORDS = new Set([
   "typeset",
 ]);
 const SCALAR_ASSIGN_PATTERN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+const SCALAR_SUBST_PATTERN =
+  /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
 
 export function createShellBindings(): ShellBindings {
   return {
     functions: new Map(),
     variables: new Map(),
+    scalars: new Map(),
   };
 }
 
@@ -138,7 +148,32 @@ export function cloneShellBindings(bindings: ShellBindings): ShellBindings {
   return {
     functions: new Map(bindings.functions),
     variables: new Map(bindings.variables),
+    scalars: new Map(bindings.scalars),
   };
+}
+
+export function substituteScalarVariables(
+  text: string,
+  bindings: ShellBindings,
+): string {
+  if (bindings.scalars.size === 0 || !text.includes("$")) return text;
+  return text.replace(
+    SCALAR_SUBST_PATTERN,
+    (match, braced: string | undefined, bare: string | undefined) => {
+      const name = braced ?? bare;
+      if (name === undefined) return match;
+      const value = bindings.scalars.get(name);
+      return value !== undefined ? value : match;
+    },
+  );
+}
+
+export function substituteScalarWords(
+  words: readonly string[],
+  bindings: ShellBindings,
+): readonly string[] {
+  if (bindings.scalars.size === 0) return words;
+  return words.map((word) => substituteScalarVariables(word, bindings));
 }
 
 function lineHasPrMergeSignature(line: string): boolean {
@@ -165,16 +200,18 @@ function extractVariableRefName(word: string): string | null {
   return match?.[1] ?? match?.[2] ?? null;
 }
 
-function stripTrailingPositionalParams(
-  words: readonly string[],
-): readonly string[] {
-  let end = words.length;
-  while (end > 0) {
-    const candidate = words[end - 1] ?? "";
-    if (!POSITIONAL_PARAM_PATTERN.test(candidate)) break;
-    end--;
+function splitCommandTemplate(words: readonly string[]): CommandTemplate {
+  const posIndex = words.findIndex((word) =>
+    POSITIONAL_PARAM_PATTERN.test(word),
+  );
+  if (posIndex < 0) {
+    return { before: words, after: [] };
   }
-  return words.slice(0, end);
+  const before = words.slice(0, posIndex);
+  const after = words
+    .slice(posIndex + 1)
+    .filter((word) => !POSITIONAL_PARAM_PATTERN.test(word));
+  return { before, after };
 }
 
 function stripRedirectionWords(words: readonly string[]): readonly string[] {
@@ -198,7 +235,7 @@ function stripRedirectionWords(words: readonly string[]): readonly string[] {
   return cleaned;
 }
 
-function extractCommandPrefixWords(segmentText: string): readonly string[] {
+function extractCommandTemplate(segmentText: string): CommandTemplate {
   const withoutRedirects = stripRedirectionWords(splitShellWords(segmentText));
   let start = 0;
   while (
@@ -207,7 +244,7 @@ function extractCommandPrefixWords(segmentText: string): readonly string[] {
   ) {
     start++;
   }
-  return stripTrailingPositionalParams(withoutRedirects.slice(start));
+  return splitCommandTemplate(withoutRedirects.slice(start));
 }
 
 function extractFirstPipelineSegments(text: string): readonly string[] {
@@ -237,30 +274,36 @@ function extractFirstPipelineSegments(text: string): readonly string[] {
   return segments;
 }
 
-function resolvePrefixWords(
-  words: readonly string[],
+function resolveCommandTemplate(
+  template: CommandTemplate,
   bindings: ShellBindings,
-): readonly (readonly string[])[] {
-  if (words.length === 0) return [];
-  const head = words[0] ?? "";
-  const rest = words.slice(1);
+): readonly CommandTemplate[] {
+  if (template.before.length === 0) return [];
+  const head = template.before[0] ?? "";
+  const restBefore = template.before.slice(1);
   const exe = normalizeExecutableName(head);
 
   if (exe !== null && TRACKED_RUNNER_EXECUTABLES.has(exe)) {
-    return [[head, ...rest]];
+    return [{ before: [head, ...restBefore], after: template.after }];
   }
 
   const varName = extractVariableRefName(head);
   if (varName !== null) {
     const tracked = bindings.variables.get(varName);
     if (tracked !== undefined) {
-      return tracked.map((prefix) => [...prefix, ...rest]);
+      return tracked.map((inner) => ({
+        before: [...inner.before, ...restBefore],
+        after: [...template.after, ...inner.after],
+      }));
     }
   }
 
   const trackedFunc = bindings.functions.get(head);
   if (trackedFunc !== undefined) {
-    return trackedFunc.map((prefix) => [...prefix, ...rest]);
+    return trackedFunc.map((inner) => ({
+      before: [...inner.before, ...restBefore],
+      after: [...template.after, ...inner.after],
+    }));
   }
 
   return [];
@@ -271,12 +314,12 @@ export function recordFunctionBinding(
   bodySegments: readonly ParsedSegment[],
   bindings: ShellBindings,
 ): void {
-  const resolved: (readonly string[])[] = [];
+  const resolved: CommandTemplate[] = [];
   for (const segment of bodySegments) {
     if (segment.pipedFrom !== null) continue;
-    const candidate = extractCommandPrefixWords(segment.text);
-    for (const prefix of resolvePrefixWords(candidate, bindings)) {
-      resolved.push(prefix);
+    const candidate = extractCommandTemplate(segment.text);
+    for (const template of resolveCommandTemplate(candidate, bindings)) {
+      resolved.push(template);
     }
   }
   if (resolved.length > 0) {
@@ -291,10 +334,10 @@ export function recordArrayBinding(
   rawElementsText: string,
   bindings: ShellBindings,
 ): void {
-  const elements = stripTrailingPositionalParams(
+  const template = splitCommandTemplate(
     stripRedirectionWords(splitShellWords(rawElementsText)),
   );
-  const resolved = resolvePrefixWords(elements, bindings);
+  const resolved = resolveCommandTemplate(template, bindings);
   if (resolved.length > 0) {
     bindings.variables.set(name, resolved);
   } else {
@@ -325,11 +368,14 @@ export function recordScalarBindings(
   }
 
   for (const assignment of assignments) {
-    const resolved: (readonly string[])[] = [];
-    for (const segmentText of extractFirstPipelineSegments(assignment.value)) {
-      const candidate = extractCommandPrefixWords(segmentText);
-      for (const prefix of resolvePrefixWords(candidate, bindings)) {
-        resolved.push(prefix);
+    const expandedValue = substituteScalarVariables(assignment.value, bindings);
+    bindings.scalars.set(assignment.name, expandedValue);
+
+    const resolved: CommandTemplate[] = [];
+    for (const segmentText of extractFirstPipelineSegments(expandedValue)) {
+      const candidate = extractCommandTemplate(segmentText);
+      for (const template of resolveCommandTemplate(candidate, bindings)) {
+        resolved.push(template);
       }
     }
     if (resolved.length > 0) {
@@ -368,14 +414,22 @@ export function expandTrackedInvocation(
   if (varName !== null) {
     const tracked = bindings.variables.get(varName);
     if (tracked !== undefined) {
-      return tracked.map((prefix) => [...prefix, ...rest]);
+      return tracked.map((template) => [
+        ...template.before,
+        ...rest,
+        ...template.after,
+      ]);
     }
     return [];
   }
 
   const trackedFunc = bindings.functions.get(head);
   if (trackedFunc !== undefined) {
-    return trackedFunc.map((prefix) => [...prefix, ...rest]);
+    return trackedFunc.map((template) => [
+      ...template.before,
+      ...rest,
+      ...template.after,
+    ]);
   }
 
   return [];
@@ -383,7 +437,7 @@ export function expandTrackedInvocation(
 
 export function isTextOnlyProgramSegment(
   segmentText: string,
-  pipedTo: string | null,
+  pipelineTail: readonly string[],
   bindings: ShellBindings,
 ): boolean {
   const { head } = getCommandWords(segmentText);
@@ -391,13 +445,13 @@ export function isTextOnlyProgramSegment(
   if (exe === null) return false;
 
   if (exe === "echo" || exe === "printf") {
-    if (pipedTo !== null) {
-      const pipeCmd = getCommandWords(pipedTo);
+    for (const stage of pipelineTail) {
+      const pipeCmd = getCommandWords(stage);
       const nextHead = normalizeExecutableName(pipeCmd.head);
       if (nextHead !== null && SHELL_PIPE_EXEC_TARGETS.has(nextHead)) {
         return false;
       }
-      if (ghReadsStdinAsRequest(pipedTo)) return false;
+      if (ghReadsStdinAsRequest(stage)) return false;
       if (isTrackedCommandHead(pipeCmd.words, pipeCmd.cmdIndex, bindings)) {
         return false;
       }
@@ -405,7 +459,7 @@ export function isTextOnlyProgramSegment(
     return true;
   }
 
-  if (exe === "grep" || exe === "rg") {
+  if (exe === "grep" || exe === "rg" || exe === "ag" || exe === "ack") {
     return true;
   }
 

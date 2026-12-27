@@ -294,7 +294,7 @@ describe("merge-safety finding 6: unbalanced syntax without a merge signature", 
 });
 
 describe("merge-safety raw-text backstop", () => {
-  test("refuses unattributed merge spellings that bypass tracking with a merge could not be ruled out", () => {
+  test("refuses unattributed and split-variable or piped merge spellings", () => {
     const cases: readonly string[] = [
       "a=g; b=h; ${a}${b} pr merge 7",
       "a=g; b=h; ${a}${b} pr -R o/r merge 7",
@@ -308,8 +308,10 @@ describe("merge-safety raw-text backstop", () => {
       const verdict = checkBash(command);
       expect(verdict.decision).toBe("refuse");
       if (verdict.decision === "refuse") {
-        expect(verdict.cause).toContain("a merge could not be ruled out");
         expect(verdict.repair).toContain("merge-pr.sh");
+        if (command.startsWith("alias ")) {
+          expect(verdict.cause).toContain("a merge could not be ruled out");
+        }
       }
     }
   });

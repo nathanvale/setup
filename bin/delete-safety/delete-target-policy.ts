@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { lstatSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import {
 	basename,
@@ -13,6 +13,7 @@ import {
 import {
 	isSamePathForComparison,
 	resolveLocalCanonicalPath,
+	resolvePhysicalLocalPath,
 	resolveRemoteCanonicalPath,
 } from './temp-root'
 
@@ -24,6 +25,8 @@ export const REMOTE_HOME_PATH = posix.join(
 	'home',
 	'__remote_home__',
 )
+
+export type DeleteTargetMode = 'recursive-or-directory' | 'file-only'
 
 export type DeleteTargetPolicyVerdict =
 	| { readonly refused: false }
@@ -76,12 +79,26 @@ function isSymlinkEntry(targetPath: string): boolean {
 	}
 }
 
+function isExistingNonDirectory(
+	targetPath: string,
+	followFinalSymlink: boolean,
+): boolean {
+	try {
+		const stat = followFinalSymlink
+			? statSync(targetPath)
+			: lstatSync(targetPath)
+		return !stat.isDirectory()
+	} catch {
+		return false
+	}
+}
+
 function stripTrailingSlashes(pathValue: string): string {
 	if (pathValue === sep || pathValue === '/') return pathValue
 	return pathValue.replace(/\/+$/, '') || '/'
 }
 
-function followsFinalSymlink(rawPath: string): boolean {
+export function followsFinalSymlink(rawPath: string): boolean {
 	return (
 		rawPath === '.' ||
 		rawPath === '..' ||
@@ -113,15 +130,10 @@ export function resolveTargetCanonicalPath(
 		return resolveRemoteCanonicalPath(posix.resolve(cwd, rawPath))
 	}
 	if (!isAbsolute(rawPath) && cwd === null) return null
-	const absolute = isAbsolute(rawPath) ? rawPath : resolve(cwd ?? sep, rawPath)
-	if (followsFinalSymlink(rawPath)) {
-		return resolveLocalCanonicalPath(absolute)
-	}
-	const normalized = resolve(absolute)
-	if (normalized === sep) return sep
-	const resolvedParent = resolveLocalCanonicalPath(dirname(normalized))
-	const leaf = basename(normalized)
-	return resolvedParent === sep ? join(sep, leaf) : join(resolvedParent, leaf)
+	const rawAbsolute = isAbsolute(rawPath)
+		? rawPath
+		: `${stripTrailingSlashes(cwd ?? sep)}${sep}${rawPath}`
+	return resolvePhysicalLocalPath(rawAbsolute, followsFinalSymlink(rawPath))
 }
 
 function findEnclosingGitRepoRoot(targetPath: string): string | null {
@@ -178,6 +190,7 @@ function checkRemoteHomePath(
 	rawWord: string,
 	segments: readonly string[],
 	host: string,
+	canRemoveFolder: boolean,
 ): DeleteTargetPolicyVerdict {
 	const top = segments[0]
 	const isUserHome = (top === 'Users' || top === 'home') && segments.length === 2
@@ -188,6 +201,7 @@ function checkRemoteHomePath(
 			repair: DELETE_TARGET_REPAIR_LINE,
 		}
 	}
+	if (!canRemoveFolder) return { refused: false }
 	const isUserHomeChild =
 		(top === 'Users' || top === 'home') && segments.length === 3
 	const isRootHomeChild = top === 'root' && segments.length === 2
@@ -206,8 +220,13 @@ export function checkDeleteTargetPolicy(params: {
 	readonly resolvedPath: string
 	readonly host: string
 	readonly env: Readonly<Record<string, string | undefined>>
+	readonly deleteMode?: DeleteTargetMode
+	readonly followFinalSymlink?: boolean
 }): DeleteTargetPolicyVerdict {
 	const { rawWord, resolvedPath, host, env } = params
+	const canRemoveFolder =
+		(params.deleteMode ?? 'recursive-or-directory') === 'recursive-or-directory'
+	const followFinal = params.followFinalSymlink ?? false
 	const segments = resolvedPath.split('/').filter(Boolean)
 
 	if (segments.length === 0) {
@@ -220,17 +239,28 @@ export function checkDeleteTargetPolicy(params: {
 
 	if (isTopLevelEquivalent(segments)) {
 		const isRemoteRootHome = host !== 'local' && segments[0] === 'root'
-		return {
-			refused: true,
-			cause: isRemoteRootHome
-				? `Refused delete of "${rawWord}" on ${host}: target is the remote home top-level folder (${resolvedPath}).`
-				: `Refused delete of "${rawWord}": target is a top-level folder directly inside / (${resolvedPath}).`,
-			repair: DELETE_TARGET_REPAIR_LINE,
+		if (isRemoteRootHome) {
+			return {
+				refused: true,
+				cause: `Refused delete of "${rawWord}" on ${host}: target is the remote home top-level folder (${resolvedPath}).`,
+				repair: DELETE_TARGET_REPAIR_LINE,
+			}
 		}
+		if (
+			canRemoveFolder &&
+			(host !== 'local' || !isExistingNonDirectory(resolvedPath, followFinal))
+		) {
+			return {
+				refused: true,
+				cause: `Refused delete of "${rawWord}": target is a top-level folder directly inside / (${resolvedPath}).`,
+				repair: DELETE_TARGET_REPAIR_LINE,
+			}
+		}
+		return { refused: false }
 	}
 
 	if (host !== 'local') {
-		return checkRemoteHomePath(rawWord, segments, host)
+		return checkRemoteHomePath(rawWord, segments, host, canRemoveFolder)
 	}
 
 	const localHomes = collectLocalHomeCandidates(env)
@@ -260,6 +290,12 @@ export function checkDeleteTargetPolicy(params: {
 
 	const parentDir = dirname(resolvedPath)
 	if (localHomes.some((home) => isSamePathForComparison(parentDir, home))) {
+		if (
+			!canRemoveFolder ||
+			isExistingNonDirectory(resolvedPath, followFinal)
+		) {
+			return { refused: false }
+		}
 		if (isGitIgnoredInRepo(resolvedPath)) {
 			return { refused: false }
 		}

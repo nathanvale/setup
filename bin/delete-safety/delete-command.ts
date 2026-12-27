@@ -10,6 +10,7 @@ import {
 	type DeleteCheckVerdict,
 	evaluateTargetWord,
 	resolveKnownDirectoryPath,
+	TEMP_ROOT_REPAIR_LINE,
 } from './delete-target'
 import { type MktempDirSpec, parseMktempDirSpec } from './session-ledger-record'
 import type { LedgerEntry } from './session-ledger'
@@ -105,7 +106,9 @@ function parseSshInvocation(
 	}
 	const host = words[i]
 	if (!host) return null
-	const remoteParts = words.slice(i + 1)
+	const rawRemoteParts = words.slice(i + 1)
+	const remoteParts =
+		rawRemoteParts[0] === '--' ? rawRemoteParts.slice(1) : rawRemoteParts
 	if (remoteParts.length === 0) return null
 	return { host, remoteCommand: remoteParts.join(' ') }
 }
@@ -255,7 +258,7 @@ function findDeleteTargets(args: readonly string[]): readonly string[] | null {
 		searchRoots.push(arg)
 	}
 	const roots = searchRoots.length > 0 ? searchRoots : ['.']
-	return [...roots, ...actionTargets]
+	return [...actionTargets, ...roots]
 }
 
 function checkTargets(
@@ -324,6 +327,7 @@ function checkSegment(
 						verdict: {
 							decision: 'refuse',
 							cause: `Refused delete via xargs ${wrappedExe}: targets from stdin are unknown and could resolve inside a temp root.`,
+							repair: TEMP_ROOT_REPAIR_LINE,
 						},
 						nextCwd,
 					}
@@ -367,6 +371,7 @@ function checkCommandWithContext(
 			? {
 					decision: 'refuse',
 					cause: 'Refused delete command: shell nesting too deep to verify safely.',
+					repair: TEMP_ROOT_REPAIR_LINE,
 				}
 			: { decision: 'allow' }
 	}
@@ -376,6 +381,7 @@ function checkCommandWithContext(
 			? {
 					decision: 'refuse',
 					cause: 'Refused delete command: shell syntax could not be parsed safely.',
+					repair: TEMP_ROOT_REPAIR_LINE,
 				}
 			: { decision: 'allow' }
 	}
@@ -393,8 +399,9 @@ export function checkDeleteCommand(params: {
 	readonly cwd: string | null
 	readonly env: Readonly<Record<string, string | undefined>>
 	readonly recordedEntries: readonly LedgerEntry[]
+	readonly tempRoots?: readonly string[]
 }): DeleteCheckVerdict {
-	const tempRoots = collectTempRoots(params.env)
+	const tempRoots = params.tempRoots ?? collectTempRoots(params.env)
 	return checkCommandWithContext(params.command, {
 		host: 'local',
 		cwd: params.cwd,

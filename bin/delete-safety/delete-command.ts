@@ -140,7 +140,7 @@ function resolveDirectoryChangeCwd(
 	return { kind: 'known', cwd, lexicalCwd }
 }
 
-function parseSshInvocation(
+export function parseSshInvocation(
 	words: readonly string[],
 	cmdIndex: number,
 ): { readonly host: string; readonly remoteCommand: string } | null {

@@ -9,7 +9,8 @@ export interface SessionCandidate {
 export type TranscriptLoadResult =
   | { readonly status: "ok"; readonly candidates: readonly SessionCandidate[] }
   | { readonly status: "missing" }
-  | { readonly status: "unreadable" };
+  | { readonly status: "unreadable" }
+  | { readonly status: "malformed-line"; readonly lineNumber: number };
 
 const PASTED_CONTENT_PATTERN =
   /<pasted_content\b[^>]*>[\s\S]*?<\/pasted_content>/gi;
@@ -20,8 +21,17 @@ const SYSTEM_REMINDER_PATTERN =
 const BASH_BLOCK_PATTERN =
   /<(bash-input|bash-stdout|bash-stderr)\b[^>]*>[\s\S]*?<\/\1>/gi;
 
+interface PullRequestReference {
+  readonly number: number;
+  readonly repository: string | null;
+}
+
+const QUALIFIED_REFERENCE_PATTERN =
+  /(?:^|[\s([{"'`,;:])([A-Za-z0-9._/-]+)?#(\d+)(?![0-9A-Za-z])/g;
+
+const PULL_REQUEST_WORD_PATTERN = /^(?:pr|prs|pull|pulls)$/i;
+
 const PR_NUMBER_PATTERNS: readonly RegExp[] = [
-  /(?:^|[\s([{"'`,;:]|[A-Za-z0-9._/-]+)#(\d+)(?![0-9A-Za-z])/g,
   /\bpr\s+#?(\d+)(?![0-9A-Za-z])/gi,
   /\bpull\s+request\s+#?(\d+)(?![0-9A-Za-z])/gi,
   /\/pull\/(\d+)(?![0-9])/gi,
@@ -59,20 +69,65 @@ export function extractQuotedSegments(why: string): readonly string[] {
   return segments;
 }
 
-export function extractPullRequestNumbers(text: string): ReadonlySet<number> {
-  const numbers = new Set<number>();
-  for (const template of PR_NUMBER_PATTERNS) {
-    const pattern = new RegExp(template.source, template.flags);
-    let match = pattern.exec(text);
-    while (match !== null) {
-      const parsed = Number.parseInt(match[1] ?? "", 10);
-      if (Number.isSafeInteger(parsed) && parsed > 0) {
-        numbers.add(parsed);
-      }
-      match = pattern.exec(text);
-    }
+function collectReferences(
+  template: RegExp,
+  text: string,
+  read: (match: RegExpExecArray) => PullRequestReference | null,
+): PullRequestReference[] {
+  const references: PullRequestReference[] = [];
+  const pattern = new RegExp(template.source, template.flags);
+  let match = pattern.exec(text);
+  while (match !== null) {
+    const reference = read(match);
+    if (reference !== null) references.push(reference);
+    match = pattern.exec(text);
   }
-  return numbers;
+  return references;
+}
+
+function readPullRequestNumber(raw: string | undefined): number | null {
+  const parsed = Number.parseInt(raw ?? "", 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function extractPullRequestReferences(
+  text: string,
+): readonly PullRequestReference[] {
+  const qualified = collectReferences(QUALIFIED_REFERENCE_PATTERN, text, (match) => {
+    const number = readPullRequestNumber(match[2]);
+    if (number === null) return null;
+    const qualifier = match[1] ?? null;
+    const repository =
+      qualifier === null || PULL_REQUEST_WORD_PATTERN.test(qualifier)
+        ? null
+        : qualifier;
+    return { number, repository };
+  });
+  const unqualified = PR_NUMBER_PATTERNS.flatMap((template) =>
+    collectReferences(template, text, (match) => {
+      const number = readPullRequestNumber(match[1]);
+      return number === null ? null : { number, repository: null };
+    }),
+  );
+  return [...qualified, ...unqualified];
+}
+
+function lastPathPart(name: string): string {
+  return name.split("/").filter((part) => part.length > 0).pop() ?? name;
+}
+
+function referenceNamesRequest(
+  reference: PullRequestReference,
+  repository: string,
+  pullRequestNumber: number,
+): boolean {
+  if (reference.number !== pullRequestNumber) return false;
+  if (reference.repository === null) return true;
+  const named = reference.repository.toLowerCase();
+  const requested = repository.toLowerCase();
+  if (named === requested) return true;
+  if (named.includes("/") && requested.includes("/")) return false;
+  return lastPathPart(named) === lastPathPart(requested);
 }
 
 function extractMessageText(message: unknown): string | null {
@@ -119,7 +174,13 @@ export function loadSessionCandidates(
   const candidates: SessionCandidate[] = [];
   let lastAssistantText: string | null = null;
 
-  for (const rawLine of rawText.split("\n")) {
+  const lines = rawText.split("\n");
+  let lastLineIndex = lines.length - 1;
+  while (lastLineIndex >= 0 && (lines[lastLineIndex] ?? "").trim().length === 0) {
+    lastLineIndex--;
+  }
+
+  for (const [index, rawLine] of lines.entries()) {
     const line = rawLine.trim();
     if (line.length === 0) continue;
 
@@ -127,9 +188,13 @@ export function loadSessionCandidates(
     try {
       parsed = JSON.parse(line);
     } catch {
-      continue;
+      if (index === lastLineIndex) continue;
+      return { status: "malformed-line", lineNumber: index + 1 };
     }
-    if (!isPlainRecord(parsed)) continue;
+    if (!isPlainRecord(parsed)) {
+      if (index === lastLineIndex) continue;
+      return { status: "malformed-line", lineNumber: index + 1 };
+    }
 
     if (parsed.type === "assistant" && isNonSidechain(parsed)) {
       const assistantText = extractMessageText(parsed.message);
@@ -155,21 +220,19 @@ export function loadSessionCandidates(
 
 function candidateMatchesPullRequest(
   candidate: SessionCandidate,
+  repository: string,
   pullRequestNumber: number,
 ): boolean {
-  const messageNumbers = extractPullRequestNumbers(candidate.text);
-  if (messageNumbers.has(pullRequestNumber)) {
-    return true;
-  }
-  if (messageNumbers.size > 0) {
-    return false;
+  const names = (reference: PullRequestReference): boolean =>
+    referenceNamesRequest(reference, repository, pullRequestNumber);
+  const messageReferences = extractPullRequestReferences(candidate.text);
+  if (messageReferences.length > 0) {
+    return messageReferences.some(names);
   }
   if (candidate.lastAssistantText === null) {
     return false;
   }
-  return extractPullRequestNumbers(candidate.lastAssistantText).has(
-    pullRequestNumber,
-  );
+  return extractPullRequestReferences(candidate.lastAssistantText).some(names);
 }
 
 export function checkSessionTypedYes(params: {
@@ -177,18 +240,14 @@ export function checkSessionTypedYes(params: {
   readonly pullRequestNumber: number;
   readonly why: string;
   readonly transcriptPath: string | undefined;
-  readonly standingPermissionNote?: string | undefined;
 }): MergeCheckVerdict {
-  const suffix = params.standingPermissionNote
-    ? ` (${params.standingPermissionNote}.)`
-    : "";
   const repair = `ask Nathan in this session, then run \`tools/merge-pr.sh ${params.repository} ${params.pullRequestNumber} 'Nathan 19:26: "Yes, merge ${params.pullRequestNumber}"'\` with his exact words.`;
 
   const quotedSegments = extractQuotedSegments(params.why);
   if (quotedSegments.length === 0) {
     return {
       decision: "refuse",
-      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no quoted words of 2 or more characters in WHY.${suffix}`,
+      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no quoted words of 2 or more characters in WHY.`,
       repair,
     };
   }
@@ -197,15 +256,23 @@ export function checkSessionTypedYes(params: {
   if (loaded.status === "missing") {
     return {
       decision: "refuse",
-      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no session transcript path to verify Nathan's yes.${suffix}`,
+      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no session transcript path to verify Nathan's yes.`,
       repair,
     };
   }
   if (loaded.status === "unreadable") {
     return {
       decision: "refuse",
-      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} cannot read the session transcript to verify Nathan's yes.${suffix}`,
+      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} cannot read the session transcript to verify Nathan's yes.`,
       repair,
+    };
+  }
+
+  if (loaded.status === "malformed-line") {
+    return {
+      decision: "refuse",
+      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} cannot trust the session transcript: line ${loaded.lineNumber} is not a valid JSON entry and is not the last line still being written.`,
+      repair: `${repair.replace(/\.$/, "")}, once the transcript at line ${loaded.lineNumber} is readable again; if it stays broken, start a new session and ask there.`,
     };
   }
 
@@ -216,7 +283,13 @@ export function checkSessionTypedYes(params: {
       normalizedMessage.includes(segment),
     );
     if (!wordsMatch) continue;
-    if (candidateMatchesPullRequest(candidate, params.pullRequestNumber)) {
+    if (
+      candidateMatchesPullRequest(
+        candidate,
+        params.repository,
+        params.pullRequestNumber,
+      )
+    ) {
       return { decision: "allow" };
     }
     matchedWordsWithoutPr = true;
@@ -225,14 +298,14 @@ export function checkSessionTypedYes(params: {
   if (matchedWordsWithoutPr) {
     return {
       decision: "refuse",
-      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has quoted words in this session, but they do not name pull request #${params.pullRequestNumber}.${suffix}`,
+      cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has quoted words in this session, but they do not name pull request #${params.pullRequestNumber}.`,
       repair,
     };
   }
 
   return {
     decision: "refuse",
-    cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no matching yes. The quoted words were not found in a message Nathan typed in this session.${suffix}`,
+    cause: `refused: merge of ${params.repository}#${params.pullRequestNumber} has no matching yes. The quoted words were not found in a message Nathan typed in this session.`,
     repair,
   };
 }

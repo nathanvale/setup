@@ -19,6 +19,7 @@ export interface ParsedSegment {
   readonly text: string;
   readonly heredocBodies: readonly string[];
   readonly herestringBodies: readonly string[];
+  readonly expansionCommands: readonly string[];
   readonly pipedFrom: string | null;
 }
 

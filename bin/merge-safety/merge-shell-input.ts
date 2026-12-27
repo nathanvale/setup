@@ -1,9 +1,19 @@
-import { splitShellWords } from "../git-safety/shell-tokenizer";
+import {
+  extractCommandSubstitutions,
+  splitShellWords,
+} from "../git-safety/shell-tokenizer";
+
+export interface ShellInputBodies {
+  readonly heredocs: ReadonlyMap<string, string>;
+  readonly herestrings: ReadonlyMap<string, string>;
+  readonly expansions: ReadonlyMap<string, readonly string[]>;
+}
 
 interface PendingHeredoc {
   readonly marker: string;
   readonly delimiter: string;
   readonly strip: boolean;
+  readonly expands: boolean;
 }
 
 interface CommentStripState {
@@ -16,6 +26,7 @@ interface CommentStripState {
   pendingHeredocs: PendingHeredoc[];
   readonly heredocs: Map<string, string>;
   readonly herestrings: Map<string, string>;
+  readonly expansions: Map<string, readonly string[]>;
   unterminatedHeredoc: boolean;
 }
 
@@ -26,7 +37,11 @@ const HERESTRING_DELIM_PATTERN = /[\s;&|()<>\n]/;
 function readHereStringWord(
   command: string,
   start: number,
-): { readonly value: string; readonly next: number } | null {
+): {
+  readonly value: string;
+  readonly raw: string;
+  readonly next: number;
+} | null {
   let pos = start;
   while (pos < command.length && (command[pos] === " " || command[pos] === "\t")) {
     pos++;
@@ -78,7 +93,7 @@ function readHereStringWord(
   if (pos === wordStart) return null;
   const raw = command.slice(wordStart, pos);
   const words = splitShellWords(raw);
-  return { value: words[0] ?? raw, next: pos };
+  return { value: words[0] ?? raw, raw, next: pos };
 }
 
 function readHeredocDelimiter(
@@ -87,6 +102,7 @@ function readHeredocDelimiter(
 ): {
   readonly delimiter: string;
   readonly strip: boolean;
+  readonly expands: boolean;
   readonly next: number;
 } | null {
   let pos = start;
@@ -100,19 +116,25 @@ function readHeredocDelimiter(
     while (pos < command.length && command[pos] !== ch) pos++;
     const delimiter = command.slice(delimStart, pos);
     if (pos < command.length) pos++;
-    return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
+    return delimiter.length > 0
+      ? { delimiter, strip, expands: false, next: pos }
+      : null;
   }
   if (ch === "\\") {
     pos++;
     const delimStart = pos;
     while (pos < command.length && /\S/.test(command[pos] ?? "")) pos++;
     const delimiter = command.slice(delimStart, pos);
-    return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
+    return delimiter.length > 0
+      ? { delimiter, strip, expands: false, next: pos }
+      : null;
   }
   const delimStart = pos;
   while (pos < command.length && /[A-Za-z0-9_]/.test(command[pos] ?? "")) pos++;
   const delimiter = command.slice(delimStart, pos);
-  return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
+  return delimiter.length > 0
+    ? { delimiter, strip, expands: true, next: pos }
+    : null;
 }
 
 function consumePendingHeredocs(state: CommentStripState): void {
@@ -131,7 +153,7 @@ function consumePendingHeredocs(state: CommentStripState): void {
       const rawLine = command.slice(lineStart, state.i);
       const compared = heredoc.strip ? rawLine.replace(/^\t+/, "") : rawLine;
       if (state.i < command.length) state.i++;
-      if (compared.trim() === heredoc.delimiter) {
+      if (compared === heredoc.delimiter) {
         foundEnd = true;
         break;
       }
@@ -141,6 +163,12 @@ function consumePendingHeredocs(state: CommentStripState): void {
       state.unterminatedHeredoc = true;
     }
     state.heredocs.set(heredoc.marker, body);
+    if (heredoc.expands) {
+      state.expansions.set(
+        heredoc.marker,
+        extractCommandSubstitutions(body.replace(/'/g, "\\'")),
+      );
+    }
   }
 }
 
@@ -209,6 +237,7 @@ function stepNormalCommentStrip(state: CommentStripState): void {
     if (parsed !== null) {
       const marker = `__MERGE_SAFETY_HERESTRING_${state.herestrings.size}__`;
       state.herestrings.set(marker, parsed.value);
+      state.expansions.set(marker, extractCommandSubstitutions(parsed.raw));
       state.out += ` ${marker} `;
       state.i = parsed.next;
       return;
@@ -229,6 +258,7 @@ function stepNormalCommentStrip(state: CommentStripState): void {
         marker,
         delimiter: parsed.delimiter,
         strip: parsed.strip,
+        expands: parsed.expands,
       });
       state.out += ` ${marker} `;
       state.i = parsed.next;
@@ -248,8 +278,7 @@ function stepNormalCommentStrip(state: CommentStripState): void {
 
 export function preprocessShellCommand(command: string): {
   readonly text: string;
-  readonly heredocs: ReadonlyMap<string, string>;
-  readonly herestrings: ReadonlyMap<string, string>;
+  readonly bodies: ShellInputBodies;
   readonly unterminatedHeredoc: boolean;
 } {
   const state: CommentStripState = {
@@ -262,6 +291,7 @@ export function preprocessShellCommand(command: string): {
     pendingHeredocs: [],
     heredocs: new Map(),
     herestrings: new Map(),
+    expansions: new Map(),
     unterminatedHeredoc: false,
   };
 
@@ -295,8 +325,11 @@ export function preprocessShellCommand(command: string): {
 
   return {
     text: state.out,
-    heredocs: state.heredocs,
-    herestrings: state.herestrings,
+    bodies: {
+      heredocs: state.heredocs,
+      herestrings: state.herestrings,
+      expansions: state.expansions,
+    },
     unterminatedHeredoc:
       state.unterminatedHeredoc || state.pendingHeredocs.length > 0,
   };
@@ -304,20 +337,22 @@ export function preprocessShellCommand(command: string): {
 
 export function extractShellInputMarkers(
   text: string,
-  heredocs: ReadonlyMap<string, string>,
-  herestrings: ReadonlyMap<string, string>,
+  { heredocs, herestrings, expansions }: ShellInputBodies,
 ): {
   readonly cleanedText: string;
   readonly heredocBodies: readonly string[];
   readonly herestringBodies: readonly string[];
+  readonly expansionCommands: readonly string[];
 } {
   const heredocBodies: string[] = [];
   const herestringBodies: string[] = [];
+  const expansionCommands: string[] = [];
   let cleaned = text;
   if (heredocs.size > 0 && cleaned.includes("__MERGE_SAFETY_HEREDOC_")) {
     cleaned = cleaned.replace(HEREDOC_MARKER_PATTERN, (marker) => {
       const body = heredocs.get(marker);
       if (body !== undefined) heredocBodies.push(body);
+      expansionCommands.push(...(expansions.get(marker) ?? []));
       return "";
     });
   }
@@ -325,6 +360,7 @@ export function extractShellInputMarkers(
     cleaned = cleaned.replace(HERESTRING_MARKER_PATTERN, (marker) => {
       const body = herestrings.get(marker);
       if (body !== undefined) herestringBodies.push(body);
+      expansionCommands.push(...(expansions.get(marker) ?? []));
       return "";
     });
   }
@@ -332,5 +368,6 @@ export function extractShellInputMarkers(
     cleanedText: cleaned.trim(),
     heredocBodies,
     herestringBodies,
+    expansionCommands,
   };
 }

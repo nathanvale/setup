@@ -45,6 +45,14 @@ interface ParsedMergeHookPayload {
   readonly transcriptPath: string | undefined;
 }
 
+function readRunCommandInput(
+  args: Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  return typeof args?.CommandLine === "string"
+    ? { command: args.CommandLine }
+    : {};
+}
+
 function parseMergeHookPayload(value: unknown): ParsedMergeHookPayload | null {
   if (!isPlainRecord(value)) return null;
 
@@ -59,10 +67,8 @@ function parseMergeHookPayload(value: unknown): ParsedMergeHookPayload | null {
     const args = isPlainRecord(toolCall.args) ? toolCall.args : undefined;
     const toolName = toolCall.name === "run_command" ? "Bash" : toolCall.name;
     const toolInput =
-      toolCall.name === "run_command" &&
-      args &&
-      typeof args.CommandLine === "string"
-        ? { command: args.CommandLine }
+      toolCall.name === "run_command"
+        ? readRunCommandInput(args)
         : args;
     const transcriptPath =
       typeof value.transcript_path === "string"
@@ -145,14 +151,18 @@ function verifyMergeScriptInvocation(
     return { decision: "allow" };
   }
 
-  const standingNote =
-    standing.status === "malformed" ? standing.detail : undefined;
-
-  if (!why || why.trim().length === 0) {
-    const suffix = standingNote ? ` (${standingNote}.)` : "";
+  if (standing.status === "malformed") {
     return {
       decision: "refuse",
-      cause: `refused: merge of ${repository}#${pullRequestNumber} is missing WHY with Nathan's quoted words.${suffix}`,
+      cause: `refused: merge of ${repository}#${pullRequestNumber} cannot be checked: the ${standing.detail}, so neither standing permission nor a typed yes is trusted.`,
+      repair: `fix ${standing.path} so it holds a JSON array of { "repository", "from", "until" (optional), "source" } entries, or move it aside if it is not wanted, then run the merge again.`,
+    };
+  }
+
+  if (!why || why.trim().length === 0) {
+    return {
+      decision: "refuse",
+      cause: `refused: merge of ${repository}#${pullRequestNumber} is missing WHY with Nathan's quoted words.`,
       repair: `ask Nathan in this session, then run \`tools/merge-pr.sh ${repository} ${pullRequestNumber} 'Nathan 19:26: "Yes, merge ${pullRequestNumber}"'\` with his exact words.`,
     };
   }
@@ -162,7 +172,6 @@ function verifyMergeScriptInvocation(
     pullRequestNumber,
     why,
     transcriptPath: input.transcriptPath,
-    standingPermissionNote: standingNote,
   });
 }
 
@@ -172,7 +181,13 @@ export function checkMergeToolCall(
   if (input.toolName === "Bash") {
     const command = input.toolInput?.command;
     if (typeof command !== "string") {
-      return { decision: "allow" };
+      return {
+        decision: "refuse",
+        cause:
+          "refused: the Bash tool input has no command string, so merge-safety cannot check what would run.",
+        repair:
+          "send the shell command as a string in the tool input's `command` field (or `CommandLine` for run_command)",
+      };
     }
     return checkMergeBashCommand({
       command,

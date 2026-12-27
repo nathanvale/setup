@@ -4,7 +4,7 @@ import {
   normalizeExecutableName,
 } from "../git-safety/shell-tokenizer";
 
-const STDIN_FIELD_PATTERN = /^[^=]+=@-$/;
+const STDIN_FIELD_PATTERN = /^query=@-$/;
 const GHH_EXEC_OPTIONS_WITH_VALUE = new Set([
   "-a",
   "--account",

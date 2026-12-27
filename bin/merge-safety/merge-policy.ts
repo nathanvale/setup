@@ -111,7 +111,11 @@ export interface StandingPermissionEntry {
 export type StandingPermissionResult =
   | { readonly status: "allowed"; readonly entry: StandingPermissionEntry }
   | { readonly status: "none" }
-  | { readonly status: "malformed"; readonly detail: string };
+  | {
+      readonly status: "malformed";
+      readonly path: string;
+      readonly detail: string;
+    };
 
 const ISO_TIMESTAMP_PATTERN =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -184,6 +188,7 @@ export function checkStandingPermission(params: {
     if (code === "ENOENT") return { status: "none" };
     return {
       status: "malformed",
+      path: permissionPath,
       detail: `standing permission file at ${permissionPath} could not be read`,
     };
   }
@@ -194,6 +199,7 @@ export function checkStandingPermission(params: {
   } catch {
     return {
       status: "malformed",
+      path: permissionPath,
       detail: `standing permission file at ${permissionPath} is malformed JSON`,
     };
   }
@@ -201,19 +207,26 @@ export function checkStandingPermission(params: {
   if (!Array.isArray(parsed)) {
     return {
       status: "malformed",
+      path: permissionPath,
       detail: `standing permission file at ${permissionPath} must be a JSON array`,
     };
   }
 
-  const nowMs = params.now().getTime();
+  const entries: StandingPermissionEntry[] = [];
   for (const item of parsed) {
     const entry = parseStandingPermissionEntry(item);
     if (entry === null) {
       return {
         status: "malformed",
+      path: permissionPath,
         detail: `standing permission file at ${permissionPath} has a malformed entry`,
       };
     }
+    entries.push(entry);
+  }
+
+  const nowMs = params.now().getTime();
+  for (const entry of entries) {
     if (
       entry.repository === params.repository &&
       nowMs >= entry.fromMs &&

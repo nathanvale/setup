@@ -115,13 +115,12 @@ describe("merge-safety hook runtime fail-closed and non-merge safety", () => {
     }
   });
 
-  test("skips malformed JSONL lines, allows when a valid matching line exists, refuses when none matches", async () => {
+  test("skips a malformed last line, allows when a valid matching line exists, refuses when the broken line is not last", async () => {
     const dir = makeDir();
     const mixedPath = join(dir, "mixed.jsonl");
     writeFileSync(
       mixedPath,
       [
-        "{not json at all",
         JSON.stringify({
           type: "user",
           origin: { kind: "human" },

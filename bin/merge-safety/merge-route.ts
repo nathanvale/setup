@@ -123,6 +123,13 @@ function commandMaySendAtDepth(command: string, depth: number): boolean {
     for (const segment of segments) {
       if (segmentMaySend(segment.text, functionNames)) return true;
       if (substitutionsMaySend(segment.text, depth)) return true;
+      if (
+        segment.expansionCommands.some((nested) =>
+          commandMaySendAtDepth(nested, depth + 1),
+        )
+      ) {
+        return true;
+      }
     }
   }
   return false;

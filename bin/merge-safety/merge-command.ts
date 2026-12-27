@@ -488,7 +488,10 @@ function checkSegment(
     }
   }
 
-  for (const nested of extractCommandSubstitutions(segment.text)) {
+  for (const nested of [
+    ...extractCommandSubstitutions(segment.text),
+    ...segment.expansionCommands,
+  ]) {
     const nestedVerdict = checkCommandAtDepth(
       nested,
       options,

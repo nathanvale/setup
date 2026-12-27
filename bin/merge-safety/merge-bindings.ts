@@ -3,13 +3,14 @@ import {
   normalizeExecutableName,
   parseGitInvocation,
   splitShellWords,
+  tokenizeShell,
 } from "../git-safety/shell-tokenizer";
 import { MERGE_MUTATION_PATTERN } from "./merge-policy";
 import type { ParsedSegment } from "./merge-request";
 
 export interface ShellBindings {
-  readonly functions: Map<string, readonly string[]>;
-  readonly variables: Map<string, readonly string[]>;
+  readonly functions: Map<string, readonly (readonly string[])[]>;
+  readonly variables: Map<string, readonly (readonly string[])[]>;
 }
 
 export const SHELL_INTERPRETERS = new Set([
@@ -60,10 +61,16 @@ export function extractShellInterpreterCommand(
 
 const REST_MERGE_SIGNATURE_PATTERN = /\/pulls\/\d+\/merge(?![A-Za-z0-9_-])/i;
 const PR_MERGE_SIGNATURE_PATTERN =
-  /\bpr(?:\s+(?:-[A-Za-z0-9_-]+(?:=[^\s]+)?|[^\s-]+))*\s+merge\b/i;
-const SIMPLE_PR_MERGE_PATTERN = /\bpr\s+merge\b/i;
+  /(?<![A-Za-z0-9_-])pr(?:[ \t]+(?:(?:-R|--repo)(?:=[^\s]+|[ \t]+[^\s-]+)?))*[ \t]+merge(?![A-Za-z0-9_-])/;
 const DISABLE_AUTO_ON_PATTERN = /--disable-auto(?!=false\b|=0\b|=f\b)(?=\s|$|=)/i;
 const ENABLE_AUTO_ON_PATTERN = /--auto(?!=false\b|=0\b|=f\b)(?=\s|$|=)/i;
+const STANDALONE_REDIRECT_PATTERN =
+  /^(?:\d+|&)?(?:>>?|<<?|<&|>&|<>|>\||&>>?)$/;
+const ATTACHED_REDIRECT_PATTERN =
+  /^(?:\d+|&)?(?:>>?|<<?|<&|>&|<>|>\||&>>?).+$/;
+const POSITIONAL_WITH_REDIRECT_PATTERN =
+  /^(\$(?:@|\*|\d+|\{(?:@|\*|\d+)\}))(?:\d+|&)?(?:>>?|<<?|<&|>&|<>|>\||&>>?).*$/;
+const ENV_ASSIGN_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const SHELL_PIPE_EXEC_TARGETS = new Set([
   "sh",
   "bash",
@@ -100,10 +107,7 @@ export function cloneShellBindings(bindings: ShellBindings): ShellBindings {
 }
 
 function lineHasPrMergeSignature(line: string): boolean {
-  if (
-    !SIMPLE_PR_MERGE_PATTERN.test(line) &&
-    !PR_MERGE_SIGNATURE_PATTERN.test(line)
-  ) {
+  if (!PR_MERGE_SIGNATURE_PATTERN.test(line)) {
     return false;
   }
   const disablesAuto = DISABLE_AUTO_ON_PATTERN.test(line);
@@ -138,33 +142,93 @@ function stripTrailingPositionalParams(
   return words.slice(0, end);
 }
 
+function stripRedirectionWords(words: readonly string[]): readonly string[] {
+  const cleaned: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] ?? "";
+    if (STANDALONE_REDIRECT_PATTERN.test(word)) {
+      i++;
+      continue;
+    }
+    if (ATTACHED_REDIRECT_PATTERN.test(word)) {
+      continue;
+    }
+    const glued = word.match(POSITIONAL_WITH_REDIRECT_PATTERN);
+    if (glued?.[1]) {
+      cleaned.push(glued[1]);
+      continue;
+    }
+    cleaned.push(word);
+  }
+  return cleaned;
+}
+
+function extractCommandPrefixWords(segmentText: string): readonly string[] {
+  const withoutRedirects = stripRedirectionWords(splitShellWords(segmentText));
+  let start = 0;
+  while (
+    start < withoutRedirects.length &&
+    ENV_ASSIGN_PATTERN.test(withoutRedirects[start] ?? "")
+  ) {
+    start++;
+  }
+  return stripTrailingPositionalParams(withoutRedirects.slice(start));
+}
+
+function extractFirstPipelineSegments(text: string): readonly string[] {
+  const { tokens } = tokenizeShell(text);
+  const segments: string[] = [];
+  let current = "";
+  let inPipeTail = false;
+
+  const flush = (nextOp: string | null): void => {
+    const trimmed = current.trim();
+    if (trimmed.length > 0 && !inPipeTail) {
+      segments.push(trimmed);
+    }
+    inPipeTail = nextOp === "|";
+    current = "";
+  };
+
+  for (const token of tokens) {
+    if (token.type === "operator") {
+      flush(token.value);
+    } else if (token.type === "text") {
+      current += token.value;
+    }
+  }
+  flush(null);
+
+  return segments;
+}
+
 function resolvePrefixWords(
   words: readonly string[],
   bindings: ShellBindings,
-): readonly string[] | null {
-  if (words.length === 0) return null;
+): readonly (readonly string[])[] {
+  if (words.length === 0) return [];
   const head = words[0] ?? "";
   const rest = words.slice(1);
   const exe = normalizeExecutableName(head);
 
   if (exe === "gh" || exe === "ghh") {
-    return [head, ...rest];
+    return [[head, ...rest]];
   }
 
   const varName = extractVariableRefName(head);
   if (varName !== null) {
     const tracked = bindings.variables.get(varName);
     if (tracked !== undefined) {
-      return [...tracked, ...rest];
+      return tracked.map((prefix) => [...prefix, ...rest]);
     }
   }
 
   const trackedFunc = bindings.functions.get(head);
   if (trackedFunc !== undefined) {
-    return [...trackedFunc, ...rest];
+    return trackedFunc.map((prefix) => [...prefix, ...rest]);
   }
 
-  return null;
+  return [];
 }
 
 export function recordFunctionBinding(
@@ -172,17 +236,15 @@ export function recordFunctionBinding(
   bodySegments: readonly ParsedSegment[],
   bindings: ShellBindings,
 ): void {
-  let resolved: readonly string[] | null = null;
+  const resolved: (readonly string[])[] = [];
   for (const segment of bodySegments) {
-    const { words, cmdIndex } = getCommandWords(segment.text);
-    if (cmdIndex < 0) continue;
-    const candidate = stripTrailingPositionalParams(words.slice(cmdIndex));
-    const prefix = resolvePrefixWords(candidate, bindings);
-    if (prefix !== null) {
-      resolved = prefix;
+    if (segment.pipedFrom !== null) continue;
+    const candidate = extractCommandPrefixWords(segment.text);
+    for (const prefix of resolvePrefixWords(candidate, bindings)) {
+      resolved.push(prefix);
     }
   }
-  if (resolved !== null) {
+  if (resolved.length > 0) {
     bindings.functions.set(name, resolved);
   } else {
     bindings.functions.delete(name);
@@ -194,9 +256,11 @@ export function recordArrayBinding(
   rawElementsText: string,
   bindings: ShellBindings,
 ): void {
-  const elements = splitShellWords(rawElementsText);
+  const elements = stripTrailingPositionalParams(
+    stripRedirectionWords(splitShellWords(rawElementsText)),
+  );
   const resolved = resolvePrefixWords(elements, bindings);
-  if (resolved !== null) {
+  if (resolved.length > 0) {
     bindings.variables.set(name, resolved);
   } else {
     bindings.variables.delete(name);
@@ -226,9 +290,14 @@ export function recordScalarBindings(
   }
 
   for (const assignment of assignments) {
-    const valueWords = splitShellWords(assignment.value);
-    const resolved = resolvePrefixWords(valueWords, bindings);
-    if (resolved !== null) {
+    const resolved: (readonly string[])[] = [];
+    for (const segmentText of extractFirstPipelineSegments(assignment.value)) {
+      const candidate = extractCommandPrefixWords(segmentText);
+      for (const prefix of resolvePrefixWords(candidate, bindings)) {
+        resolved.push(prefix);
+      }
+    }
+    if (resolved.length > 0) {
       bindings.variables.set(assignment.name, resolved);
     } else {
       bindings.variables.delete(assignment.name);
@@ -241,8 +310,8 @@ export function expandTrackedInvocation(
   words: readonly string[],
   cmdIndex: number,
   bindings: ShellBindings,
-): readonly string[] | null {
-  if (cmdIndex < 0 || cmdIndex >= words.length) return null;
+): readonly (readonly string[])[] {
+  if (cmdIndex < 0 || cmdIndex >= words.length) return [];
   const head = words[cmdIndex] ?? "";
   const rest = words.slice(cmdIndex + 1);
 
@@ -250,17 +319,17 @@ export function expandTrackedInvocation(
   if (varName !== null) {
     const tracked = bindings.variables.get(varName);
     if (tracked !== undefined) {
-      return [...tracked, ...rest];
+      return tracked.map((prefix) => [...prefix, ...rest]);
     }
-    return null;
+    return [];
   }
 
   const trackedFunc = bindings.functions.get(head);
   if (trackedFunc !== undefined) {
-    return [...trackedFunc, ...rest];
+    return trackedFunc.map((prefix) => [...prefix, ...rest]);
   }
 
-  return null;
+  return [];
 }
 
 export function isTextOnlyProgramSegment(

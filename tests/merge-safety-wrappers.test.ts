@@ -82,6 +82,57 @@ describe("merge-safety finding 1: shell functions wrapping gh or ghh", () => {
       expect(verdict.cause).toContain("GraphQL merge mutation");
     }
   });
+
+  test("refuses merges through functions whose body pipes, redirects, or lists the wrapped call", () => {
+    const cases: readonly string[] = [
+      'G() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x"; }; G pr view 7; G pr merge 7 --squash --match-head-commit abc',
+      'g() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x:"; }; g pr merge 7 --repo o/r --squash | tail -1',
+      'g() { ghh exec --account a -- "$@" >/dev/null; }; g pr merge 7',
+      'g() { ghh exec --account a -- "$@" > /dev/null; }; g pr merge 7',
+      'g() { ghh exec --account a -- "$@" | tee log; }; g pr merge 7',
+      'g() { ghh exec --account a -- "$@" || true; }; g pr merge 7',
+      'g() { ghh exec --account a -- "$@"; echo done; }; g pr merge 7',
+      'a() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x"; }; b() { a "$@" | tee log; }; b pr merge 7',
+      "G='ghh exec --account a -- 2>&1 | grep -v x'; $G pr merge 7",
+    ];
+    for (const command of cases) {
+      const verdict = checkBash(command);
+      expect(verdict.decision).toBe("refuse");
+      if (verdict.decision === "refuse") {
+        expect(verdict.cause).toContain("gh pr merge");
+        expect(verdict.repair).toContain("merge-pr.sh");
+      }
+    }
+  });
+
+  test("refuses graphql file query through a piped function body without relying on backstop", () => {
+    const dir = makeDir();
+    const queryFile = join(dir, "merge.graphql");
+    writeFileSync(
+      queryFile,
+      'mutation { mergePullRequest(input: { pullRequestId: "PR_1" }) { clientMutationId } }\n',
+    );
+    const verdict = checkBash(
+      `g() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x"; }; g api graphql -F query=@${queryFile}`,
+      { cwd: dir },
+    );
+    expect(verdict.decision).toBe("refuse");
+    if (verdict.decision === "refuse") {
+      expect(verdict.cause).toContain("GraphQL merge mutation");
+    }
+  });
+
+  test("allows non-merge calls through a piped or redirected function body", () => {
+    const cases: readonly string[] = [
+      'G() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x"; }; G pr view 7',
+      'g() { ghh exec --account a -- "$@" >/dev/null; }; g pr checks 7',
+      'g() { ghh exec --account a -- "$@" | tee log; }; g pr merge --disable-auto 7',
+    ];
+    for (const command of cases) {
+      const verdict = checkBash(command);
+      expect(verdict.decision).toBe("allow");
+    }
+  });
 });
 
 describe("merge-safety finding 2: arrays and scalar variables holding gh or ghh", () => {
@@ -246,6 +297,9 @@ describe("merge-safety raw-text backstop", () => {
   test("refuses unattributed merge spellings that bypass tracking with a merge could not be ruled out", () => {
     const cases: readonly string[] = [
       "a=g; b=h; ${a}${b} pr merge 7",
+      "a=g; b=h; ${a}${b} pr -R o/r merge 7",
+      "a=g; b=h; ${a}${b} pr --repo o/r merge 7",
+      "a=g; b=h; ${a}${b} pr --repo=o/r merge 7",
       "alias g=gh; g pr merge 7",
       "echo 'gh pr merge 7' | sh",
       'printf "gh api repos/o/r/pulls/7/merge\\n" | bash',
@@ -257,6 +311,39 @@ describe("merge-safety raw-text backstop", () => {
         expect(verdict.cause).toContain("a merge could not be ruled out");
         expect(verdict.repair).toContain("merge-pr.sh");
       }
+    }
+  });
+
+  test("refuses variable-held gh pr merge", () => {
+    const verdict = checkBash("x=gh; $x pr merge 7");
+    expect(verdict.decision).toBe("refuse");
+  });
+
+  test("allows ordinary prose commands mentioning pr and merge outside the narrow signature", () => {
+    const proseCommands: readonly string[] = [
+      'log.sh decisions.tsv merged "PR 104 ready to merge"',
+      'mytool "PR #12, merge after review"',
+      'mytool "PR 104 merged"',
+      'mytool "PR w w merge"',
+      'mytool "PR #99, merge"',
+      'mytool "the pr is ready; merge later"',
+      'mytool "check pr\nthen merge"',
+      'mytool "the pr will merge once checks pass"',
+      'mytool "PR merge status: pending"',
+      'mytool "pr Merge checklist"',
+      'mytool "pr 104 merge"',
+      'mytool "pr -R o/r extra merge"',
+      'mytool "pr --repo=o/r extra merge"',
+      'mytool "pr --draft merge"',
+      'mytool "see expr merge notes"',
+      'mytool "run pr merge-pr.sh helper"',
+      'mytool "pr review done, ready to merge tomorrow"',
+      'log.sh notes.tsv "PR 42 approved and ready to merge"',
+    ];
+    expect(proseCommands.length).toBeGreaterThanOrEqual(14);
+    for (const command of proseCommands) {
+      const verdict = checkBash(command);
+      expect(verdict.decision).toBe("allow");
     }
   });
 });
@@ -311,6 +398,11 @@ describe("merge-safety generated class tests through function, array, and bash -
     {
       label: "shell function",
       build: (ghArgs) => `g(){ ghh exec --account a -- "$@"; }; g ${ghArgs}`,
+    },
+    {
+      label: "piped shell function",
+      build: (ghArgs) =>
+        `g() { ghh exec --account a -- "$@" 2>&1 | grep -v "^x"; }; g ${ghArgs}`,
     },
     {
       label: "array variable",

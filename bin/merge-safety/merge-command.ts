@@ -242,15 +242,23 @@ function checkSegment(
         if (verdict.decision === "refuse") return verdict;
       }
     } else {
-      const expanded = expandTrackedInvocation(words, cmdIndex, bindings);
-      const ghArgs =
-        expanded !== null
-          ? extractGhArgs(expanded, 0)
-          : extractGhArgs(words, cmdIndex);
-      if (ghArgs !== null) {
+      const expandedList = expandTrackedInvocation(words, cmdIndex, bindings);
+      const ghArgsList: (readonly string[])[] = [];
+      if (expandedList.length > 0) {
+        for (const expanded of expandedList) {
+          const extracted = extractGhArgs(expanded, 0);
+          if (extracted !== null) ghArgsList.push(extracted);
+        }
+      } else {
+        const direct = extractGhArgs(words, cmdIndex);
+        if (direct !== null) ghArgsList.push(direct);
+      }
+      if (ghArgsList.length > 0) {
         attributed = true;
-        const ghVerdict = checkGhInvocation(ghArgs, options.cwd, segment);
-        if (ghVerdict.decision === "refuse") return ghVerdict;
+        for (const ghArgs of ghArgsList) {
+          const ghVerdict = checkGhInvocation(ghArgs, options.cwd, segment);
+          if (ghVerdict.decision === "refuse") return ghVerdict;
+        }
       } else if (exe !== null && HTTP_CLIENT_EXECUTABLES.has(exe)) {
         attributed = true;
         const httpVerdict = checkHttpClientCommand(

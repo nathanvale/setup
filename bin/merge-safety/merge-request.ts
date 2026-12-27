@@ -137,6 +137,8 @@ function checkGraphqlFieldArg(
 ): MergeCheckVerdict {
   const eqIndex = rawPair.indexOf("=");
   if (eqIndex < 0) return { decision: "allow" };
+  const fieldName = rawPair.slice(0, eqIndex).trim();
+  if (fieldName !== "query") return { decision: "allow" };
   const value = rawPair.slice(eqIndex + 1);
   if (allowFileRead && value.startsWith("@")) {
     const fileSpec = value.slice(1);

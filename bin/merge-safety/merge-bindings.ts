@@ -1,0 +1,312 @@
+import {
+  getCommandWords,
+  normalizeExecutableName,
+  parseGitInvocation,
+  splitShellWords,
+} from "../git-safety/shell-tokenizer";
+import { MERGE_MUTATION_PATTERN } from "./merge-policy";
+import type { ParsedSegment } from "./merge-request";
+
+export interface ShellBindings {
+  readonly functions: Map<string, readonly string[]>;
+  readonly variables: Map<string, readonly string[]>;
+}
+
+export const SHELL_INTERPRETERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "fish",
+  "pwsh",
+  "powershell",
+]);
+
+export function isShellFlagClusterWithC(arg: string): boolean {
+  return /^-[A-Za-z]+$/.test(arg) && arg.includes("c");
+}
+
+export function extractShellInterpreterCommand(
+  exe: string,
+  args: readonly string[],
+): string | null {
+  if (!SHELL_INTERPRETERS.has(exe)) return null;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--") return null;
+    if (arg === "-o" || arg === "+o") {
+      i++;
+      continue;
+    }
+    if (
+      arg === "-c" ||
+      arg === "--command" ||
+      arg === "-Command" ||
+      isShellFlagClusterWithC(arg)
+    ) {
+      const next = args[i + 1];
+      return next === "--" ? (args[i + 2] ?? null) : (next ?? null);
+    }
+    if (arg.startsWith("-") || arg.startsWith("+")) {
+      continue;
+    }
+    return null;
+  }
+
+  return null;
+}
+
+const REST_MERGE_SIGNATURE_PATTERN = /\/pulls\/\d+\/merge(?![A-Za-z0-9_-])/i;
+const PR_MERGE_SIGNATURE_PATTERN =
+  /\bpr(?:\s+(?:-[A-Za-z0-9_-]+(?:=[^\s]+)?|[^\s-]+))*\s+merge\b/i;
+const SIMPLE_PR_MERGE_PATTERN = /\bpr\s+merge\b/i;
+const DISABLE_AUTO_ON_PATTERN = /--disable-auto(?!=false\b|=0\b|=f\b)(?=\s|$|=)/i;
+const ENABLE_AUTO_ON_PATTERN = /--auto(?!=false\b|=0\b|=f\b)(?=\s|$|=)/i;
+const SHELL_PIPE_EXEC_TARGETS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "eval",
+  "xargs",
+]);
+const VAR_REF_PATTERN =
+  /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?:\[(?:@|\*|\d+)\])?\})$/;
+const POSITIONAL_PARAM_PATTERN = /^\$(?:@|\*|\d+|\{(?:@|\*|\d+)\})$/;
+const DECLARATION_KEYWORDS = new Set([
+  "export",
+  "local",
+  "readonly",
+  "declare",
+  "typeset",
+]);
+const SCALAR_ASSIGN_PATTERN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+
+export function createShellBindings(): ShellBindings {
+  return {
+    functions: new Map(),
+    variables: new Map(),
+  };
+}
+
+export function cloneShellBindings(bindings: ShellBindings): ShellBindings {
+  return {
+    functions: new Map(bindings.functions),
+    variables: new Map(bindings.variables),
+  };
+}
+
+function lineHasPrMergeSignature(line: string): boolean {
+  if (
+    !SIMPLE_PR_MERGE_PATTERN.test(line) &&
+    !PR_MERGE_SIGNATURE_PATTERN.test(line)
+  ) {
+    return false;
+  }
+  const disablesAuto = DISABLE_AUTO_ON_PATTERN.test(line);
+  const enablesAuto = ENABLE_AUTO_ON_PATTERN.test(line);
+  return !disablesAuto || enablesAuto;
+}
+
+export function hasMergeSignature(text: string): boolean {
+  if (MERGE_MUTATION_PATTERN.test(text)) return true;
+  if (REST_MERGE_SIGNATURE_PATTERN.test(text)) return true;
+  const clauses = text.split(/[\n;|&]+/);
+  for (const clause of clauses) {
+    if (lineHasPrMergeSignature(clause)) return true;
+  }
+  return false;
+}
+
+function extractVariableRefName(word: string): string | null {
+  const match = word.match(VAR_REF_PATTERN);
+  return match?.[1] ?? match?.[2] ?? null;
+}
+
+function stripTrailingPositionalParams(
+  words: readonly string[],
+): readonly string[] {
+  let end = words.length;
+  while (end > 0) {
+    const candidate = words[end - 1] ?? "";
+    if (!POSITIONAL_PARAM_PATTERN.test(candidate)) break;
+    end--;
+  }
+  return words.slice(0, end);
+}
+
+function resolvePrefixWords(
+  words: readonly string[],
+  bindings: ShellBindings,
+): readonly string[] | null {
+  if (words.length === 0) return null;
+  const head = words[0] ?? "";
+  const rest = words.slice(1);
+  const exe = normalizeExecutableName(head);
+
+  if (exe === "gh" || exe === "ghh") {
+    return [head, ...rest];
+  }
+
+  const varName = extractVariableRefName(head);
+  if (varName !== null) {
+    const tracked = bindings.variables.get(varName);
+    if (tracked !== undefined) {
+      return [...tracked, ...rest];
+    }
+  }
+
+  const trackedFunc = bindings.functions.get(head);
+  if (trackedFunc !== undefined) {
+    return [...trackedFunc, ...rest];
+  }
+
+  return null;
+}
+
+export function recordFunctionBinding(
+  name: string,
+  bodySegments: readonly ParsedSegment[],
+  bindings: ShellBindings,
+): void {
+  let resolved: readonly string[] | null = null;
+  for (const segment of bodySegments) {
+    const { words, cmdIndex } = getCommandWords(segment.text);
+    if (cmdIndex < 0) continue;
+    const candidate = stripTrailingPositionalParams(words.slice(cmdIndex));
+    const prefix = resolvePrefixWords(candidate, bindings);
+    if (prefix !== null) {
+      resolved = prefix;
+    }
+  }
+  if (resolved !== null) {
+    bindings.functions.set(name, resolved);
+  } else {
+    bindings.functions.delete(name);
+  }
+}
+
+export function recordArrayBinding(
+  name: string,
+  rawElementsText: string,
+  bindings: ShellBindings,
+): void {
+  const elements = splitShellWords(rawElementsText);
+  const resolved = resolvePrefixWords(elements, bindings);
+  if (resolved !== null) {
+    bindings.variables.set(name, resolved);
+  } else {
+    bindings.variables.delete(name);
+  }
+}
+
+export function recordScalarBindings(
+  words: readonly string[],
+  bindings: ShellBindings,
+): boolean {
+  if (words.length === 0) return false;
+  let start = 0;
+  const first = words[0] ?? "";
+  if (DECLARATION_KEYWORDS.has(first)) {
+    start = 1;
+    while (start < words.length && /^[-+][A-Za-z]+$/.test(words[start] ?? "")) {
+      start++;
+    }
+    if (start >= words.length) return false;
+  }
+
+  const assignments: { readonly name: string; readonly value: string }[] = [];
+  for (let i = start; i < words.length; i++) {
+    const match = (words[i] ?? "").match(SCALAR_ASSIGN_PATTERN);
+    if (!match?.[1]) return false;
+    assignments.push({ name: match[1], value: match[2] ?? "" });
+  }
+
+  for (const assignment of assignments) {
+    const valueWords = splitShellWords(assignment.value);
+    const resolved = resolvePrefixWords(valueWords, bindings);
+    if (resolved !== null) {
+      bindings.variables.set(assignment.name, resolved);
+    } else {
+      bindings.variables.delete(assignment.name);
+    }
+  }
+  return true;
+}
+
+export function expandTrackedInvocation(
+  words: readonly string[],
+  cmdIndex: number,
+  bindings: ShellBindings,
+): readonly string[] | null {
+  if (cmdIndex < 0 || cmdIndex >= words.length) return null;
+  const head = words[cmdIndex] ?? "";
+  const rest = words.slice(cmdIndex + 1);
+
+  const varName = extractVariableRefName(head);
+  if (varName !== null) {
+    const tracked = bindings.variables.get(varName);
+    if (tracked !== undefined) {
+      return [...tracked, ...rest];
+    }
+    return null;
+  }
+
+  const trackedFunc = bindings.functions.get(head);
+  if (trackedFunc !== undefined) {
+    return [...trackedFunc, ...rest];
+  }
+
+  return null;
+}
+
+export function isTextOnlyProgramSegment(
+  segmentText: string,
+  pipedTo: string | null,
+): boolean {
+  const { head } = getCommandWords(segmentText);
+  const exe = normalizeExecutableName(head);
+  if (exe === null) return false;
+
+  if (exe === "echo" || exe === "printf") {
+    if (pipedTo !== null) {
+      const nextHead = normalizeExecutableName(getCommandWords(pipedTo).head);
+      if (nextHead !== null && SHELL_PIPE_EXEC_TARGETS.has(nextHead)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  if (exe === "grep" || exe === "rg") {
+    return true;
+  }
+
+  if (exe === "git") {
+    const git = parseGitInvocation(segmentText);
+    if (!git) return false;
+    if (
+      git.subcommand === "log" &&
+      git.args.some((arg) => arg === "--grep" || arg.startsWith("--grep="))
+    ) {
+      return true;
+    }
+    if (
+      git.subcommand === "commit" &&
+      git.args.some(
+        (arg) =>
+          arg === "-m" ||
+          arg === "--message" ||
+          arg.startsWith("--message=") ||
+          (/^-[A-Za-z]+$/.test(arg) && arg.includes("m")),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}

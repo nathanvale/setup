@@ -30,6 +30,7 @@ export type DeleteTargetMode =
 	| 'recursive-or-directory'
 	| 'recursive-following-links'
 	| 'file-only'
+	| 'empty-folder-only'
 
 export type DeleteTargetPolicyVerdict =
 	| { readonly refused: false }
@@ -235,7 +236,8 @@ export function checkDeleteTargetPolicy(params: {
 }): DeleteTargetPolicyVerdict {
 	const { rawWord, resolvedPath, host, env } = params
 	const deleteMode = params.deleteMode ?? 'recursive-or-directory'
-	const canRemoveFolder = deleteMode !== 'file-only'
+	const canRemoveFolder =
+		deleteMode !== 'file-only' && deleteMode !== 'empty-folder-only'
 	const followFinal =
 		(params.followFinalSymlink ?? false) ||
 		deleteMode === 'recursive-following-links'

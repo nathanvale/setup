@@ -322,6 +322,21 @@ describe("delete-safety folders-not-files and recorded temp repositories", () =>
     expectAllowed(`rm -rf ${zshrcLink}`, diskOpts);
   });
 
+  test("allows rmdir of a folder directly inside home, since rmdir removes only empty folders", () => {
+    for (const command of [
+      "rmdir ~/.cache-old",
+      'rmdir "$HOME/empty-folder"',
+      "rmdir -p ~/a/b",
+      'ssh host-a "rmdir /home/example/empty-folder"',
+    ]) {
+      expectAllowed(command);
+    }
+  });
+
+  test("still refuses rm -d of a folder directly inside home", () => {
+    expectRefused("rm -d ~/empty-folder");
+  });
+
   test("allows deleting a recorded temp folder holding a git repository and same-command cd into mktemp", () => {
     const fixture = createDiskFixture();
     const recordedRepo = join(fixture.tmpDir, "setup-delguard.repo1");

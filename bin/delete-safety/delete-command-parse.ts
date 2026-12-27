@@ -101,6 +101,7 @@ export function resolveDeleteMode(
 	args: readonly string[],
 ): DeleteTargetMode {
 	if (exe === 'unlink') return 'file-only'
+	if (exe === 'rmdir') return 'empty-folder-only'
 	if (exe !== 'rm') return 'recursive-or-directory'
 	for (const arg of args) {
 		if (arg === '--') break

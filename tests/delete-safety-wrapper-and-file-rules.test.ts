@@ -9,6 +9,10 @@ import {
 } from "node:fs";
 import { join, posix } from "node:path";
 import { checkDeleteCommand } from "../bin/delete-safety/delete-command.ts";
+import {
+  initDeleteFixtureRepo,
+  shellQuote,
+} from "./support/delete-safety-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 const tempDirs: string[] = [];
@@ -76,22 +80,6 @@ function expectAllowed(
   });
 }
 
-function initGitRepo(repoDir: string, gitignoreLines: readonly string[]): void {
-  mkdirSync(repoDir, { recursive: true });
-  const init = Bun.spawnSync(["git", "init", "-q", repoDir], {
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-  });
-  if (init.exitCode !== 0) {
-    throw new Error(`git init failed: ${init.stderr.toString()}`);
-  }
-  writeFileSync(join(repoDir, ".gitignore"), `${gitignoreLines.join("\n")}\n`);
-}
-
 function createDiskFixture(): {
   readonly root: string;
   readonly homeDir: string;
@@ -108,7 +96,7 @@ function createDiskFixture(): {
   const scratchDir = join(root, "scratch");
   mkdirSync(tmpDir, { recursive: true });
   mkdirSync(scratchDir, { recursive: true });
-  initGitRepo(repoDir, ["node_modules/"]);
+  initDeleteFixtureRepo(repoDir, ["node_modules/"]);
   mkdirSync(join(repoDir, "node_modules", "pkg"), { recursive: true });
   mkdirSync(join(repoDir, "src"), { recursive: true });
   return {
@@ -134,7 +122,7 @@ describe("delete-safety unknown target bypasses", () => {
       expectRefused(command);
     }
 
-    expectRefused(`rm -rf "${fixture.repoDir}/src/$folder/.."`, {
+    expectRefused(`rm -rf ${shellQuote(fixture.repoDir)}"/src/$folder/.."`, {
       cwd: join(fixture.repoDir, "src"),
       env: fixture.env,
       tempRoots: [fixture.tmpDir],
@@ -203,10 +191,10 @@ describe("delete-safety physical symlink .. resolution", () => {
       tempRoots: [fixture.tmpDir],
     };
 
-    expectRefused(`rm -rf ${linkToEtc}/..`, opts);
-    expectRefused(`rm -rf ${linkToCode}/..`, opts);
-    expectRefused(`rm -rf ${linkToRepoSrc}/..`, opts);
-    expectRefused(`rm -rf ${linkToUsr}/../etc`, opts);
+    expectRefused(`rm -rf ${shellQuote(`${linkToEtc}/..`)}`, opts);
+    expectRefused(`rm -rf ${shellQuote(`${linkToCode}/..`)}`, opts);
+    expectRefused(`rm -rf ${shellQuote(`${linkToRepoSrc}/..`)}`, opts);
+    expectRefused(`rm -rf ${shellQuote(`${linkToUsr}/../etc`)}`, opts);
     expectRefused("rm -rf link-to-usr/../etc", opts);
     expectRefused("rm -rf link-to-code/..", opts);
   });
@@ -318,8 +306,8 @@ describe("delete-safety folders-not-files and recorded temp repositories", () =>
       env: fixture.env,
       tempRoots: [fixture.tmpDir],
     };
-    expectAllowed(`rm -rf ${notesFile}`, diskOpts);
-    expectAllowed(`rm -rf ${zshrcLink}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(notesFile)}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(zshrcLink)}`, diskOpts);
   });
 
   test("allows rmdir of a folder directly inside home, since rmdir removes only empty folders", () => {
@@ -340,7 +328,7 @@ describe("delete-safety folders-not-files and recorded temp repositories", () =>
   test("allows deleting a recorded temp folder holding a git repository and same-command cd into mktemp", () => {
     const fixture = createDiskFixture();
     const recordedRepo = join(fixture.tmpDir, "setup-delguard.repo1");
-    initGitRepo(recordedRepo, []);
+    initDeleteFixtureRepo(recordedRepo, []);
     const recorded = [{ host: "local", path: recordedRepo }];
     const diskOpts = {
       cwd: fixture.homeDir,
@@ -349,12 +337,15 @@ describe("delete-safety folders-not-files and recorded temp repositories", () =>
       tempRoots: [fixture.tmpDir],
     };
 
-    expectAllowed(`rm -rf ${recordedRepo}`, diskOpts);
-    expectAllowed(`rm -rf ${recordedRepo}/`, diskOpts);
-    expectAllowed(`rm -rf ${join(recordedRepo, ".git")}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(recordedRepo)}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(`${recordedRepo}/`)}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(join(recordedRepo, ".git"))}`, diskOpts);
     expectAllowed('D=$(mktemp -d) && cd "$D" && rm -rf sub', diskOpts);
     expectAllowed("git worktree remove .worktrees/x", diskOpts);
-    expectAllowed(`rm -rf ${join(fixture.repoDir, "node_modules")}`, diskOpts);
+    expectAllowed(
+      `rm -rf ${shellQuote(join(fixture.repoDir, "node_modules"))}`,
+      diskOpts,
+    );
   });
 });
 
@@ -404,14 +395,17 @@ describe("delete-safety protected targets keep no link-or-file allowance", () =>
       tempRoots: [fixture.tmpDir],
     };
 
-    expectRefused(`rm -rf ${homeLink}/`, diskOpts);
-    expectRefused(`rm -rf ${homeLink}/.`, diskOpts);
-    expectRefused(`find -H ${homeLink} -delete`, diskOpts);
-    expectRefused(`find -L ${homeLink} -exec rm -rf {} +`, diskOpts);
+    expectRefused(`rm -rf ${shellQuote(`${homeLink}/`)}`, diskOpts);
+    expectRefused(`rm -rf ${shellQuote(`${homeLink}/.`)}`, diskOpts);
+    expectRefused(`find -H ${shellQuote(homeLink)} -delete`, diskOpts);
+    expectRefused(
+      `find -L ${shellQuote(homeLink)} -exec rm -rf {} +`,
+      diskOpts,
+    );
     expectRefused("find -H link-to-scratch -delete", diskOpts);
 
-    expectAllowed(`rm -rf ${homeLink}`, diskOpts);
-    expectAllowed(`rm ${homeLink}`, diskOpts);
+    expectAllowed(`rm -rf ${shellQuote(homeLink)}`, diskOpts);
+    expectAllowed(`rm ${shellQuote(homeLink)}`, diskOpts);
     expectAllowed("rm -rf link-to-scratch", diskOpts);
   });
 });
@@ -433,7 +427,10 @@ describe("delete-safety generated wrapper and syntax matrix", () => {
       { command: 'rm -rf "$HOME/"' },
       { command: "rm -rf ${HOME}/code" },
       { command: 'rm -rf "$HOME/$folder"' },
-      { command: `rm -rf ${join(fixture.repoDir, ".git")}`, opts: diskOpts },
+      {
+        command: `rm -rf ${shellQuote(join(fixture.repoDir, ".git"))}`,
+        opts: diskOpts,
+      },
       { command: "rm -rf /usr/" },
       { command: "rm -rf //etc" },
       { command: "rm -rf /tmp/../usr" },
@@ -457,11 +454,11 @@ describe("delete-safety generated wrapper and syntax matrix", () => {
     }
 
     const cdDeleteTransforms = [
-      `cd ${fixture.repoDir} && exec rm -rf .`,
-      `cd ${fixture.repoDir} && timeout 5 rm -rf .`,
-      `cd ${fixture.repoDir} && 2>/dev/null rm -rf .`,
-      `cd ${fixture.repoDir} && rm -rf . # note`,
-      `cd ${fixture.repoDir} && rm -rf \\\n.`,
+      `cd ${shellQuote(fixture.repoDir)} && exec rm -rf .`,
+      `cd ${shellQuote(fixture.repoDir)} && timeout 5 rm -rf .`,
+      `cd ${shellQuote(fixture.repoDir)} && 2>/dev/null rm -rf .`,
+      `cd ${shellQuote(fixture.repoDir)} && rm -rf . # note`,
+      `cd ${shellQuote(fixture.repoDir)} && rm -rf \\\n.`,
     ];
     for (const command of cdDeleteTransforms) {
       expectRefused(command, diskOpts);

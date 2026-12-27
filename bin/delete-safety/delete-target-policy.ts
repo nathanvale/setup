@@ -10,6 +10,7 @@ import {
 	resolve,
 	sep,
 } from 'node:path'
+import { gitChildEnvironment } from '../git-safety/git-utils'
 import {
 	isSamePathForComparison,
 	resolveLocalCanonicalPath,
@@ -173,7 +174,7 @@ function isGitIgnoredInRepo(targetPath: string): boolean {
 	const result = Bun.spawnSync(
 		['git', '-C', repoRoot, 'check-ignore', '--quiet', '--', relPath],
 		{
-			env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+			env: gitChildEnvironment(process.env),
 			stdin: 'ignore',
 			stdout: 'ignore',
 			stderr: 'ignore',

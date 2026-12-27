@@ -35,6 +35,30 @@ export type DeleteTargetPolicyVerdict =
 
 const GIT_CHECK_IGNORE_TIMEOUT_MS = 3_000
 
+const PRIVATE_TOP_LEVEL_ALIASES = new Set(['etc', 'var', 'tmp'])
+const MAC_DATA_VOLUME_SEGMENTS = ['System', 'Volumes', 'Data'] as const
+
+function isMacDataVolumePrefix(segments: readonly string[]): boolean {
+	return MAC_DATA_VOLUME_SEGMENTS.every(
+		(segment, index) => segments[index] === segment,
+	)
+}
+
+function isTopLevelEquivalent(segments: readonly string[]): boolean {
+	if (segments.length === 1) return true
+	if (
+		segments.length === 2 &&
+		segments[0] === 'private' &&
+		PRIVATE_TOP_LEVEL_ALIASES.has(segments[1] ?? '')
+	) {
+		return true
+	}
+	return (
+		(segments.length === 3 || segments.length === 4) &&
+		isMacDataVolumePrefix(segments)
+	)
+}
+
 function entryExists(targetPath: string): boolean {
 	try {
 		lstatSync(targetPath)
@@ -65,6 +89,17 @@ function followsFinalSymlink(rawPath: string): boolean {
 		rawPath.endsWith('/.') ||
 		rawPath.endsWith('/..')
 	)
+}
+
+export function resolveTargetLexicalPath(
+	rawPath: string,
+	host: string,
+	cwd: string | null,
+): string | null {
+	if (host !== 'local') return null
+	if (isAbsolute(rawPath)) return resolve(rawPath)
+	if (cwd === null) return null
+	return resolve(cwd, rawPath)
 }
 
 export function resolveTargetCanonicalPath(
@@ -183,7 +218,7 @@ export function checkDeleteTargetPolicy(params: {
 		}
 	}
 
-	if (segments.length === 1) {
+	if (isTopLevelEquivalent(segments)) {
 		const isRemoteRootHome = host !== 'local' && segments[0] === 'root'
 		return {
 			refused: true,

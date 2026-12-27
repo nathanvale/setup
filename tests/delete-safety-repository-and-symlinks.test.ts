@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { checkDeleteCommand } from "../bin/delete-safety/delete-command.ts";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -237,6 +237,105 @@ describe("delete-safety symlink resolution", () => {
       if (verdict.decision === "refuse") {
         expect(verdict.cause).toMatch(pattern);
         expect(verdict.repair).toContain("Repair:");
+      }
+    }
+  });
+});
+
+describe("delete-safety symlinks that point at guarded folders", () => {
+  test("refuses a trailing-slash or cd delete through a made-up link to a top-level folder", () => {
+    const fixture = createFixtureLayout();
+    const linkToEtc = join(fixture.root, "link-to-etc");
+    const linkToHomeTop = join(fixture.root, "link-to-home-top");
+    symlinkSync(join(sep, "etc"), linkToEtc);
+    symlinkSync(join(sep, "home"), linkToHomeTop);
+
+    for (const link of [linkToEtc, linkToHomeTop]) {
+      for (const command of [
+        `rm -rf ${link}/`,
+        `rm -rf ${link}/.`,
+        `find ${link}/ -delete`,
+        `cd ${link} && rm -rf .`,
+      ]) {
+        const verdict = checkDeleteCommand({
+          command,
+          cwd: fixture.root,
+          env: fixture.env,
+          recordedEntries: [],
+          tempRoots: [fixture.fakeTmp],
+        });
+        expect(verdict.decision, `expected refuse for: ${command}`).toBe(
+          "refuse",
+        );
+        if (verdict.decision === "refuse") {
+          expect(verdict.cause).toMatch(/top-level/i);
+          expect(verdict.repair).toContain("Repair:");
+        }
+      }
+    }
+  });
+
+  test("refuses a delete through a link directly inside home even when the link points somewhere unguarded", () => {
+    const fixture = createFixtureLayout();
+    const elsewhere = join(fixture.root, "elsewhere", "deep", "folder");
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, join(fixture.fakeHome, "link-out"));
+
+    for (const command of [
+      "rm -rf ~/link-out/",
+      'rm -rf "$HOME/link-out/"',
+      "cd ~/link-out && rm -rf .",
+      "cd ~/link-out; rm -rf ./",
+    ]) {
+      const verdict = checkDeleteCommand({
+        command,
+        cwd: fixture.root,
+        env: fixture.env,
+        recordedEntries: [],
+        tempRoots: [fixture.fakeTmp],
+      });
+      expect(verdict.decision, `expected refuse for: ${command}`).toBe(
+        "refuse",
+      );
+      if (verdict.decision === "refuse") {
+        expect(verdict.cause).toMatch(/home/i);
+        expect(verdict.repair).toContain("Repair:");
+      }
+    }
+
+    expect(
+      checkDeleteCommand({
+        command: `rm -rf ${elsewhere}`,
+        cwd: fixture.root,
+        env: fixture.env,
+        recordedEntries: [],
+        tempRoots: [fixture.fakeTmp],
+      }),
+    ).toEqual({ decision: "allow" });
+  });
+
+  test("allows a recorded temp folder under the real system temp root by its linked and real spelling", () => {
+    const real = testFolder("setup-delguard.");
+    tempDirs.push(real);
+    const linked = real.replace(/^\/private\//, "/");
+    const env = { HOME: join(sep, "Users", "example"), TMPDIR: dirname(real) };
+
+    for (const spelling of [linked, real]) {
+      for (const command of [
+        `rm -rf ${spelling}`,
+        `rm -rf ${spelling}/`,
+        `rm -rf ${spelling}/nested`,
+        `cd ${spelling} && rm -rf nested`,
+      ]) {
+        expect(
+          checkDeleteCommand({
+            command,
+            cwd: join(sep, "Users", "example", "code", "project-a"),
+            env,
+            recordedEntries: [{ host: "local", path: real }],
+          }),
+          `expected allow for: ${command}`,
+        ).toEqual({ decision: "allow" });
       }
     }
   });

@@ -110,6 +110,37 @@ describe("delete-safety root and top-level folder refusals", () => {
   });
 });
 
+describe("delete-safety macOS /private aliases of top-level folders", () => {
+  test("refuses /etc, /var, /tmp and their /private real folders whether named directly, with a trailing slash, or after cd", () => {
+    const aliasTargets = [
+      p("etc"),
+      `${p("etc")}/`,
+      p("private", "etc"),
+      `${p("private", "etc")}/`,
+      p("var"),
+      `${p("var")}/`,
+      p("private", "var"),
+      p("tmp"),
+      `${p("tmp")}/`,
+      p("private", "tmp"),
+      `${p("home")}/`,
+    ];
+
+    for (const target of aliasTargets) {
+      for (const build of deleteSpellings) {
+        expectRefused(build(target), /top-level/i);
+      }
+    }
+
+    for (const folder of ["etc", "var", "tmp", "home"]) {
+      expectRefused(`cd ${p(folder)} && rm -rf .`, /top-level/i);
+      expectRefused(`cd ${p(folder)}; rm -rf ./`, /top-level/i);
+      expectRefused(`rm -rf "${p(folder)}/$folder"`, /top-level/i);
+    }
+    expectRefused(`cd ${p("private", "etc")} && rm -rf .`, /top-level/i);
+  });
+});
+
 describe("delete-safety local home and home-child refusals", () => {
   test("refuses deleting the home folder and direct children across all spellings", () => {
     const homeTargets = [

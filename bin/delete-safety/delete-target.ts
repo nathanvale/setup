@@ -5,6 +5,7 @@ import {
 	DELETE_TARGET_REPAIR_LINE,
 	REMOTE_HOME_PATH,
 	resolveTargetCanonicalPath,
+	resolveTargetLexicalPath,
 } from './delete-target-policy'
 import type { LedgerEntry } from './session-ledger'
 import {
@@ -30,6 +31,7 @@ export type DeleteCheckVerdict =
 export interface TargetEvalContext {
 	readonly host: string
 	readonly cwd: string | null
+	readonly lexicalCwd: string | null
 	readonly env: Readonly<Record<string, string | undefined>>
 	readonly tempRoots: readonly string[]
 	readonly recordedEntries: readonly LedgerEntry[]
@@ -116,7 +118,7 @@ function expandKnownLeadingPath(
 	return rawWord
 }
 
-export function resolveKnownDirectoryPath(
+function expandKnownDirectoryWord(
 	rawWord: string,
 	ctx: PathExpansionContext,
 ): string | null {
@@ -131,7 +133,50 @@ export function resolveKnownDirectoryPath(
 	) {
 		return null
 	}
+	return expanded
+}
+
+export function resolveKnownDirectoryPath(
+	rawWord: string,
+	ctx: PathExpansionContext,
+): string | null {
+	const expanded = expandKnownDirectoryWord(rawWord, ctx)
+	if (expanded === null) return null
 	return resolveCanonicalForHost(expanded, ctx.host, ctx.cwd)
+}
+
+export function resolveKnownDirectoryLexicalPath(
+	rawWord: string,
+	ctx: PathExpansionContext & { readonly lexicalCwd: string | null },
+): string | null {
+	const expanded = expandKnownDirectoryWord(rawWord, ctx)
+	if (expanded === null) return null
+	return resolveTargetLexicalPath(expanded, ctx.host, ctx.lexicalCwd)
+}
+
+function checkLexicalTarget(
+	rawWord: string,
+	pathValue: string,
+	ctx: TargetEvalContext,
+): DeleteCheckVerdict | null {
+	const lexicalPath = resolveTargetLexicalPath(
+		pathValue,
+		ctx.host,
+		ctx.lexicalCwd,
+	)
+	if (lexicalPath === null) return null
+	const policyCheck = checkDeleteTargetPolicy({
+		rawWord,
+		resolvedPath: lexicalPath,
+		host: ctx.host,
+		env: ctx.env,
+	})
+	if (!policyCheck.refused) return null
+	return {
+		decision: 'refuse',
+		cause: policyCheck.cause,
+		repair: policyCheck.repair,
+	}
 }
 
 function evaluateMktempVarTarget(
@@ -250,7 +295,9 @@ function evaluateDynamicTarget(
 				repair: policyCheck.repair,
 			}
 		}
-		return { decision: 'allow' }
+		return (
+			checkLexicalTarget(rawWord, prefixToResolve, ctx) ?? { decision: 'allow' }
+		)
 	}
 	if (hasWildcard) {
 		return {
@@ -337,7 +384,9 @@ export function evaluateTargetWord(
 				repair: policyCheck.repair,
 			}
 		}
-		return { decision: 'allow' }
+		return checkLexicalTarget(rawWord, expanded, ctx) ?? { decision: 'allow' }
 	}
-	return evaluateConcreteTempTarget(rawWord, resolvedTarget, ctx)
+	const tempVerdict = evaluateConcreteTempTarget(rawWord, resolvedTarget, ctx)
+	if (tempVerdict.decision === 'refuse') return tempVerdict
+	return checkLexicalTarget(rawWord, expanded, ctx) ?? tempVerdict
 }

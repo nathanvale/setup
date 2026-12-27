@@ -4,7 +4,7 @@ import {
 	checkDeleteTargetPolicy,
 	DELETE_TARGET_REPAIR_LINE,
 	type DeleteTargetMode,
-	followsFinalSymlink,
+	followsFinalLink,
 	REMOTE_HOME_PATH,
 	resolveTargetCanonicalPath,
 	resolveTargetLexicalPath,
@@ -240,7 +240,7 @@ function checkLexicalTarget(
 		host: ctx.host,
 		env: ctx.env,
 		deleteMode: ctx.deleteMode,
-		followFinalSymlink: followsFinalSymlink(pathValue),
+		followFinalSymlink: followsFinalLink(pathValue, ctx.deleteMode),
 	})
 	if (!policyCheck.refused) return null
 	return {
@@ -486,6 +486,7 @@ export function evaluateTargetWord(
 		expanded,
 		ctx.host,
 		getKnownCwd(ctx.workingFolder),
+		ctx.deleteMode,
 	)
 	if (resolvedTarget === null) {
 		return {
@@ -508,7 +509,7 @@ export function evaluateTargetWord(
 			host: ctx.host,
 			env: ctx.env,
 			deleteMode: ctx.deleteMode,
-			followFinalSymlink: followsFinalSymlink(expanded),
+			followFinalSymlink: followsFinalLink(expanded, ctx.deleteMode),
 		})
 		if (policyCheck.refused) {
 			return {

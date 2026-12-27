@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join, posix } from "node:path";
 import { checkDeleteCommand } from "../bin/delete-safety/delete-command.ts";
 import { testFolder } from "./support/test-folder.ts";
@@ -179,12 +186,14 @@ describe("delete-safety unknown target bypasses", () => {
 });
 
 describe("delete-safety physical symlink .. resolution", () => {
-  test("refuses symlink followed by .. reaching /, /usr, home, or a repository top", () => {
+  test("refuses symlink followed by .. reaching /, /private, /etc, home, or a repository top", () => {
     const fixture = createDiskFixture();
     const linkToEtc = join(fixture.scratchDir, "link-to-etc");
+    const linkToUsr = join(fixture.scratchDir, "link-to-usr");
     const linkToCode = join(fixture.scratchDir, "link-to-code");
     const linkToRepoSrc = join(fixture.scratchDir, "link-to-repo-src");
     symlinkSync(p("etc"), linkToEtc);
+    symlinkSync(p("usr"), linkToUsr);
     symlinkSync(join(fixture.homeDir, "code"), linkToCode);
     symlinkSync(join(fixture.repoDir, "src"), linkToRepoSrc);
 
@@ -197,7 +206,8 @@ describe("delete-safety physical symlink .. resolution", () => {
     expectRefused(`rm -rf ${linkToEtc}/..`, opts);
     expectRefused(`rm -rf ${linkToCode}/..`, opts);
     expectRefused(`rm -rf ${linkToRepoSrc}/..`, opts);
-    expectRefused(`rm -rf ${linkToEtc}/../usr`, opts);
+    expectRefused(`rm -rf ${linkToUsr}/../etc`, opts);
+    expectRefused("rm -rf link-to-usr/../etc", opts);
     expectRefused("rm -rf link-to-code/..", opts);
   });
 });
@@ -284,7 +294,7 @@ describe("delete-safety shell syntax and cd scoping", () => {
 });
 
 describe("delete-safety folders-not-files and recorded temp repositories", () => {
-  test("allows non-recursive deletes and recursive deletes of existing files or links directly inside home or /", () => {
+  test("allows non-recursive deletes, and recursive deletes of existing files or links directly inside home", () => {
     const fixture = createDiskFixture();
     const notesFile = join(fixture.homeDir, "notes.txt");
     const zshrcLink = join(fixture.homeDir, ".zshrc");
@@ -330,6 +340,64 @@ describe("delete-safety folders-not-files and recorded temp repositories", () =>
     expectAllowed('D=$(mktemp -d) && cd "$D" && rm -rf sub', diskOpts);
     expectAllowed("git worktree remove .worktrees/x", diskOpts);
     expectAllowed(`rm -rf ${join(fixture.repoDir, "node_modules")}`, diskOpts);
+  });
+});
+
+function listTopLevelLinksAndFiles(): readonly string[] {
+  return readdirSync(p())
+    .map((name) => p(name))
+    .filter((entry) => {
+      const stat = lstatSync(entry);
+      return stat.isSymbolicLink() || !stat.isDirectory();
+    });
+}
+
+describe("delete-safety protected targets keep no link-or-file allowance", () => {
+  test("refuses every recursive or link-following spelling of each top-level link or file on this machine", () => {
+    const topLevelLinksAndFiles = listTopLevelLinksAndFiles();
+    if (process.platform === "darwin") {
+      expect(topLevelLinksAndFiles).toContain(p("etc"));
+    }
+    const spellings: readonly ((target: string) => string)[] = [
+      (target) => `rm -r ${target}`,
+      (target) => `rm -rf /${target}`,
+      (target) => `rm -rf ${target}/`,
+      (target) => `exec rm -rf ${target}`,
+      (target) => `2>/dev/null rm -rf ${target}`,
+      (target) => `find ${target} -delete`,
+      (target) => `find -H ${target} -exec rm -rf {} +`,
+      (target) => `find -L ${target} -delete`,
+    ];
+    for (const target of topLevelLinksAndFiles) {
+      for (const build of spellings) {
+        expectRefused(build(target), { cwd: fakeHome, tempRoots: [] });
+      }
+      if (lstatSync(target).isSymbolicLink()) {
+        expectRefused(`rm ${target}`, { cwd: fakeHome, tempRoots: [] });
+        expectRefused(`unlink ${target}`, { cwd: fakeHome, tempRoots: [] });
+      }
+    }
+  });
+
+  test("refuses a home-child link to a folder when the delete follows it, and allows removing the link itself", () => {
+    const fixture = createDiskFixture();
+    const homeLink = join(fixture.homeDir, "link-to-scratch");
+    symlinkSync(fixture.scratchDir, homeLink);
+    const diskOpts = {
+      cwd: fixture.homeDir,
+      env: fixture.env,
+      tempRoots: [fixture.tmpDir],
+    };
+
+    expectRefused(`rm -rf ${homeLink}/`, diskOpts);
+    expectRefused(`rm -rf ${homeLink}/.`, diskOpts);
+    expectRefused(`find -H ${homeLink} -delete`, diskOpts);
+    expectRefused(`find -L ${homeLink} -exec rm -rf {} +`, diskOpts);
+    expectRefused("find -H link-to-scratch -delete", diskOpts);
+
+    expectAllowed(`rm -rf ${homeLink}`, diskOpts);
+    expectAllowed(`rm ${homeLink}`, diskOpts);
+    expectAllowed("rm -rf link-to-scratch", diskOpts);
   });
 });
 

@@ -15,6 +15,7 @@ import {
 	extractWrapperChdirTarget,
 	planFindDelete,
 	resolveDeleteMode,
+	resolveFindDeleteMode,
 	stripRedirectionTokens,
 } from './delete-command-parse'
 import {
@@ -270,7 +271,11 @@ function checkSegment(
 				}
 			}
 			if (plan.targets.length > 0) {
-				const verdict = checkTargets(plan.targets, ctx)
+				const verdict = checkTargets(
+					plan.targets,
+					ctx,
+					resolveFindDeleteMode(args),
+				)
 				if (verdict.decision === 'refuse') return { verdict, nextFolder }
 			}
 		} else if (exe === 'ssh') {

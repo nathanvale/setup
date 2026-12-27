@@ -1,4 +1,4 @@
-import { lstatSync, statSync } from 'node:fs'
+import { lstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import {
 	basename,
@@ -26,7 +26,10 @@ export const REMOTE_HOME_PATH = posix.join(
 	'__remote_home__',
 )
 
-export type DeleteTargetMode = 'recursive-or-directory' | 'file-only'
+export type DeleteTargetMode =
+	| 'recursive-or-directory'
+	| 'recursive-following-links'
+	| 'file-only'
 
 export type DeleteTargetPolicyVerdict =
 	| { readonly refused: false }
@@ -79,15 +82,9 @@ function isSymlinkEntry(targetPath: string): boolean {
 	}
 }
 
-function isExistingNonDirectory(
-	targetPath: string,
-	followFinalSymlink: boolean,
-): boolean {
+function isExistingNonDirectoryEntry(targetPath: string): boolean {
 	try {
-		const stat = followFinalSymlink
-			? statSync(targetPath)
-			: lstatSync(targetPath)
-		return !stat.isDirectory()
+		return !lstatSync(targetPath).isDirectory()
 	} catch {
 		return false
 	}
@@ -98,13 +95,22 @@ function stripTrailingSlashes(pathValue: string): string {
 	return pathValue.replace(/\/+$/, '') || '/'
 }
 
-export function followsFinalSymlink(rawPath: string): boolean {
+function followsFinalSymlink(rawPath: string): boolean {
 	return (
 		rawPath === '.' ||
 		rawPath === '..' ||
 		rawPath.endsWith('/') ||
 		rawPath.endsWith('/.') ||
 		rawPath.endsWith('/..')
+	)
+}
+
+export function followsFinalLink(
+	rawPath: string,
+	deleteMode: DeleteTargetMode,
+): boolean {
+	return (
+		deleteMode === 'recursive-following-links' || followsFinalSymlink(rawPath)
 	)
 }
 
@@ -123,6 +129,7 @@ export function resolveTargetCanonicalPath(
 	rawPath: string,
 	host: string,
 	cwd: string | null,
+	deleteMode: DeleteTargetMode = 'recursive-or-directory',
 ): string | null {
 	if (host !== 'local') {
 		if (rawPath.startsWith('/')) return resolveRemoteCanonicalPath(rawPath)
@@ -133,7 +140,10 @@ export function resolveTargetCanonicalPath(
 	const rawAbsolute = isAbsolute(rawPath)
 		? rawPath
 		: `${stripTrailingSlashes(cwd ?? sep)}${sep}${rawPath}`
-	return resolvePhysicalLocalPath(rawAbsolute, followsFinalSymlink(rawPath))
+	return resolvePhysicalLocalPath(
+		rawAbsolute,
+		followsFinalLink(rawPath, deleteMode),
+	)
 }
 
 function findEnclosingGitRepoRoot(targetPath: string): string | null {
@@ -224,9 +234,11 @@ export function checkDeleteTargetPolicy(params: {
 	readonly followFinalSymlink?: boolean
 }): DeleteTargetPolicyVerdict {
 	const { rawWord, resolvedPath, host, env } = params
-	const canRemoveFolder =
-		(params.deleteMode ?? 'recursive-or-directory') === 'recursive-or-directory'
-	const followFinal = params.followFinalSymlink ?? false
+	const deleteMode = params.deleteMode ?? 'recursive-or-directory'
+	const canRemoveFolder = deleteMode !== 'file-only'
+	const followFinal =
+		(params.followFinalSymlink ?? false) ||
+		deleteMode === 'recursive-following-links'
 	const segments = resolvedPath.split('/').filter(Boolean)
 
 	if (segments.length === 0) {
@@ -246,10 +258,9 @@ export function checkDeleteTargetPolicy(params: {
 				repair: DELETE_TARGET_REPAIR_LINE,
 			}
 		}
-		if (
-			canRemoveFolder &&
-			(host !== 'local' || !isExistingNonDirectory(resolvedPath, followFinal))
-		) {
+		const removesTopLevelLink =
+			host === 'local' && isSymlinkEntry(resolvedPath)
+		if (canRemoveFolder || removesTopLevelLink) {
 			return {
 				refused: true,
 				cause: `Refused delete of "${rawWord}": target is a top-level folder directly inside / (${resolvedPath}).`,
@@ -290,10 +301,8 @@ export function checkDeleteTargetPolicy(params: {
 
 	const parentDir = dirname(resolvedPath)
 	if (localHomes.some((home) => isSamePathForComparison(parentDir, home))) {
-		if (
-			!canRemoveFolder ||
-			isExistingNonDirectory(resolvedPath, followFinal)
-		) {
+		if (!canRemoveFolder) return { refused: false }
+		if (!followFinal && isExistingNonDirectoryEntry(resolvedPath)) {
 			return { refused: false }
 		}
 		if (isGitIgnoredInRepo(resolvedPath)) {

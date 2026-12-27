@@ -234,6 +234,25 @@ function extractInlineShellScript(args: readonly string[]): string | null {
 	return null
 }
 
+export function resolveFindDeleteMode(
+	args: readonly string[],
+): DeleteTargetMode {
+	let deleteMode: DeleteTargetMode = 'recursive-or-directory'
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i] ?? ''
+		if (arg === '-H' || arg === '-L') {
+			deleteMode = 'recursive-following-links'
+		} else if (arg === '-P') {
+			deleteMode = 'recursive-or-directory'
+		} else if (arg === '-D') {
+			i++
+		} else if (!/^-O\d*$/.test(arg)) {
+			break
+		}
+	}
+	return deleteMode
+}
+
 function collectFindSearchRoots(args: readonly string[]): readonly string[] {
 	let rootStart = 0
 	let seenDoubleDash = false

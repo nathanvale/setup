@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { lstatSync, readlinkSync } from 'node:fs'
 import {
 	dirname,
 	isAbsolute,
@@ -34,27 +34,52 @@ export function canonicalizeMacTempAlias(pathValue: string): string {
 	return normalized
 }
 
-export function resolveExistingRealPath(inputPath: string): string {
-	const absolute = resolve(inputPath)
-	const tail: string[] = []
-	let current = absolute
-	while (!existsSync(current)) {
-		const parent = dirname(current)
-		if (parent === current) break
-		tail.unshift(current.slice(parent === sep ? 1 : parent.length + 1))
-		current = parent
-	}
-	let resolvedBase = current
-	try {
-		if (existsSync(current)) {
-			resolvedBase = realpathSync(current)
+const MAX_SYMLINK_HOPS = 40
+
+export function resolvePhysicalLocalPath(
+	rawAbsolutePath: string,
+	followFinalSymlink: boolean,
+): string {
+	let current: string = sep
+	const pending = rawAbsolutePath.split('/').filter((part) => part.length > 0)
+	let hops = 0
+	while (pending.length > 0) {
+		const part = pending.shift()
+		if (!part || part === '.') continue
+		if (part === '..') {
+			current = dirname(current)
+			continue
 		}
-	} catch {
-		resolvedBase = current
+		const next = current === sep ? `${sep}${part}` : `${current}${sep}${part}`
+		if (pending.length > 0 || followFinalSymlink) {
+			try {
+				if (lstatSync(next).isSymbolicLink() && hops < MAX_SYMLINK_HOPS) {
+					hops++
+					const linkTarget = readlinkSync(next)
+					if (linkTarget.startsWith('/')) {
+						current = sep
+					}
+					const targetParts = linkTarget
+						.split('/')
+						.filter((seg) => seg.length > 0)
+					pending.unshift(...targetParts)
+					continue
+				}
+			} catch {
+				current = next
+				continue
+			}
+		}
+		current = next
 	}
-	return stripTrailingSlashes(
-		tail.length > 0 ? resolve(resolvedBase, ...tail) : resolvedBase,
-	)
+	return stripTrailingSlashes(current)
+}
+
+export function resolveExistingRealPath(inputPath: string): string {
+	const rawAbsolute = isAbsolute(inputPath)
+		? inputPath
+		: `${stripTrailingSlashes(process.cwd())}${sep}${inputPath}`
+	return resolvePhysicalLocalPath(rawAbsolute, true)
 }
 
 export function resolveLocalCanonicalPath(inputPath: string): string {

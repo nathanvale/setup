@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
+import { git } from "./git-fixture.ts";
 import { testFolder } from "./test-folder.ts";
 
 interface HookRunResult {
@@ -203,4 +204,17 @@ export function sessionLedgerPath(
     "sessions",
     `${sessionSlug}.jsonl`,
   );
+}
+
+export function initDeleteFixtureRepo(
+  repoDir: string,
+  gitignoreLines: readonly string[],
+): void {
+  mkdirSync(repoDir, { recursive: true });
+  git(repoDir, "init", "--quiet");
+  writeFileSync(join(repoDir, ".gitignore"), `${gitignoreLines.join("\n")}\n`);
+}
+
+export function shellQuote(pathValue: string): string {
+  return `'${pathValue.replaceAll("'", "'\\''")}'`;
 }

@@ -28,6 +28,13 @@ import {
   type ShellBindings,
 } from "./merge-bindings";
 import { parseShellStatements } from "./merge-shell";
+import {
+  extractAdditionalWrappedCommand,
+  isHeredocExecConsumer,
+  isQuotedArgExecProgram,
+  isWrappedHeredocRunner,
+  stripQuotedArgumentText,
+} from "./merge-text";
 
 export interface MergeScriptInvocation {
   readonly repository: string | undefined;
@@ -204,12 +211,46 @@ function extractMergeScriptInvocation(
 
 function checkSegmentBackstop(
   segment: ParsedSegment,
+  words: readonly string[],
+  cmdIndex: number,
+  pipedTo: string | null,
+  bindings: ShellBindings,
   attributed: boolean,
 ): MergeCheckVerdict {
-  if (attributed) return { decision: "allow" };
+  if (attributed) {
+    if (
+      segment.heredocBodies.length > 0 &&
+      isWrappedHeredocRunner(words, cmdIndex, pipedTo, bindings) &&
+      segment.heredocBodies.some((body) => hasMergeSignature(body))
+    ) {
+      return {
+        decision: "refuse",
+        cause: "refused: a merge could not be ruled out.",
+        repair: MERGE_PR_REPAIR,
+      };
+    }
+    return { decision: "allow" };
+  }
+
+  const checkHeredocs = isHeredocExecConsumer(
+    words,
+    cmdIndex,
+    pipedTo,
+    bindings,
+  );
+  const checkQuotedArgs = isQuotedArgExecProgram(
+    words,
+    cmdIndex,
+    pipedTo,
+    bindings,
+  );
+  const textToCheck = checkQuotedArgs
+    ? segment.text
+    : stripQuotedArgumentText(segment.text);
   const holdsSignature =
-    hasMergeSignature(segment.text) ||
-    segment.heredocBodies.some((body) => hasMergeSignature(body));
+    hasMergeSignature(textToCheck) ||
+    (checkHeredocs &&
+      segment.heredocBodies.some((body) => hasMergeSignature(body)));
   if (!holdsSignature) return { decision: "allow" };
   return {
     decision: "refuse",
@@ -293,7 +334,11 @@ function checkSegment(
           if (wrappedVerdict.decision === "refuse") return wrappedVerdict;
         }
       } else {
-        const wrapped = extractWrappedShellCommand(segment.text);
+        const wrapped =
+          extractWrappedShellCommand(segment.text) ??
+          (exe !== null
+            ? extractAdditionalWrappedCommand(exe, args, cmdIndex, segment.text)
+            : null);
         if (wrapped) {
           attributed = true;
           const wrappedVerdict = checkCommandAtDepth(
@@ -318,11 +363,18 @@ function checkSegment(
     if (nestedVerdict.decision === "refuse") return nestedVerdict;
   }
 
-  if (!attributed && isTextOnlyProgramSegment(segment.text, pipedTo)) {
+  if (!attributed && isTextOnlyProgramSegment(segment.text, pipedTo, bindings)) {
     attributed = true;
   }
 
-  return checkSegmentBackstop(segment, attributed);
+  return checkSegmentBackstop(
+    segment,
+    words,
+    cmdIndex,
+    pipedTo,
+    bindings,
+    attributed,
+  );
 }
 
 function checkCommandAtDepth(

@@ -71,14 +71,50 @@ const ATTACHED_REDIRECT_PATTERN =
 const POSITIONAL_WITH_REDIRECT_PATTERN =
   /^(\$(?:@|\*|\d+|\{(?:@|\*|\d+)\}))(?:\d+|&)?(?:>>?|<<?|<&|>&|<>|>\||&>>?).*$/;
 const ENV_ASSIGN_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*=/;
-const SHELL_PIPE_EXEC_TARGETS = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
+const TRACKED_RUNNER_EXECUTABLES = new Set<string>([
+  "gh",
+  "ghh",
+  ...SHELL_INTERPRETERS,
   "eval",
+  "source",
+  ".",
+  "ssh",
   "xargs",
+  "env",
+  "sudo",
+  "exec",
+  "timeout",
+  "nohup",
+  "watch",
+  "time",
+  "command",
+  "builtin",
+  "script",
+  "parallel",
+  "nice",
+  "chronic",
+  "stdbuf",
+  "chrt",
+  "ionice",
+  "setsid",
+]);
+const SHELL_PIPE_EXEC_TARGETS = new Set<string>([
+  ...SHELL_INTERPRETERS,
+  "eval",
+  "source",
+  ".",
+  "ssh",
+  "xargs",
+  "env",
+  "sudo",
+  "gh",
+  "ghh",
+  "exec",
+  "timeout",
+  "nohup",
+  "time",
+  "command",
+  "builtin",
 ]);
 const VAR_REF_PATTERN =
   /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)(?:\[(?:@|\*|\d+)\])?\})$/;
@@ -211,7 +247,7 @@ function resolvePrefixWords(
   const rest = words.slice(1);
   const exe = normalizeExecutableName(head);
 
-  if (exe === "gh" || exe === "ghh") {
+  if (exe !== null && TRACKED_RUNNER_EXECUTABLES.has(exe)) {
     return [[head, ...rest]];
   }
 
@@ -306,6 +342,20 @@ export function recordScalarBindings(
   return true;
 }
 
+export function isTrackedCommandHead(
+  words: readonly string[],
+  cmdIndex: number,
+  bindings: ShellBindings,
+): boolean {
+  if (cmdIndex < 0 || cmdIndex >= words.length) return false;
+  const head = words[cmdIndex] ?? "";
+  const varName = extractVariableRefName(head);
+  if (varName !== null) {
+    return bindings.variables.has(varName);
+  }
+  return bindings.functions.has(head);
+}
+
 export function expandTrackedInvocation(
   words: readonly string[],
   cmdIndex: number,
@@ -335,6 +385,7 @@ export function expandTrackedInvocation(
 export function isTextOnlyProgramSegment(
   segmentText: string,
   pipedTo: string | null,
+  bindings: ShellBindings,
 ): boolean {
   const { head } = getCommandWords(segmentText);
   const exe = normalizeExecutableName(head);
@@ -342,8 +393,12 @@ export function isTextOnlyProgramSegment(
 
   if (exe === "echo" || exe === "printf") {
     if (pipedTo !== null) {
-      const nextHead = normalizeExecutableName(getCommandWords(pipedTo).head);
+      const pipeCmd = getCommandWords(pipedTo);
+      const nextHead = normalizeExecutableName(pipeCmd.head);
       if (nextHead !== null && SHELL_PIPE_EXEC_TARGETS.has(nextHead)) {
+        return false;
+      }
+      if (isTrackedCommandHead(pipeCmd.words, pipeCmd.cmdIndex, bindings)) {
         return false;
       }
     }

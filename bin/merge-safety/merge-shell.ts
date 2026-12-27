@@ -1,4 +1,5 @@
 import { type Token, tokenizeShell } from "../git-safety/shell-tokenizer";
+import { extractHeredocMarkers, preprocessShellCommand } from "./merge-shell-input";
 import type { ParsedSegment } from "./merge-request";
 
 export type ShellStatement =
@@ -25,158 +26,6 @@ const ARRAY_ASSIGN_PREFIX_PATTERN =
 const FUNC_PARENS_NAME_PATTERN = /^(?:function\s+)?([A-Za-z_][A-Za-z0-9_-]*)$/;
 const FUNC_KEYWORD_NAME_PATTERN = /^function\s+([A-Za-z_][A-Za-z0-9_-]*)$/;
 
-interface PendingHeredoc {
-  readonly delimiter: string;
-  readonly strip: boolean;
-}
-
-interface CommentStripState {
-  readonly command: string;
-  out: string;
-  i: number;
-  quote: "'" | '"' | "`" | null;
-  braceDepth: number;
-  pendingHeredoc: PendingHeredoc | null;
-}
-
-function readHeredocDelimiter(
-  command: string,
-  start: number,
-): { readonly delimiter: string; readonly strip: boolean; readonly next: number } | null {
-  let pos = start;
-  const strip = command[pos] === "-";
-  if (strip) pos++;
-  while (pos < command.length && command[pos] === " ") pos++;
-  const ch = command[pos] ?? "";
-  if (ch === "'" || ch === '"') {
-    pos++;
-    const delimStart = pos;
-    while (pos < command.length && command[pos] !== ch) pos++;
-    const delimiter = command.slice(delimStart, pos);
-    if (pos < command.length) pos++;
-    return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
-  }
-  if (ch === "\\") {
-    pos++;
-    const delimStart = pos;
-    while (pos < command.length && /\S/.test(command[pos] ?? "")) pos++;
-    const delimiter = command.slice(delimStart, pos);
-    return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
-  }
-  const delimStart = pos;
-  while (pos < command.length && /[A-Za-z0-9_]/.test(command[pos] ?? "")) pos++;
-  const delimiter = command.slice(delimStart, pos);
-  return delimiter.length > 0 ? { delimiter, strip, next: pos } : null;
-}
-
-function consumePendingHeredoc(state: CommentStripState): void {
-  const heredoc = state.pendingHeredoc;
-  if (heredoc === null) return;
-  const { command } = state;
-  state.out += "\n";
-  state.i++;
-  while (state.i < command.length) {
-    const lineStart = state.i;
-    while (state.i < command.length && command[state.i] !== "\n") state.i++;
-    const rawLine = command.slice(lineStart, state.i);
-    state.out += rawLine;
-    const compared = heredoc.strip ? rawLine.replace(/^\t+/, "") : rawLine;
-    if (state.i < command.length) {
-      state.out += "\n";
-      state.i++;
-    }
-    if (compared.trim() === heredoc.delimiter) {
-      state.pendingHeredoc = null;
-      return;
-    }
-  }
-}
-
-function isCommentBoundary(prev: string | undefined): boolean {
-  return (
-    prev === undefined ||
-    /[\s;&|(){}]/.test(prev)
-  );
-}
-
-function stepNormalCommentStrip(state: CommentStripState): void {
-  const { command } = state;
-  const ch = command[state.i] ?? "";
-
-  if (ch === "\\" && state.i + 1 < command.length) {
-    state.out += ch + (command[state.i + 1] ?? "");
-    state.i += 2;
-    return;
-  }
-  if (ch === "$" && command[state.i + 1] === "{") {
-    state.braceDepth++;
-    state.out += "${";
-    state.i += 2;
-    return;
-  }
-  if (state.braceDepth > 0) {
-    if (ch === "{") state.braceDepth++;
-    else if (ch === "}") state.braceDepth--;
-    state.out += ch;
-    state.i++;
-    return;
-  }
-  if (ch === "'" || ch === '"' || ch === "`") {
-    state.quote = ch;
-    state.out += ch;
-    state.i++;
-    return;
-  }
-  if (ch === "<" && command[state.i + 1] === "<" && command[state.i + 2] !== "<") {
-    const parsed = readHeredocDelimiter(command, state.i + 2);
-    if (parsed !== null) {
-      state.pendingHeredoc = { delimiter: parsed.delimiter, strip: parsed.strip };
-      state.out += command.slice(state.i, parsed.next);
-      state.i = parsed.next;
-      return;
-    }
-  }
-  if (ch === "#" && isCommentBoundary(state.i > 0 ? command[state.i - 1] : undefined)) {
-    while (state.i < command.length && command[state.i] !== "\n") state.i++;
-    return;
-  }
-  state.out += ch;
-  state.i++;
-}
-
-function stripShellComments(command: string): string {
-  const state: CommentStripState = {
-    command,
-    out: "",
-    i: 0,
-    quote: null,
-    braceDepth: 0,
-    pendingHeredoc: null,
-  };
-
-  while (state.i < command.length) {
-    const ch = command[state.i] ?? "";
-    if (state.pendingHeredoc !== null && ch === "\n") {
-      consumePendingHeredoc(state);
-      continue;
-    }
-    if (state.quote !== null) {
-      if (state.quote !== "'" && ch === "\\" && state.i + 1 < command.length) {
-        state.out += ch + (command[state.i + 1] ?? "");
-        state.i += 2;
-        continue;
-      }
-      state.out += ch;
-      if (ch === state.quote) state.quote = null;
-      state.i++;
-      continue;
-    }
-    stepNormalCommentStrip(state);
-  }
-
-  return state.out;
-}
-
 function stripLeadingControlFlowKeywords(segment: string): string {
   let current = segment.trim();
   while (current.length > 0) {
@@ -187,18 +36,26 @@ function stripLeadingControlFlowKeywords(segment: string): string {
   return current;
 }
 
-function tokensToParsedSegments(tokens: readonly Token[]): ParsedSegment[] {
+function tokensToParsedSegments(
+  tokens: readonly Token[],
+  heredocs: ReadonlyMap<string, string>,
+): ParsedSegment[] {
   const segments: ParsedSegment[] = [];
   let currentText = "";
   let currentHeredocs: string[] = [];
   let pendingPipeSource: string | null = null;
 
   const flush = (nextPipeSource: string | null): void => {
-    const normalized = stripLeadingControlFlowKeywords(currentText);
+    const { cleanedText, bodies } = extractHeredocMarkers(
+      currentText,
+      heredocs,
+    );
+    const normalized = stripLeadingControlFlowKeywords(cleanedText);
+    const allBodies = [...currentHeredocs, ...bodies];
     if (normalized.length > 0) {
       segments.push({
         text: normalized,
-        heredocBodies: currentHeredocs,
+        heredocBodies: allBodies,
         pipedFrom: pendingPipeSource,
       });
       pendingPipeSource = nextPipeSource === "|" ? normalized : null;
@@ -307,6 +164,7 @@ function tryConsumeFunctionDef(
   tokens: readonly Token[],
   trimmedText: string,
   operatorIndex: number,
+  heredocs: ReadonlyMap<string, string>,
 ): { readonly statement: ShellStatement; readonly nextIndex: number } | null {
   const op = tokens[operatorIndex];
   if (op?.type !== "operator") return null;
@@ -337,9 +195,51 @@ function tryConsumeFunctionDef(
     statement: {
       kind: "function-def",
       name: funcName,
-      bodySegments: tokensToParsedSegments(collected.bodyTokens),
+      bodySegments: tokensToParsedSegments(collected.bodyTokens, heredocs),
     },
     nextIndex: collected.nextIndex,
+  };
+}
+
+function tryConsumeProcessSubstitution(
+  tokens: readonly Token[],
+  currentText: string,
+  operatorIndex: number,
+  heredocs: ReadonlyMap<string, string>,
+): { readonly statements: readonly ShellStatement[]; readonly nextIndex: number } | null {
+  const op = tokens[operatorIndex];
+  if (op?.type !== "operator" || op.value !== "(") return null;
+  if (!currentText.trimEnd().endsWith("<")) return null;
+
+  const outerText = currentText.trimEnd().slice(0, -1).trim();
+  const innerTokens: Token[] = [];
+  let depth = 1;
+  let i = operatorIndex + 1;
+  while (i < tokens.length && depth > 0) {
+    const tok = tokens[i];
+    if (!tok) break;
+    if (tok.type === "operator" && tok.value === "(") {
+      depth++;
+      innerTokens.push(tok);
+    } else if (tok.type === "operator" && tok.value === ")") {
+      depth--;
+      if (depth > 0) innerTokens.push(tok);
+    } else {
+      innerTokens.push(tok);
+    }
+    i++;
+  }
+  if (depth !== 0) return null;
+
+  const innerSegments = tokensToParsedSegments(innerTokens, heredocs);
+  const pipedTo = outerText.length > 0 ? outerText : null;
+  return {
+    statements: innerSegments.map((segment) => ({
+      kind: "command" as const,
+      segment,
+      pipedTo,
+    })),
+    nextIndex: i,
   };
 }
 
@@ -406,20 +306,27 @@ export function parseShellStatements(command: string): {
   readonly statements: readonly ShellStatement[];
   readonly unbalanced: boolean;
 } {
-  const { tokens, unbalanced } = tokenizeShell(stripShellComments(command));
+  const preprocessed = preprocessShellCommand(command);
+  const { tokens, unbalanced: lexUnbalanced } = tokenizeShell(preprocessed.text);
+  const unbalanced = lexUnbalanced || preprocessed.unterminatedHeredoc;
   const statements: ShellStatement[] = [];
   let currentText = "";
   let currentHeredocs: string[] = [];
   let pendingPipeSource: string | null = null;
 
   const flushCommand = (nextOp: string | null): void => {
-    const normalized = stripLeadingControlFlowKeywords(currentText);
+    const { cleanedText, bodies } = extractHeredocMarkers(
+      currentText,
+      preprocessed.heredocs,
+    );
+    const normalized = stripLeadingControlFlowKeywords(cleanedText);
+    const allBodies = [...currentHeredocs, ...bodies];
     if (normalized.length > 0) {
       statements.push({
         kind: "command",
         segment: {
           text: normalized,
-          heredocBodies: currentHeredocs,
+          heredocBodies: allBodies,
           pipedFrom: pendingPipeSource,
         },
         pipedTo: null,
@@ -438,10 +345,24 @@ export function parseShellStatements(command: string): {
     if (!token) break;
 
     if (token.type === "operator") {
+      const procSub = tryConsumeProcessSubstitution(
+        tokens,
+        currentText,
+        i,
+        preprocessed.heredocs,
+      );
+      if (procSub !== null) {
+        for (const subStmt of procSub.statements) {
+          statements.push(subStmt);
+        }
+        i = procSub.nextIndex;
+        continue;
+      }
+
       const trimmed = stripLeadingControlFlowKeywords(currentText);
       const consumed =
         trimmed.length > 0
-          ? (tryConsumeFunctionDef(tokens, trimmed, i) ??
+          ? (tryConsumeFunctionDef(tokens, trimmed, i, preprocessed.heredocs) ??
             tryConsumeArrayAssign(tokens, trimmed, i))
           : null;
       if (consumed !== null) {

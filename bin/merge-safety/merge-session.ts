@@ -17,6 +17,9 @@ const PASTED_CONTENT_PATTERN =
 const SYSTEM_REMINDER_PATTERN =
   /<system-reminder\b[^>]*>[\s\S]*?<\/system-reminder>/gi;
 
+const BASH_BLOCK_PATTERN =
+  /<(bash-input|bash-stdout|bash-stderr)\b[^>]*>[\s\S]*?<\/\1>/gi;
+
 const PR_NUMBER_PATTERNS: readonly RegExp[] = [
   /(?:^|[\s([{"'`,;:]|[A-Za-z0-9._/-]+)#(\d+)(?![0-9A-Za-z])/g,
   /\bpr\s+#?(\d+)(?![0-9A-Za-z])/gi,
@@ -36,7 +39,8 @@ export function normalizeMatchText(text: string): string {
 export function stripInjectedBlocks(text: string): string {
   return text
     .replace(PASTED_CONTENT_PATTERN, " ")
-    .replace(SYSTEM_REMINDER_PATTERN, " ");
+    .replace(SYSTEM_REMINDER_PATTERN, " ")
+    .replace(BASH_BLOCK_PATTERN, " ");
 }
 
 export function extractQuotedSegments(why: string): readonly string[] {

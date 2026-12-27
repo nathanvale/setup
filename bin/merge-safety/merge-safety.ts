@@ -15,6 +15,7 @@ import {
   isPlainRecord,
   MERGE_PR_REPAIR,
   type MergeCheckVerdict,
+  MISTAKE_GUARD_LIMIT,
 } from "./merge-policy";
 import { checkSessionTypedYes } from "./merge-session";
 
@@ -190,7 +191,7 @@ function emitRefusal(
   harness: HookHarness,
   io: HookIo,
 ): number {
-  const message = `${cause} Repair: ${repair}`;
+  const message = `${cause} Repair: ${repair.replace(/\.$/, "")}. ${MISTAKE_GUARD_LIMIT}`;
   io.writeStderr(`${message}\n`);
   io.writeStdout(`${formatDenyJson(message, harness)}\n`);
   return harness === "antigravity" ? 0 : 2;

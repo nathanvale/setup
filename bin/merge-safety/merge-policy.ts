@@ -12,6 +12,15 @@ export type MergeCheckVerdict =
 export const MERGE_PR_REPAIR =
   "use `tools/merge-pr.sh REPO NUMBER WHY` with Nathan's quoted words";
 
+export const MISTAKE_GUARD_LIMIT =
+  "This hook guards against mistakes, not against an agent that sets out to cheat.";
+
+export const UNSENT_MERGE_WORDS_CAUSE =
+  "refused: the command holds merge words (a `pr merge`, a merge mutation name or a `/pulls/<n>/merge` path) beside a program that could send them to GitHub, so a merge could not be ruled out.";
+
+export const UNSENT_MERGE_WORDS_REPAIR =
+  "if no merge was meant, write the merge words differently (quote them, or split the text from the program that could send it); use `tools/merge-pr.sh REPO NUMBER WHY` with Nathan's quoted words only if a merge was meant";
+
 export const INLINE_QUERY_REPAIR = "pass the query inline";
 
 export const MERGE_MUTATION_PATTERN =

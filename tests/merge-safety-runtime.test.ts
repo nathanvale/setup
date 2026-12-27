@@ -246,4 +246,17 @@ describe("merge-safety hook runtime fail-closed and non-merge safety", () => {
     expect(badPayload.exitCode).toBe(2);
     expect(badPayload.stderr).toContain("Repair:");
   });
+
+  test("every refusal states that the hook guards against mistakes, not against an agent that sets out to cheat", async () => {
+    const result = await runHook({
+      payload: claudeBashPayload("gh pr merge 7 --squash"),
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.stderr.trim()).toEndWith(
+      "This hook guards against mistakes, not against an agent that sets out to cheat.",
+    );
+    expect(result.stdout).toContain(
+      "This hook guards against mistakes, not against an agent that sets out to cheat.",
+    );
+  });
 });

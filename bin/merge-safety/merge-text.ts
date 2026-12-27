@@ -7,6 +7,7 @@ import {
   SHELL_INTERPRETERS,
   type ShellBindings,
 } from "./merge-bindings";
+import { ghReadsStdinAsRequest } from "./merge-gh-args";
 
 const WRAPPED_HEREDOC_RUNNERS = new Set<string>([
   ...SHELL_INTERPRETERS,
@@ -60,8 +61,18 @@ function isPipeExecTarget(
   if (pipedTo === null) return false;
   const { words, cmdIndex, head } = getCommandWords(pipedTo);
   const exe = normalizeExecutableName(head);
-  if (exe !== null && HEREDOC_EXEC_PROGRAMS.has(exe)) return true;
+  if (exe !== null && WRAPPED_HEREDOC_RUNNERS.has(exe)) return true;
+  if (ghReadsStdinAsRequest(pipedTo)) return true;
   return isTrackedCommandHead(words, cmdIndex, bindings);
+}
+
+export function isArgumentRunnerProgram(
+  exe: string,
+  args: readonly string[],
+): boolean {
+  if (exe === "gh" || exe === "ghh") return false;
+  if (QUOTED_ARG_EXEC_PROGRAMS.has(exe)) return true;
+  return exe === "find" && args.some((arg) => FIND_EXEC_FLAGS.has(arg));
 }
 
 export function isHeredocExecConsumer(

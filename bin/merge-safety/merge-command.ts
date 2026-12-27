@@ -1,12 +1,18 @@
 import { parseSshInvocation } from "../delete-safety/delete-command";
 import { GH_GLOBAL_OPTIONS_WITH_VALUE } from "../git-safety/git-policy";
+import { extractGhArgs, skipGhGlobalOptions } from "./merge-gh-args";
 import {
   extractCommandSubstitutions,
   extractWrappedShellCommand,
   getCommandWords,
   normalizeExecutableName,
 } from "../git-safety/shell-tokenizer";
-import { MERGE_PR_REPAIR, type MergeCheckVerdict } from "./merge-policy";
+import {
+  MERGE_PR_REPAIR,
+  type MergeCheckVerdict,
+  UNSENT_MERGE_WORDS_CAUSE,
+  UNSENT_MERGE_WORDS_REPAIR,
+} from "./merge-policy";
 import {
   checkGhApiArgs,
   checkHttpClientCommand,
@@ -27,6 +33,7 @@ import {
   SHELL_INTERPRETERS,
   type ShellBindings,
 } from "./merge-bindings";
+import { commandMaySendToGitHub } from "./merge-route";
 import { parseShellStatements } from "./merge-shell";
 import {
   extractAdditionalWrappedCommand,
@@ -50,47 +57,16 @@ export interface MergeCommandOptions {
   ) => MergeCheckVerdict;
 }
 
+interface CommandScanOptions extends MergeCommandOptions {
+  readonly maySend: boolean;
+}
+
 const MAX_DEPTH = 6;
 const SHELL_SCRIPT_RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 function parseBooleanFlagValue(rawValue: string): boolean {
   const normalized = rawValue.trim().toLowerCase();
   return normalized !== "false" && normalized !== "0" && normalized !== "f";
-}
-
-function extractGhArgs(
-  words: readonly string[],
-  cmdIndex: number,
-): readonly string[] | null {
-  const head = normalizeExecutableName(words[cmdIndex] ?? null);
-  if (head === "gh") {
-    return words.slice(cmdIndex + 1);
-  }
-  if (head === "ghh") {
-    if (words[cmdIndex + 1] !== "exec") return null;
-    const dashIndex = words.indexOf("--", cmdIndex + 2);
-    if (dashIndex === -1) return null;
-    const afterDash = words.slice(dashIndex + 1);
-    if (normalizeExecutableName(afterDash[0] ?? null) === "gh") {
-      return afterDash.slice(1);
-    }
-    return afterDash;
-  }
-  return null;
-}
-
-function skipGhGlobalOptions(args: readonly string[], start: number): number {
-  let i = start;
-  while (i < args.length) {
-    const word = args[i] ?? "";
-    if (word === "--" || !word.startsWith("-")) return i;
-    if (word.includes("=")) {
-      i++;
-      continue;
-    }
-    i += GH_GLOBAL_OPTIONS_WITH_VALUE.has(word) ? 2 : 1;
-  }
-  return i;
 }
 
 function checkGhPrArgs(afterPr: readonly string[]): MergeCheckVerdict {
@@ -209,6 +185,12 @@ function extractMergeScriptInvocation(
   return null;
 }
 
+const MERGE_WORDS_VERDICT: MergeCheckVerdict = {
+  decision: "refuse",
+  cause: UNSENT_MERGE_WORDS_CAUSE,
+  repair: UNSENT_MERGE_WORDS_REPAIR,
+};
+
 function checkSegmentBackstop(
   segment: ParsedSegment,
   words: readonly string[],
@@ -216,18 +198,16 @@ function checkSegmentBackstop(
   pipedTo: string | null,
   bindings: ShellBindings,
   attributed: boolean,
+  maySend: boolean,
 ): MergeCheckVerdict {
+  if (!maySend) return { decision: "allow" };
   if (attributed) {
     if (
       segment.heredocBodies.length > 0 &&
       isWrappedHeredocRunner(words, cmdIndex, pipedTo, bindings) &&
       segment.heredocBodies.some((body) => hasMergeSignature(body))
     ) {
-      return {
-        decision: "refuse",
-        cause: "refused: a merge could not be ruled out.",
-        repair: MERGE_PR_REPAIR,
-      };
+      return MERGE_WORDS_VERDICT;
     }
     return { decision: "allow" };
   }
@@ -252,17 +232,13 @@ function checkSegmentBackstop(
     (checkHeredocs &&
       segment.heredocBodies.some((body) => hasMergeSignature(body)));
   if (!holdsSignature) return { decision: "allow" };
-  return {
-    decision: "refuse",
-    cause: "refused: a merge could not be ruled out.",
-    repair: MERGE_PR_REPAIR,
-  };
+  return MERGE_WORDS_VERDICT;
 }
 
 function checkSegment(
   segment: ParsedSegment,
   pipedTo: string | null,
-  options: MergeCommandOptions,
+  options: CommandScanOptions,
   depth: number,
   bindings: ShellBindings,
 ): MergeCheckVerdict {
@@ -374,12 +350,13 @@ function checkSegment(
     pipedTo,
     bindings,
     attributed,
+    options.maySend,
   );
 }
 
 function checkCommandAtDepth(
   command: string,
-  options: MergeCommandOptions,
+  scanOptions: CommandScanOptions,
   depth: number,
   bindings: ShellBindings,
 ): MergeCheckVerdict {
@@ -389,19 +366,23 @@ function checkCommandAtDepth(
           decision: "refuse",
           cause:
             "refused: shell nesting is too deep to verify this merge command safely.",
-          repair: MERGE_PR_REPAIR,
+          repair: UNSENT_MERGE_WORDS_REPAIR,
         }
       : { decision: "allow" };
   }
 
   const { statements, unbalanced } = parseShellStatements(command);
+  const options: CommandScanOptions = {
+    ...scanOptions,
+    maySend: scanOptions.maySend || commandMaySendToGitHub(command),
+  };
   if (unbalanced) {
     return hasMergeSignature(command)
       ? {
           decision: "refuse",
           cause:
             "refused: shell syntax is unbalanced and cannot be verified safely.",
-          repair: MERGE_PR_REPAIR,
+          repair: UNSENT_MERGE_WORDS_REPAIR,
         }
       : { decision: "allow" };
   }
@@ -456,7 +437,7 @@ export function checkMergeBashCommand(
 ): MergeCheckVerdict {
   return checkCommandAtDepth(
     options.command,
-    options,
+    { ...options, maySend: false },
     0,
     createShellBindings(),
   );

@@ -5,6 +5,7 @@ import {
   splitShellWords,
   tokenizeShell,
 } from "../git-safety/shell-tokenizer";
+import { ghReadsStdinAsRequest } from "./merge-gh-args";
 import { MERGE_MUTATION_PATTERN } from "./merge-policy";
 import type { ParsedSegment } from "./merge-request";
 
@@ -107,8 +108,6 @@ const SHELL_PIPE_EXEC_TARGETS = new Set<string>([
   "xargs",
   "env",
   "sudo",
-  "gh",
-  "ghh",
   "exec",
   "timeout",
   "nohup",
@@ -398,6 +397,7 @@ export function isTextOnlyProgramSegment(
       if (nextHead !== null && SHELL_PIPE_EXEC_TARGETS.has(nextHead)) {
         return false;
       }
+      if (ghReadsStdinAsRequest(pipedTo)) return false;
       if (isTrackedCommandHead(pipeCmd.words, pipeCmd.cmdIndex, bindings)) {
         return false;
       }

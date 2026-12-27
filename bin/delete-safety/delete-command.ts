@@ -28,6 +28,10 @@ import {
 	type WorkingFolder,
 } from './delete-target'
 import type { DeleteTargetMode } from './delete-target-policy'
+import {
+	readLiteralAssignmentValue,
+	substituteKnownVariables,
+} from './shell-value'
 import { type MktempDirSpec, parseMktempDirSpec } from './session-ledger-record'
 import type { LedgerEntry } from './session-ledger'
 import { collectTempRoots } from './temp-root'
@@ -39,7 +43,31 @@ interface AnalysisContext {
 	readonly tempRoots: readonly string[]
 	readonly recordedEntries: readonly LedgerEntry[]
 	readonly mktempVars: Map<string, string>
+	readonly knownValues: Map<string, string>
 	readonly depth: number
+}
+
+type FolderStates = readonly [WorkingFolder, ...WorkingFolder[]]
+
+interface CommandStep {
+	readonly verdict: DeleteCheckVerdict
+	readonly nextFolders: FolderStates
+}
+
+function joinFolderStates(
+	first: FolderStates,
+	...rest: readonly (readonly WorkingFolder[])[]
+): FolderStates {
+	const seen = new Set<string>()
+	const joined: WorkingFolder[] = []
+	for (const folder of [...first, ...rest.flat()]) {
+		const key = JSON.stringify(folder)
+		if (seen.has(key)) continue
+		seen.add(key)
+		joined.push(folder)
+	}
+	const [head = first[0], ...tail] = joined
+	return [head, ...tail]
 }
 
 const MAX_DEPTH = 4
@@ -196,16 +224,21 @@ function detectMktempVarHost(
 	return null
 }
 
-function updateMktempVars(segment: string, ctx: AnalysisContext): void {
+function updateAssignedVariables(segment: string, ctx: AnalysisContext): void {
 	const words = splitShellWords(segment)
 	if (words[0] === 'unset') {
 		for (const arg of words.slice(1)) {
-			if (!arg.startsWith('-')) ctx.mktempVars.delete(arg)
+			if (arg.startsWith('-')) continue
+			ctx.mktempVars.delete(arg)
+			ctx.knownValues.delete(arg)
 		}
 		return
 	}
 	const assignment = extractAssignment(segment)
 	if (!assignment) return
+	const literalValue = readLiteralAssignmentValue(assignment.rawValue)
+	if (literalValue === null) ctx.knownValues.delete(assignment.name)
+	else ctx.knownValues.set(assignment.name, literalValue)
 	const body = unwrapSubstitutionBody(assignment.rawValue)
 	if (body !== null) {
 		const mktempHost = detectMktempVarHost(body, ctx.host)
@@ -223,22 +256,20 @@ function checkTargets(
 	deleteMode: DeleteTargetMode = 'recursive-or-directory',
 ): DeleteCheckVerdict {
 	for (const target of targets) {
-		const verdict = evaluateTargetWord(target, { ...ctx, deleteMode })
-		if (verdict.decision === 'refuse') return verdict
+		const substituted = substituteKnownVariables(target, ctx.knownValues)
+		const spellings = substituted === null ? [target] : [target, substituted]
+		for (const spelling of spellings) {
+			const verdict = evaluateTargetWord(spelling, { ...ctx, deleteMode })
+			if (verdict.decision === 'refuse') return verdict
+		}
 	}
 	return { decision: 'allow' }
 }
 
-function checkSegment(
-	segment: string,
-	ctx: AnalysisContext,
-): {
-	readonly verdict: DeleteCheckVerdict
-	readonly nextFolder: WorkingFolder
-} {
-	updateMktempVars(segment, ctx)
+function checkSegment(segment: string, ctx: AnalysisContext): CommandStep {
+	updateAssignedVariables(segment, ctx)
 	const { words, cmdIndex, head } = getCommandWords(segment)
-	let nextFolder: WorkingFolder = ctx.workingFolder
+	let nextFolders: FolderStates = [ctx.workingFolder]
 	let exe: string | null = null
 	let args: readonly string[] = []
 
@@ -247,9 +278,9 @@ function checkSegment(
 		args = words.slice(cmdIndex + 1)
 
 		if (exe === 'cd' || exe === 'pushd') {
-			nextFolder = resolveDirectoryChangeCwd(exe, args, ctx)
+			nextFolders = [resolveDirectoryChangeCwd(exe, args, ctx)]
 		} else if (exe === 'popd') {
-			nextFolder = UNKNOWN_WORKING_FOLDER
+			nextFolders = [UNKNOWN_WORKING_FOLDER]
 		} else if (exe !== null && DELETE_EXECUTABLES.has(exe)) {
 			const cleanedArgs = stripRedirectionTokens(args)
 			const deleteMode = resolveDeleteMode(exe, cleanedArgs)
@@ -258,7 +289,7 @@ function checkSegment(
 				ctx,
 				deleteMode,
 			)
-			if (verdict.decision === 'refuse') return { verdict, nextFolder }
+			if (verdict.decision === 'refuse') return { verdict, nextFolders }
 		} else if (exe === 'find') {
 			const plan = planFindDelete(args)
 			for (const script of plan.inlineScripts) {
@@ -267,7 +298,7 @@ function checkSegment(
 					depth: ctx.depth + 1,
 				})
 				if (scriptResult.verdict.decision === 'refuse') {
-					return { verdict: scriptResult.verdict, nextFolder }
+					return { verdict: scriptResult.verdict, nextFolders }
 				}
 			}
 			if (plan.targets.length > 0) {
@@ -276,7 +307,7 @@ function checkSegment(
 					ctx,
 					resolveFindDeleteMode(args),
 				)
-				if (verdict.decision === 'refuse') return { verdict, nextFolder }
+				if (verdict.decision === 'refuse') return { verdict, nextFolders }
 			}
 		} else if (exe === 'ssh') {
 			const ssh = parseSshInvocation(words, cmdIndex)
@@ -288,7 +319,7 @@ function checkSegment(
 					depth: ctx.depth + 1,
 				})
 				if (remoteResult.verdict.decision === 'refuse') {
-					return { verdict: remoteResult.verdict, nextFolder }
+					return { verdict: remoteResult.verdict, nextFolders }
 				}
 			}
 		} else if (exe === 'xargs') {
@@ -308,7 +339,7 @@ function checkSegment(
 					const explicitTargets = collectPositionalTargets(wrappedArgs)
 					const explicitVerdict = checkTargets(explicitTargets, ctx, deleteMode)
 					if (explicitVerdict.decision === 'refuse') {
-						return { verdict: explicitVerdict, nextFolder }
+						return { verdict: explicitVerdict, nextFolders }
 					}
 					return {
 						verdict: {
@@ -316,7 +347,7 @@ function checkSegment(
 							cause: `Refused delete via xargs ${wrappedExe}: targets from stdin are unknown and could resolve inside a temp root.`,
 							repair: TEMP_ROOT_REPAIR_LINE,
 						},
-						nextFolder,
+						nextFolders,
 					}
 				}
 				currentWrapped = extractWrappedShellCommand(currentWrapped)
@@ -326,7 +357,7 @@ function checkSegment(
 
 	const wrapped = extractWrappedShellCommand(segment)
 	if (wrapped) {
-		let wrappedFolder = nextFolder
+		let wrappedFolder = ctx.workingFolder
 		if (exe === 'env' || exe === 'sudo') {
 			const chdirTarget = extractWrapperChdirTarget(exe, args)
 			if (chdirTarget !== null) {
@@ -339,25 +370,27 @@ function checkSegment(
 			depth: ctx.depth + 1,
 		})
 		if (wrappedResult.verdict.decision === 'refuse') {
-			return { verdict: wrappedResult.verdict, nextFolder }
+			return { verdict: wrappedResult.verdict, nextFolders }
 		}
 		if (exe !== null && IN_SHELL_WRAPPERS.has(exe)) {
-			nextFolder = wrappedResult.nextFolder
+			nextFolders = wrappedResult.nextFolders
 		}
 	}
 
 	for (const nested of extractCommandSubstitutions(segment)) {
-		const nestedResult = checkCommandState(nested, {
-			...ctx,
-			workingFolder: nextFolder,
-			depth: ctx.depth + 1,
-		})
-		if (nestedResult.verdict.decision === 'refuse') {
-			return { verdict: nestedResult.verdict, nextFolder }
+		for (const folder of nextFolders) {
+			const nestedResult = checkCommandState(nested, {
+				...ctx,
+				workingFolder: folder,
+				depth: ctx.depth + 1,
+			})
+			if (nestedResult.verdict.decision === 'refuse') {
+				return { verdict: nestedResult.verdict, nextFolders }
+			}
 		}
 	}
 
-	return { verdict: { decision: 'allow' }, nextFolder }
+	return { verdict: { decision: 'allow' }, nextFolders }
 }
 
 function stripLeadingKeywords(segment: string): string {
@@ -373,10 +406,7 @@ function stripLeadingKeywords(segment: string): string {
 function checkCommandState(
 	command: string,
 	ctx: AnalysisContext,
-): {
-	readonly verdict: DeleteCheckVerdict
-	readonly nextFolder: WorkingFolder
-} {
+): CommandStep {
 	if (ctx.depth > MAX_DEPTH) {
 		return {
 			verdict: DELETE_KEYWORD_PATTERN.test(command)
@@ -387,7 +417,7 @@ function checkCommandState(
 						repair: TEMP_ROOT_REPAIR_LINE,
 					}
 				: { decision: 'allow' },
-			nextFolder: ctx.workingFolder,
+			nextFolders: [ctx.workingFolder],
 		}
 	}
 	const { tokens, unbalanced } = tokenizeShell(command)
@@ -401,27 +431,54 @@ function checkCommandState(
 						repair: TEMP_ROOT_REPAIR_LINE,
 					}
 				: { decision: 'allow' },
-			nextFolder: ctx.workingFolder,
+			nextFolders: [ctx.workingFolder],
 		}
 	}
-	let currentFolder: WorkingFolder = ctx.workingFolder
-	const folderStack: WorkingFolder[] = []
+	let currentFolders: FolderStates = [ctx.workingFolder]
+	let orSuccessFolders: readonly WorkingFolder[] = []
+	const folderStack: {
+		readonly current: FolderStates
+		readonly orSuccess: readonly WorkingFolder[]
+	}[] = []
 	let currentText = ''
+
+	const checkInEveryFolder = (
+		segment: string,
+	):
+		| { readonly kind: 'refused'; readonly verdict: DeleteCheckVerdict }
+		| { readonly kind: 'reached'; readonly folders: FolderStates } => {
+		const reached: WorkingFolder[] = []
+		for (const folder of currentFolders) {
+			const step = checkSegment(segment, { ...ctx, workingFolder: folder })
+			if (step.verdict.decision === 'refuse') {
+				return { kind: 'refused', verdict: step.verdict }
+			}
+			reached.push(...step.nextFolders)
+		}
+		const [first = ctx.workingFolder, ...rest] = reached
+		return { kind: 'reached', folders: joinFolderStates([first], rest) }
+	}
 
 	const runCurrentSegment = (
 		followingOp: string | null,
 	): DeleteCheckVerdict | null => {
 		const normalized = stripLeadingKeywords(currentText)
 		currentText = ''
-		if (normalized.length === 0) return null
-		const step = checkSegment(normalized, {
-			...ctx,
-			workingFolder: currentFolder,
-		})
-		if (step.verdict.decision === 'refuse') return step.verdict
-		if (followingOp !== '||' && followingOp !== '|' && followingOp !== '&') {
-			currentFolder = step.nextFolder
+		let reached: FolderStates = currentFolders
+		if (normalized.length > 0) {
+			const result = checkInEveryFolder(normalized)
+			if (result.kind === 'refused') return result.verdict
+			reached = result.folders
 		}
+		if (followingOp === '||') {
+			orSuccessFolders = [...orSuccessFolders, ...reached]
+			return null
+		}
+		currentFolders =
+			followingOp === '&&'
+				? joinFolderStates(reached, orSuccessFolders)
+				: joinFolderStates(reached, currentFolders, orSuccessFolders)
+		orSuccessFolders = []
 		return null
 	}
 
@@ -429,12 +486,23 @@ function checkCommandState(
 		if (token.type === 'operator') {
 			const refused = runCurrentSegment(token.value)
 			if (refused !== null) {
-				return { verdict: refused, nextFolder: currentFolder }
+				return {
+					verdict: refused,
+					nextFolders: joinFolderStates(currentFolders, orSuccessFolders),
+				}
 			}
 			if (token.value === '(') {
-				folderStack.push(currentFolder)
+				folderStack.push({
+					current: currentFolders,
+					orSuccess: orSuccessFolders,
+				})
+				orSuccessFolders = []
 			} else if (token.value === ')') {
-				currentFolder = folderStack.pop() ?? currentFolder
+				const outer = folderStack.pop()
+				if (outer !== undefined) {
+					currentFolders = outer.current
+					orSuccessFolders = outer.orSuccess
+				}
 			}
 		} else if (token.type === 'text') {
 			currentText += token.value
@@ -442,10 +510,11 @@ function checkCommandState(
 	}
 
 	const trailingRefusal = runCurrentSegment(null)
+	const nextFolders = joinFolderStates(currentFolders, orSuccessFolders)
 	if (trailingRefusal !== null) {
-		return { verdict: trailingRefusal, nextFolder: currentFolder }
+		return { verdict: trailingRefusal, nextFolders }
 	}
-	return { verdict: { decision: 'allow' }, nextFolder: currentFolder }
+	return { verdict: { decision: 'allow' }, nextFolders }
 }
 
 export function checkDeleteCommand(params: {
@@ -467,6 +536,7 @@ export function checkDeleteCommand(params: {
 		tempRoots,
 		recordedEntries: params.recordedEntries,
 		mktempVars: new Map(),
+		knownValues: new Map(),
 		depth: 0,
 	}).verdict
 }

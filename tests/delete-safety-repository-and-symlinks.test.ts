@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { checkDeleteCommand } from "../bin/delete-safety/delete-command.ts";
+import {
+  initDeleteFixtureRepo,
+  shellQuote,
+} from "./support/delete-safety-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 const tempDirs: string[] = [];
@@ -12,22 +16,6 @@ afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });
-
-function initGitRepo(repoDir: string, gitignoreLines: readonly string[]): void {
-  mkdirSync(repoDir, { recursive: true });
-  const init = Bun.spawnSync(["git", "init", "-q", repoDir], {
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 5_000,
-    killSignal: "SIGKILL",
-  });
-  if (init.exitCode !== 0) {
-    throw new Error(`git init failed: ${init.stderr.toString()}`);
-  }
-  writeFileSync(join(repoDir, ".gitignore"), `${gitignoreLines.join("\n")}\n`);
-}
 
 function createFixtureLayout(): {
   readonly root: string;
@@ -42,7 +30,12 @@ function createFixtureLayout(): {
   const fakeTmp = join(root, "tmp");
   const repoDir = join(fakeHome, "code", "project-a");
   mkdirSync(fakeTmp, { recursive: true });
-  initGitRepo(repoDir, ["node_modules/", "dist/", ".turbo/", ".coverage/"]);
+  initDeleteFixtureRepo(repoDir, [
+    "node_modules/",
+    "dist/",
+    ".turbo/",
+    ".coverage/",
+  ]);
   mkdirSync(join(repoDir, "node_modules", "pkg"), { recursive: true });
   mkdirSync(join(repoDir, "dist"), { recursive: true });
   mkdirSync(join(repoDir, ".turbo"), { recursive: true });
@@ -61,15 +54,15 @@ describe("delete-safety git repository top, .git, and ignored folders", () => {
   test("refuses deleting a local git repository top or its .git folder across spellings", () => {
     const fixture = createFixtureLayout();
     const targets = [
-      fixture.repoDir,
-      `${fixture.repoDir}/`,
-      `${fixture.repoDir}//`,
-      `${fixture.repoDir}/src/..`,
+      shellQuote(fixture.repoDir),
+      shellQuote(`${fixture.repoDir}/`),
+      shellQuote(`${fixture.repoDir}//`),
+      shellQuote(`${fixture.repoDir}/src/..`),
       "~/code/project-a",
       '"$HOME/code/project-a"',
       '"${HOME}/code/project-a"',
-      join(fixture.repoDir, ".git"),
-      `${join(fixture.repoDir, ".git")}/`,
+      shellQuote(join(fixture.repoDir, ".git")),
+      shellQuote(`${join(fixture.repoDir, ".git")}/`),
       "~/code/project-a/.git",
       '"$HOME/code/project-a/.git"',
     ];
@@ -100,11 +93,11 @@ describe("delete-safety git repository top, .git, and ignored folders", () => {
     }
 
     for (const command of [
-      `cd ${fixture.repoDir} && rm -rf .`,
-      `cd ${fixture.repoDir}; rm -rf ./`,
-      `cd ${join(fixture.repoDir, "src")} && rm -rf ..`,
-      `cd ${join(fixture.repoDir, ".git")} && rm -rf .`,
-      `rm -rf "${fixture.repoDir}/$folder"`,
+      `cd ${shellQuote(fixture.repoDir)} && rm -rf .`,
+      `cd ${shellQuote(fixture.repoDir)}; rm -rf ./`,
+      `cd ${shellQuote(join(fixture.repoDir, "src"))} && rm -rf ..`,
+      `cd ${shellQuote(join(fixture.repoDir, ".git"))} && rm -rf .`,
+      `rm -rf ${shellQuote(fixture.repoDir)}"/$folder"`,
     ]) {
       const verdict = checkDeleteCommand({
         command,
@@ -128,10 +121,10 @@ describe("delete-safety git repository top, .git, and ignored folders", () => {
     for (const ignored of ["node_modules", "dist", ".turbo", ".coverage"]) {
       const target = join(fixture.repoDir, ignored);
       for (const command of [
-        `rm -rf ${target}`,
-        `rm -rf ${target}/`,
-        `cd ${fixture.repoDir} && rm -rf ${ignored}`,
-        `find ${target} -delete`,
+        `rm -rf ${shellQuote(target)}`,
+        `rm -rf ${shellQuote(`${target}/`)}`,
+        `cd ${shellQuote(fixture.repoDir)} && rm -rf ${ignored}`,
+        `find ${shellQuote(target)} -delete`,
       ]) {
         const verdict = checkDeleteCommand({
           command,
@@ -153,7 +146,7 @@ describe("delete-safety git repository top, .git, and ignored folders", () => {
     const homeRepo = join(root, "home-repo");
     const fakeTmp = join(root, "tmp");
     mkdirSync(fakeTmp, { recursive: true });
-    initGitRepo(homeRepo, ["node_modules/", "dist/"]);
+    initDeleteFixtureRepo(homeRepo, ["node_modules/", "dist/"]);
     mkdirSync(join(homeRepo, "node_modules"), { recursive: true });
     mkdirSync(join(homeRepo, "Documents"), { recursive: true });
 
@@ -196,7 +189,7 @@ describe("delete-safety symlink resolution", () => {
 
     expect(
       checkDeleteCommand({
-        command: `rm -rf ${linkToHome}`,
+        command: `rm -rf ${shellQuote(linkToHome)}`,
         cwd: scratchDir,
         env: fixture.env,
         recordedEntries: [],
@@ -206,7 +199,7 @@ describe("delete-safety symlink resolution", () => {
 
     expect(
       checkDeleteCommand({
-        command: `rm -rf ${linkToRepo}`,
+        command: `rm -rf ${shellQuote(linkToRepo)}`,
         cwd: scratchDir,
         env: fixture.env,
         recordedEntries: [],
@@ -215,12 +208,24 @@ describe("delete-safety symlink resolution", () => {
     ).toEqual({ decision: "allow" });
 
     const refusedSymlinkCommands = [
-      { command: `rm -rf ${linkToHome}/`, pattern: /home/i },
-      { command: `rm -rf ${linkToHome}/code`, pattern: /home/i },
-      { command: `cd ${linkToHome} && rm -rf .`, pattern: /home/i },
-      { command: `rm -rf ${linkToRepo}/`, pattern: /repository/i },
-      { command: `rm -rf ${linkToRepo}/.git`, pattern: /\.git/i },
-      { command: `cd ${linkToRepo} && rm -rf .`, pattern: /repository/i },
+      { command: `rm -rf ${shellQuote(`${linkToHome}/`)}`, pattern: /home/i },
+      {
+        command: `rm -rf ${shellQuote(`${linkToHome}/code`)}`,
+        pattern: /home/i,
+      },
+      { command: `cd ${shellQuote(linkToHome)} && rm -rf .`, pattern: /home/i },
+      {
+        command: `rm -rf ${shellQuote(`${linkToRepo}/`)}`,
+        pattern: /repository/i,
+      },
+      {
+        command: `rm -rf ${shellQuote(`${linkToRepo}/.git`)}`,
+        pattern: /\.git/i,
+      },
+      {
+        command: `cd ${shellQuote(linkToRepo)} && rm -rf .`,
+        pattern: /repository/i,
+      },
     ];
 
     for (const { command, pattern } of refusedSymlinkCommands) {
@@ -252,10 +257,10 @@ describe("delete-safety symlinks that point at guarded folders", () => {
 
     for (const link of [linkToEtc, linkToHomeTop]) {
       for (const command of [
-        `rm -rf ${link}/`,
-        `rm -rf ${link}/.`,
-        `find ${link}/ -delete`,
-        `cd ${link} && rm -rf .`,
+        `rm -rf ${shellQuote(`${link}/`)}`,
+        `rm -rf ${shellQuote(`${link}/.`)}`,
+        `find ${shellQuote(`${link}/`)} -delete`,
+        `cd ${shellQuote(link)} && rm -rf .`,
       ]) {
         const verdict = checkDeleteCommand({
           command,
@@ -305,7 +310,7 @@ describe("delete-safety symlinks that point at guarded folders", () => {
 
     expect(
       checkDeleteCommand({
-        command: `rm -rf ${elsewhere}`,
+        command: `rm -rf ${shellQuote(elsewhere)}`,
         cwd: fixture.root,
         env: fixture.env,
         recordedEntries: [],
@@ -322,10 +327,10 @@ describe("delete-safety symlinks that point at guarded folders", () => {
 
     for (const spelling of [linked, real]) {
       for (const command of [
-        `rm -rf ${spelling}`,
-        `rm -rf ${spelling}/`,
-        `rm -rf ${spelling}/nested`,
-        `cd ${spelling} && rm -rf nested`,
+        `rm -rf ${shellQuote(spelling)}`,
+        `rm -rf ${shellQuote(`${spelling}/`)}`,
+        `rm -rf ${shellQuote(`${spelling}/nested`)}`,
+        `cd ${shellQuote(spelling)} && rm -rf nested`,
       ]) {
         expect(
           checkDeleteCommand({

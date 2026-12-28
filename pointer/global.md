@@ -109,6 +109,10 @@
   personal file he says he has saved, in any session: read
   `$HOME/code/my-wiki/.agents/skills/wiki-assistant/SKILL.md` and act on it
   there and then. On a Monash model, ask him to use a personal session instead.
+- Personal booking, trip, delivery or form, in any session: first read only the
+  "Facts" section of `$HOME/code/my-wiki/wiki/me/nathan-vale.md`, which holds
+  his travel preferences and account logins to use. On a Monash model, ask him
+  to use a personal session instead.
 - Personal bill, payment notice, billing renewal, billing account, or
   bill-payment portal: read
   `$HOME/code/setup/docs/agents/personal-bills.md` before advising or acting.

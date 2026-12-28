@@ -154,7 +154,7 @@ describe("agent CLIs check drift, atomic clones, named clone failures, and prefl
       expect(existsSync(join(home, "code", "agent-home", "startup.md"))).toBe(
         true,
       );
-      expect(existsSync(join(home, "code", "wiki-personal"))).toBe(false);
+      expect(existsSync(join(home, "code", "my-wiki"))).toBe(false);
       expect(
         readdirSync(join(home, "code")).filter((entry) =>
           entry.includes("setup-clone"),
@@ -171,12 +171,12 @@ describe("agent CLIs check drift, atomic clones, named clone failures, and prefl
         exitCode: 0,
         stderr: "",
       });
-      expect(
-        existsSync(join(home, "code", "wiki-personal", "startup.md")),
-      ).toBe(true);
+      expect(existsSync(join(home, "code", "my-wiki", "startup.md"))).toBe(
+        true,
+      );
       expect(
         readStubCalls(logFile).some((line) =>
-          line.startsWith("gh repo clone nathanvale/wiki-personal "),
+          line.startsWith("gh repo clone nathanvale/my-wiki "),
         ),
       ).toBe(true);
     } finally {
@@ -226,7 +226,7 @@ describe("agent CLIs check drift, atomic clones, named clone failures, and prefl
           causeCode: "DOMAIN_SETUP_INSTALL_PARTIAL",
         },
       });
-      expect(ghFail.stdout).toContain("wiki-personal");
+      expect(ghFail.stdout).toContain("my-wiki");
       expect(ghFail.stdout).toContain("exit 1");
       expect(ghFail.stdout).toContain("gh auth login");
       expect(ghFail.stdout).not.toContain("was not confirmed");

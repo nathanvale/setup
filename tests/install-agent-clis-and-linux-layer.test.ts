@@ -168,11 +168,8 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       const home = join(root, "home");
       const stateHome = join(root, "state");
       const gitEnvLog = join(root, "git-env.log");
-      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
-      writeFileSync(
-        join(home, "code", "wiki-personal", "startup.md"),
-        "# wiki\n",
-      );
+      mkdirSync(join(home, "code", "my-wiki"), { recursive: true });
+      writeFileSync(join(home, "code", "my-wiki", "startup.md"), "# wiki\n");
       mkdirSync(stateHome, { recursive: true });
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
@@ -211,8 +208,8 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("skips ~/code/wiki-personal with gh auth login repair when gh auth status fails, and check exits 3 when setup global.md is missing", () => {
-    const root = testFolder("install-skip-wiki-personal-");
+  test("skips ~/code/my-wiki with gh auth login repair when gh auth status fails, and check exits 3 when setup global.md is missing", () => {
+    const root = testFolder("install-skip-my-wiki-");
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
@@ -243,7 +240,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       expect(calls.some((line) => line.startsWith("gh repo clone"))).toBe(
         false,
       );
-      expect(existsSync(join(home, "code", "wiki-personal"))).toBe(false);
+      expect(existsSync(join(home, "code", "my-wiki"))).toBe(false);
       expect(installed.stdout).toContain("gh auth login");
       expect(installed.parsed).toMatchObject({
         result: {
@@ -256,8 +253,8 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
                 changed: false,
               },
               {
-                name: "wiki-personal",
-                destination: "~/code/wiki-personal",
+                name: "my-wiki",
+                destination: "~/code/my-wiki",
                 status: "skipped",
                 changed: false,
                 repair: "run `gh auth login`, then setup install",
@@ -278,8 +275,8 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("clones ~/code/wiki-personal with gh repo clone when gh auth status succeeds", () => {
-    const root = testFolder("install-clone-wiki-personal-");
+  test("clones ~/code/my-wiki with gh repo clone when gh auth status succeeds", () => {
+    const root = testFolder("install-clone-my-wiki-");
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
@@ -312,13 +309,13 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
         stderr: installed.stderr,
       }).toEqual({ exitCode: 0, stderr: "" });
 
-      const expectedDest = join(home, "code", "wiki-personal");
+      const expectedDest = join(home, "code", "my-wiki");
       const calls = readStubCalls(logFile);
       expect(calls).toContain("gh auth status");
       expect(
         calls.some((line) =>
           line.startsWith(
-            `gh repo clone nathanvale/wiki-personal ${join(home, "code")}/.wiki-personal.setup-clone-`,
+            `gh repo clone nathanvale/my-wiki ${join(home, "code")}/.my-wiki.setup-clone-`,
           ),
         ),
       ).toBe(true);
@@ -334,19 +331,19 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
     }
   });
 
-  test("leaves existing ~/code/agent-home and ~/code/wiki-personal untouched by fingerprint", () => {
+  test("leaves existing ~/code/agent-home and ~/code/my-wiki untouched by fingerprint", () => {
     const root = testFolder("install-existing-repos-");
     try {
       const home = join(root, "home");
       const stateHome = join(root, "state");
       const agentHome = join(home, "code", "agent-home");
-      const wikiPersonal = join(home, "code", "wiki-personal");
+      const myWiki = join(home, "code", "my-wiki");
       mkdirSync(agentHome, { recursive: true });
-      mkdirSync(wikiPersonal, { recursive: true });
+      mkdirSync(myWiki, { recursive: true });
       writeFileSync(join(agentHome, "startup.md"), "# local agent-home\n");
       writeFileSync(join(agentHome, "untracked.txt"), "keep me\n");
-      writeFileSync(join(wikiPersonal, "startup.md"), "# local wiki\n");
-      writeFileSync(join(wikiPersonal, "draft.md"), "do not touch\n");
+      writeFileSync(join(myWiki, "startup.md"), "# local wiki\n");
+      writeFileSync(join(myWiki, "draft.md"), "do not touch\n");
       mkdirSync(stateHome, { recursive: true });
       const { binDir, logFile } = makeInstallStubBin(root);
       const env = {
@@ -357,7 +354,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       };
 
       const beforeAgentHome = captureFingerprint(agentHome);
-      const beforeWikiPersonal = captureFingerprint(wikiPersonal);
+      const beforeMyWiki = captureFingerprint(myWiki);
 
       const installed = runSetupCli(
         ["install", "--profile", "shell", "--json"],
@@ -376,10 +373,7 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
           .equal,
       ).toBe(true);
       expect(
-        compareFingerprints(
-          beforeWikiPersonal,
-          captureFingerprint(wikiPersonal),
-        ).equal,
+        compareFingerprints(beforeMyWiki, captureFingerprint(myWiki)).equal,
       ).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });

@@ -82,7 +82,7 @@ A small real file copied from `pointer/` into a harness's global instruction des
 
 ## Instruction repository
 
-One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/wiki-personal` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched. See also App repository, which is a repository that holds an app rather than instructions.
+One of the two repositories that instruction pointers reference: `~/code/agent-home` (cloned from its public HTTPS URL with `git clone` when absent) and `~/code/my-wiki` (cloned with `gh repo clone` when absent and `gh auth status` succeeds, or skipped with the `gh auth login` repair otherwise). Existing folders are left untouched. See also App repository, which is a repository that holds an app rather than instructions.
 
 ## Issue tracker
 
@@ -188,7 +188,7 @@ The concrete next action reported alongside a refusal, skip, or drift finding so
 
 ## Route file
 
-A startup Markdown file listed in `migration.json` (such as `$HOME/code/wiki-personal/startup.md` or `$HOME/code/agent-home/startup.md`) whose backticked `$HOME/...` and `~/...` routes must resolve on disk and must not point into the old checkout or graveyard.
+A startup Markdown file listed in `migration.json` (such as `$HOME/code/my-wiki/startup.md` or `$HOME/code/agent-home/startup.md`) whose backticked `$HOME/...` and `~/...` routes must resolve on disk and must not point into the old checkout or graveyard.
 
 ## Scan log
 

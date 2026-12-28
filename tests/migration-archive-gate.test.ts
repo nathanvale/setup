@@ -138,8 +138,8 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
     try {
       mkdirSync(join(fx.newRepo, "docs", "mac"), { recursive: true });
       writeFileSync(join(fx.newRepo, "docs", "mac", "storage.md"), "guide\n");
-      mkdirSync(join(fx.home, "code", "wiki-personal"), { recursive: true });
-      const startupPath = join(fx.home, "code", "wiki-personal", "startup.md");
+      mkdirSync(join(fx.home, "code", "my-wiki"), { recursive: true });
+      const startupPath = join(fx.home, "code", "my-wiki", "startup.md");
 
       writeFileSync(
         startupPath,
@@ -154,7 +154,7 @@ describe("migration scan source chains, routes, and archive gate (AC-07, R3-F2, 
         readLastScanLogFindings(fx.stateHome).some(
           (item) =>
             item.kind === "route-old-checkout" &&
-            item.path.endsWith("/wiki-personal/startup.md"),
+            item.path.endsWith("/my-wiki/startup.md"),
         ),
       ).toBe(true);
 

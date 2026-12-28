@@ -22,7 +22,7 @@ One of the named intermediate filesystem states at which a migration ledger acti
 
 **Delete safety**:
 
-The `PreToolUse` and `PostToolUse` hook at `bin/delete-safety/delete-safety.ts`, wired as an Owned hook in `owned-key/claude-settings.json`, `owned-key/codex-hooks.json`, and `owned-key/gemini-hooks.json` (`PreToolUse` only). On `PostToolUse`, it records directories created by `mktemp -d` under a Temp root into the Session ledger; on `PreToolUse`, it refuses deletes inside a Temp root unless the target is at or under a recorded folder or created in the same command, refuses globs, wildcards, and command substitutions inside a Temp root, and fails closed on unknown target locations. See also Fallow gate, Session ledger, Temp root.
+The `PreToolUse` and `PostToolUse` hook at `bin/delete-safety/delete-safety.ts`, wired as an Owned hook in `owned-key/claude-settings.json`, `owned-key/codex-hooks.json`, and `owned-key/gemini-hooks.json` (`PreToolUse` only). On `PostToolUse`, it records directories created by `mktemp -d` under a Temp root into the Session ledger when their path is alone on an output line, and tells the session when it did not record one; on `PreToolUse`, it refuses deletes inside a Temp root unless the target is at or under a recorded folder or created in the same command, refuses globs, wildcards, and command substitutions inside a Temp root, and fails closed on unknown target locations. See also Fallow gate, Session ledger, Temp root.
 
 ## Drift
 

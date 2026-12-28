@@ -19,8 +19,12 @@ import {
 	resolveRemoteCanonicalPath,
 } from './temp-root'
 
-export const TEMP_ROOT_REPAIR_LINE =
-	'Repair: Delete the exact path mktemp -d printed for this session, or create and delete in one command with D=$(mktemp -d -t <prefix>.XXXXXX) && ... && rm -rf "$D".'
+const RECORDED_FOLDER_ROUTE =
+	'run mktemp -d as its own command, so the path is alone on its line, then use that exact path in later commands. Or create and delete in one command with D=$(mktemp -d -t <prefix>.XXXXXX) && ... && rm -rf "$D".'
+
+export const TEMP_ROOT_REPAIR_LINE = `Repair: Delete only a folder this session recorded. For the next one, ${RECORDED_FOLDER_ROUTE} Leave a folder that was not recorded and report its path.`
+
+export const UNRECORDED_FOLDER_MESSAGE = `delete-safety did not record every temp folder this command asked mktemp -d for, because it did not find each path alone on an output line. This session cannot delete an unrecorded folder later.\nRepair: Next time, ${RECORDED_FOLDER_ROUTE}`
 
 export type DeleteCheckVerdict =
 	| { readonly decision: 'allow' }

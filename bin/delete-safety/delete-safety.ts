@@ -4,12 +4,17 @@ import {
 	detectHarnessFromRawText,
 	detectHarnessFromValue,
 	formatDenyJson,
+	formatPostToolUseContextJson,
 	type HookHarness,
 	type HookIo,
 	parseHookInput,
 } from '../hook-payload'
 import { checkDeleteCommand, findMktempDirSpecs } from './delete-command'
-import { TEMP_ROOT_REPAIR_LINE } from './delete-target'
+import {
+	TEMP_ROOT_REPAIR_LINE,
+	UNRECORDED_FOLDER_MESSAGE,
+} from './delete-target'
+import { countKeptMktempFolders } from './session-ledger-count'
 import { matchesMktempDirSpec } from './session-ledger-record'
 import {
 	appendSessionLedgerEntries,
@@ -60,12 +65,12 @@ function recordPostToolUse(params: {
 	readonly sessionId: string | undefined
 	readonly toolResponseStdout: string | undefined
 	readonly env: Readonly<Record<string, string | undefined>>
-}): void {
+}): 'all-recorded' | 'some-unrecorded' {
 	const slug = toSessionSlug(params.sessionId)
-	if (slug === null) return
-	if (typeof params.toolResponseStdout !== 'string') return
+	if (slug === null) return 'all-recorded'
+	if (typeof params.toolResponseStdout !== 'string') return 'all-recorded'
 	const specs = findMktempDirSpecs(params.command)
-	if (specs.length === 0) return
+	if (specs.length === 0) return 'all-recorded'
 
 	const tempRoots = collectTempRoots(params.env)
 	const entries: LedgerEntry[] = []
@@ -99,8 +104,12 @@ function recordPostToolUse(params: {
 		}
 	}
 
-	if (entries.length === 0) return
-	appendSessionLedgerEntries(resolveSessionsDir(params.env), slug, entries)
+	if (entries.length > 0) {
+		appendSessionLedgerEntries(resolveSessionsDir(params.env), slug, entries)
+	}
+	return entries.length < countKeptMktempFolders(params.command)
+		? 'some-unrecorded'
+		: 'all-recorded'
 }
 
 export async function runDeleteSafetyHook(
@@ -147,13 +156,18 @@ export async function runDeleteSafetyHook(
 		}
 
 		if (input.eventName === 'PostToolUse') {
-			recordPostToolUse({
+			const outcome = recordPostToolUse({
 				command: input.command,
 				cwd: input.cwd ?? null,
 				sessionId: input.sessionId,
 				toolResponseStdout: input.toolResponseStdout,
 				env,
 			})
+			if (outcome === 'some-unrecorded') {
+				io.writeStdout(
+					`${formatPostToolUseContextJson(UNRECORDED_FOLDER_MESSAGE)}\n`,
+				)
+			}
 			return 0
 		}
 

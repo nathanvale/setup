@@ -157,6 +157,19 @@ describe("when the session is told", () => {
     );
   });
 
+  test("the path was alone but its parent could not be worked out", () => {
+    const sandbox = createSandbox(tempDirs);
+    const folder = makeFolder(sandbox);
+    const stdout = finishCommand(
+      sandbox,
+      `mktemp -d "\${TMPDIR:-/tmp}/job.XXXXXX"`,
+      `${folder}\n`,
+    );
+    expectMessage(stdout);
+    expect(stdout).toContain("could not work out the folder's parent or name");
+    expectStillRefused(sandbox, folder);
+  });
+
   test("not when the path was alone on its line", () => {
     const sandbox = createSandbox(tempDirs);
     const folder = makeFolder(sandbox);

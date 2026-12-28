@@ -147,6 +147,11 @@
   source an environment file or print secret values for an auth check.
 - Google service operation supported by `gog`: use the `gog` CLI and the `gog`
   skill, even when a connector or browser exists.
+- Gemini Notebook (NotebookLM) account: personal notebooks go in
+  `hi@nathanvale.com` (`nlm` profile `nathanvale-com`), engineering ones in
+  `nathanvale73@gmail.com` (`nathanvale73`). The saved default is the
+  engineering account, so for a personal notebook pass `--profile` to `nlm`, or
+  confirm the active account before creating through the connector.
 - GitHub CLI: `ghh exec --account <login> -- <gh arguments>`, where the login
   is the account with access (`nathanvale` for personal repositories);
   `ghh check --account <login>` verifies it.

@@ -10,7 +10,12 @@ import {
 import { dirname, join } from "node:path";
 import type { commonCauses, StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
-import { writeAllBytes, writeFileDurable0600 } from "../../shared/ledger-io.ts";
+import {
+  fsErrorCode,
+  fsyncDirectory,
+  writeAllBytes,
+  writeFileDurable0600,
+} from "../../shared/ledger-io.ts";
 import { readPointerFileText } from "../../shared/pointer-block.ts";
 import {
   executeCutoverRowsApply,
@@ -54,6 +59,13 @@ export function beforeCopyPath(handle: LedgerHandle, rowIndex: number): string {
   return join(handle.dir, `before-${String(rowIndex)}`);
 }
 
+export function beforeMissingRecordPath(
+  handle: LedgerHandle,
+  rowIndex: number,
+): string {
+  return join(handle.dir, `before-missing-${String(rowIndex)}`);
+}
+
 export function ownedKeysRecordPath(
   handle: LedgerHandle,
   rowIndex: number,
@@ -72,16 +84,30 @@ function gateFailureFacts(failure: GeminiCutoverGateFailure) {
   } as const;
 }
 
-export function writeTextFile(
+function writeBytesDurable0600(filePath: string, bytes: Uint8Array): void {
+  const tempPath = `${filePath}.tmp`;
+  const fd = openSync(tempPath, "w", 0o600);
+  try {
+    writeAllBytes(fd, bytes, tempPath);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  chmodSync(tempPath, 0o600);
+  renameSync(tempPath, filePath);
+  fsyncDirectory(dirname(filePath));
+}
+
+export function writeBytesFile(
   destination: string,
-  content: string,
+  bytes: Uint8Array,
   mode: number,
 ): void {
   mkdirSync(dirname(destination), { recursive: true });
   const tempPath = `${destination}.setup-tmp`;
   const fd = openSync(tempPath, "wx", 0o600);
   try {
-    writeAllBytes(fd, Buffer.from(content, "utf8"), tempPath);
+    writeAllBytes(fd, bytes, tempPath);
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -90,44 +116,78 @@ export function writeTextFile(
   renameSync(tempPath, destination);
 }
 
+function writeTextFile(
+  destination: string,
+  content: string,
+  mode: number,
+): void {
+  writeBytesFile(destination, Buffer.from(content, "utf8"), mode);
+}
+
 type LiveDestinationRead =
-  | { readonly ok: true; readonly text: string | null }
-  | { readonly ok: false; readonly reason: string };
+  | { readonly ok: true; readonly bytes: Buffer | null }
+  | {
+      readonly ok: false;
+      readonly errorCode: string;
+      readonly errorMessage: string;
+    };
 
 function readLiveDestination(destination: string): LiveDestinationRead {
-  const entry = statEntryState(destination);
-  if (entry.kind === "missing") return { ok: true, text: null };
-  if (entry.kind !== "file") {
+  try {
+    const entry = statEntryState(destination);
+    if (entry.kind === "missing") return { ok: true, bytes: null };
+    if (entry.kind !== "file") {
+      return {
+        ok: false,
+        errorCode: "EAGAIN",
+        errorMessage: `${destination} is now a ${entry.kind}, not a regular file since planning.`,
+      };
+    }
+    const read = readPointerFileText(destination);
+    if (read.kind === "absent") {
+      return {
+        ok: false,
+        errorCode: "EAGAIN",
+        errorMessage: `${destination} is no longer a regular file since planning.`,
+      };
+    }
+    if (read.kind === "not-utf8") {
+      return {
+        ok: false,
+        errorCode: "EAGAIN",
+        errorMessage: `${destination} is no longer UTF-8 text since planning.`,
+      };
+    }
+    return { ok: true, bytes: read.bytes };
+  } catch (error) {
     return {
       ok: false,
-      reason: `${destination} is now a ${entry.kind}, not a regular file`,
+      errorCode: fsErrorCode(error),
+      errorMessage: error instanceof Error ? error.message : String(error),
     };
   }
-  const read = readPointerFileText(destination);
-  if (read.kind === "absent") {
-    return {
-      ok: false,
-      reason: `${destination} is no longer a regular file`,
-    };
-  }
-  if (read.kind === "not-utf8") {
-    return {
-      ok: false,
-      reason: `${destination} is no longer UTF-8 text`,
-    };
-  }
-  return { ok: true, text: read.text };
+}
+
+function sameBeforeBytes(live: Buffer | null, planned: Buffer | null): boolean {
+  if (live === null || planned === null) return live === planned;
+  return live.equals(planned);
 }
 
 function keepRowRecords(
   handle: LedgerHandle,
   rowIndex: number,
   row: LedgerRow,
-  liveText: string | null,
+  liveBytes: Buffer | null,
   ownedKeys: Readonly<Record<string, unknown>>,
 ): void {
-  if (row.before.kind === "file" && liveText !== null) {
-    writeFileDurable0600(beforeCopyPath(handle, rowIndex), liveText);
+  if (row.before.kind === "file" && liveBytes !== null) {
+    writeBytesDurable0600(beforeCopyPath(handle, rowIndex), liveBytes);
+  }
+  if (row.before.kind === "missing") {
+    writeFileDurable0600(
+      beforeMissingRecordPath(handle, rowIndex),
+      `${JSON.stringify({ destination: row.destination, before: "missing" })}\n`,
+    );
   }
   if (row.action === "owned-keys") {
     writeFileDurable0600(
@@ -154,18 +214,12 @@ function writeRow(
     };
   }
   const live = readLiveDestination(row.destination);
-  if (!live.ok) {
-    return {
-      ok: false,
-      errorCode: "EAGAIN",
-      errorMessage: `${live.reason} since planning.`,
-    };
-  }
-  if (live.text !== planned.beforeText) {
+  if (!live.ok) return live;
+  if (!sameBeforeBytes(live.bytes, planned.beforeBytes)) {
     const change =
-      planned.beforeText === null
+      planned.beforeBytes === null
         ? "appeared"
-        : live.text === null
+        : live.bytes === null
           ? "disappeared"
           : "changed";
     return {
@@ -175,7 +229,7 @@ function writeRow(
     };
   }
   return runAtomicRowWrite(row, () => {
-    keepRowRecords(handle, rowIndex, row, live.text, plan.ownedKeySpec.keys);
+    keepRowRecords(handle, rowIndex, row, live.bytes, plan.ownedKeySpec.keys);
     writeTextFile(row.destination, planned.content, row.after.mode ?? 0o600);
   });
 }

@@ -36,7 +36,7 @@ export type GeminiCutoverGateFailure = {
 type GeminiCutoverAction = "instruction-block" | "owned-keys";
 
 type PlannedFileWrite = {
-  readonly beforeText: string | null;
+  readonly beforeBytes: Buffer | null;
   readonly content: string;
 };
 
@@ -58,7 +58,7 @@ type TargetPlan =
   | {
       readonly ok: true;
       readonly row: LedgerRow;
-      readonly beforeText: string | null;
+      readonly beforeBytes: Buffer | null;
       readonly content: string;
     }
   | {
@@ -80,11 +80,6 @@ function refuse(
   repair: string,
 ): TargetRefusal {
   return { ok: false, causeCode, path, reason, repair };
-}
-
-function strictUtf8(path: string): string | null {
-  const read = readPointerFileText(path);
-  return read.kind === "text" ? read.text : null;
 }
 
 function ancestorsBelowHome(
@@ -122,6 +117,7 @@ function inspectDestination(
       readonly ok: true;
       readonly before: EntryState;
       readonly beforeText: string | null;
+      readonly beforeBytes: Buffer | null;
     }
   | TargetRefusal {
   const linked = findLinkedPathInHome(destination, home);
@@ -161,8 +157,8 @@ function inspectDestination(
     );
   }
   if (before.kind === "file") {
-    const beforeText = strictUtf8(destination);
-    if (beforeText === null) {
+    const read = readPointerFileText(destination);
+    if (read.kind !== "text") {
       return refuse(
         "DOMAIN_MIGRATION_PRECONDITION_FAILED",
         destination,
@@ -170,23 +166,28 @@ function inspectDestination(
         `rewrite ${destination} as UTF-8 text`,
       );
     }
-    return { ok: true, before, beforeText };
+    return {
+      ok: true,
+      before,
+      beforeText: read.text,
+      beforeBytes: read.bytes,
+    };
   }
-  return { ok: true, before, beforeText: null };
+  return { ok: true, before, beforeText: null, beforeBytes: null };
 }
 
 function rowFor(
   action: GeminiCutoverAction,
   destination: string,
   before: EntryState,
-  beforeText: string | null,
+  beforeBytes: Buffer | null,
   content: string,
   unchanged: boolean,
 ): TargetPlan {
   if (unchanged) {
     return {
       ok: true,
-      beforeText,
+      beforeBytes,
       content,
       row: {
         step: "gemini-cutover",
@@ -200,7 +201,7 @@ function rowFor(
   }
   return {
     ok: true,
-    beforeText,
+    beforeBytes,
     content,
     row: {
       step: "gemini-cutover",
@@ -243,7 +244,7 @@ function planInstructionBlock(
     "instruction-block",
     destination,
     inspected.before,
-    inspected.beforeText,
+    inspected.beforeBytes,
     content,
     inspected.beforeText === content,
   );
@@ -268,7 +269,7 @@ function planOwnedKeys(spec: OwnedKeyFileSpec, home: string): TargetPlan {
     "owned-keys",
     destination,
     inspected.before,
-    inspected.beforeText,
+    inspected.beforeBytes,
     merged.text,
     !merged.mutated && !merged.missing,
   );
@@ -347,7 +348,7 @@ export function prepareGeminiCutover(
     plannedByDestination: new Map(
       accepted.map((item) => [
         item.row.destination,
-        { beforeText: item.beforeText, content: item.content },
+        { beforeBytes: item.beforeBytes, content: item.content },
       ]),
     ),
     ownedKeySpec: targets.spec,

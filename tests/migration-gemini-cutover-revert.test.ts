@@ -1,7 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   existsSync,
-  readdirSync,
   readFileSync,
   rmSync,
   unlinkSync,
@@ -16,8 +15,10 @@ import {
   context7Text,
   expectedBlock,
   expectOk,
+  findGeminiLedgerDir,
   herdrHooksText,
   makeFixture,
+  setLedgerRowState,
   writeFixtureFile,
 } from "./support/gemini-cutover-fixture.ts";
 import { runSetupCli } from "./support/install-fixture.ts";
@@ -39,8 +40,8 @@ type MalformedInput = {
 };
 
 const invalidUtf8Json = Buffer.from([
-  0x7b, 0x22, 0x68, 0x65, 0x72, 0x64, 0x72, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d,
-  0x0a,
+  0x7b, 0x22, 0x2f, 0x68, 0x65, 0x72, 0x64, 0x72, 0x22, 0x3a, 0x22, 0xff, 0x22,
+  0x7d, 0x0a,
 ]);
 
 const malformedInputs: readonly MalformedInput[] = [
@@ -111,13 +112,7 @@ function applyFixture(root: string): {
       fixture.env,
     ),
   );
-  const migrationDir = join(fixture.stateHome, "setup", "migration");
-  const ledgerName = readdirSync(migrationDir).find((name) =>
-    name.startsWith("gemini-cutover-"),
-  );
-  if (ledgerName === undefined)
-    throw new Error("Expected gemini-cutover ledger");
-  const ledgerDir = join(migrationDir, ledgerName);
+  const ledgerDir = findGeminiLedgerDir(fixture.stateHome);
   return { fixture, ledgerDir, ledgerPath: join(ledgerDir, "ledger.jsonl") };
 }
 
@@ -138,22 +133,6 @@ function slotPath(
     case "owned-keys-record":
       return join(ledgerDir, "owned-keys-1.json");
   }
-}
-
-function setRowState(
-  ledgerPath: string,
-  rowIndex: number,
-  state: string,
-): void {
-  const lines = readFileSync(ledgerPath, "utf8")
-    .trimEnd()
-    .split("\n")
-    .map((line, index) => {
-      if (index !== rowIndex) return line;
-      const parsed: unknown = JSON.parse(line);
-      return JSON.stringify({ ...Object(parsed), state });
-    });
-  writeFileSync(ledgerPath, `${lines.join("\n")}\n`);
 }
 
 function expectRevertRefusedUnchanged(
@@ -211,7 +190,7 @@ describe("gemini-cutover revert validation", () => {
       const root = testFolder(`gemini-revert-${rowState}-`);
       try {
         const { fixture, ledgerDir, ledgerPath } = applyFixture(root);
-        setRowState(ledgerPath, 1, rowState);
+        setLedgerRowState(ledgerPath, 1, rowState);
         writeFileSync(join(ledgerDir, "before-1"), "[]\n");
         expectRevertRefusedUnchanged(
           fixture,
@@ -249,7 +228,7 @@ describe("gemini-cutover revert validation", () => {
     const root = testFolder("gemini-revert-started-incomplete-");
     try {
       const { fixture, ledgerDir, ledgerPath } = applyFixture(root);
-      setRowState(ledgerPath, 1, "started");
+      setLedgerRowState(ledgerPath, 1, "started");
       unlinkSync(join(ledgerDir, "before-1"));
       writeFileSync(
         join(ledgerDir, "owned-keys-1.json"),

@@ -1,8 +1,9 @@
 import { expect } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { captureFingerprint, compareFingerprints } from "./fingerprint.ts";
 import { type CliRun, runSetupCli } from "./install-fixture.ts";
+import { migrationApplyPauseWorkerPath } from "./migration-apply-pause-worker.ts";
 import { makeFixtureEnv, repoRoot } from "./pointer-fixture.ts";
 
 export const expectedBlock = [
@@ -82,4 +83,98 @@ export function expectOk(ran: CliRun): void {
     exitCode: 0,
     stderr: "",
   });
+}
+
+async function readStream(
+  reader: {
+    read: () => Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+  },
+  stopAt: string | null,
+): Promise<string> {
+  const decoder = new TextDecoder();
+  let seen = "";
+  while (stopAt === null || !seen.includes(stopAt)) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    seen += decoder.decode(chunk.value, { stream: true });
+  }
+  return seen;
+}
+
+export async function runApplyPausedAt(
+  mode: string,
+  fixture: ReturnType<typeof makeFixture>,
+  whilePaused: (ledgerDir: string) => void,
+): Promise<{ readonly output: string; readonly ledgerDir: string }> {
+  const migrationDir = join(fixture.stateHome, "setup", "migration");
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "run",
+      migrationApplyPauseWorkerPath,
+      mode,
+      "gemini-cutover",
+    ],
+    {
+      env: {
+        ...process.env,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        ...fixture.env,
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const reader = child.stdout.getReader();
+  try {
+    expect(await readStream(reader, "READY\n")).toContain("READY\n");
+    const ledgerName = readdirSync(migrationDir).find((name) =>
+      name.startsWith("gemini-cutover-"),
+    );
+    const ledgerDir = join(migrationDir, ledgerName ?? "missing");
+    whilePaused(ledgerDir);
+    await child.stdin.end();
+    const output = await readStream(reader, null);
+    await child.exited;
+    return { output, ledgerDir };
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
+}
+
+export function readLedgerRowStates(ledgerDir: string): readonly string[] {
+  const text = readFileSync(join(ledgerDir, "ledger.jsonl"), "utf8").trimEnd();
+  return text.split("\n").map((line) => {
+    const parsed: unknown = JSON.parse(line);
+    const state: unknown = Reflect.get(Object(parsed), "state");
+    return typeof state === "string" ? state : "";
+  });
+}
+
+export function findGeminiLedgerDir(stateHome: string): string {
+  const migrationDir = join(stateHome, "setup", "migration");
+  const ledgerName = readdirSync(migrationDir).find((name) =>
+    name.startsWith("gemini-cutover-"),
+  );
+  if (ledgerName === undefined) {
+    throw new Error("Expected gemini-cutover ledger");
+  }
+  return join(migrationDir, ledgerName);
+}
+
+export function setLedgerRowState(
+  ledgerPath: string,
+  rowIndex: number,
+  state: string,
+): void {
+  const lines = readFileSync(ledgerPath, "utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line, index) => {
+      if (index !== rowIndex) return line;
+      const parsed: unknown = JSON.parse(line);
+      return JSON.stringify({ ...Object(parsed), state });
+    });
+  writeFileSync(ledgerPath, `${lines.join("\n")}\n`);
 }

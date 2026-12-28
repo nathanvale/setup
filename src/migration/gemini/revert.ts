@@ -35,7 +35,12 @@ import {
   revertValidationFail,
 } from "../split/revert-confinement.ts";
 import type { RevertProgressHook } from "../split/reverter.ts";
-import { beforeCopyPath, ownedKeysRecordPath, writeTextFile } from "./apply.ts";
+import {
+  beforeCopyPath,
+  beforeMissingRecordPath,
+  ownedKeysRecordPath,
+  writeBytesFile,
+} from "./apply.ts";
 
 type SetupStateAddon = ReturnType<typeof stateAddon>;
 
@@ -50,7 +55,12 @@ type GeminiCutoverRevertOptions = {
 const conflictRepair =
   "Repair: make the file a readable regular file again (its content before apply is kept in the ledger folder as before-<row>), then run setup migration revert gemini-cutover again.";
 
-function readStrictText(path: string): string {
+type StrictFileContent = {
+  readonly text: string;
+  readonly bytes: Buffer;
+};
+
+function readStrictFile(path: string): StrictFileContent {
   const read = readPointerFileText(path);
   if (read.kind !== "text") {
     throw new Error(
@@ -59,7 +69,7 @@ function readStrictText(path: string): string {
         : `${path} is missing or not a regular file.`,
     );
   }
-  return read.text;
+  return { text: read.text, bytes: read.bytes };
 }
 
 function parseJsonObject(text: string | null): object | null {
@@ -107,10 +117,7 @@ function validateActiveRow(
   );
 }
 
-function validateRow(
-  row: LedgerRow,
-  home: string,
-): RevertValidationFailure | null {
+function validateRow(row: LedgerRow): RevertValidationFailure | null {
   if (row.action !== "instruction-block" && row.action !== "owned-keys") {
     return revertValidationFail(
       "DOMAIN_MIGRATION_LEDGER_INVALID",
@@ -122,7 +129,7 @@ function validateRow(
     row,
     expectedStep: "gemini-cutover",
     expectedAction: row.action,
-    validateActive: (active) => validateActiveRow(active, home),
+    validateActive: () => null,
   });
 }
 
@@ -132,7 +139,9 @@ function rowRecordPaths(
   row: LedgerRow,
 ): readonly string[] {
   return [
-    ...(row.before.kind === "file" ? [beforeCopyPath(handle, index)] : []),
+    row.before.kind === "file"
+      ? beforeCopyPath(handle, index)
+      : beforeMissingRecordPath(handle, index),
     ...(row.action === "owned-keys"
       ? [ownedKeysRecordPath(handle, index)]
       : []),
@@ -147,6 +156,28 @@ function hasRowRecords(
   return rowRecordPaths(handle, index, row).every(
     (path) => inspectRegularFileStatus(path) === "regular",
   );
+}
+
+function shouldRestoreRow(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): boolean {
+  if (isUnchangedRow(row)) return false;
+  switch (row.state) {
+    case "planned":
+    case "reverted":
+      return false;
+    case "done":
+    case "reverting":
+      return true;
+    case "started":
+      return hasRowRecords(handle, index, row);
+    default: {
+      const unhandled: never = row.state;
+      return unhandled;
+    }
+  }
 }
 
 function readStrictRecordText(
@@ -268,12 +299,8 @@ function validateSingleRowRecords(
   index: number,
   row: LedgerRow,
 ): RevertValidationFailure | null {
-  if (isUnchangedRow(row)) return null;
-  const requiresRecords = row.state === "done" || row.state === "reverting";
-  const restoresStarted =
-    row.state === "started" && hasRowRecords(handle, index, row);
-  if (!requiresRecords && !restoresStarted) return null;
-  if (requiresRecords) {
+  if (!shouldRestoreRow(handle, index, row)) return null;
+  if (row.state === "done" || row.state === "reverting") {
     const missingFailure = missingRecordPath(handle, index, row);
     if (missingFailure !== null) return missingFailure;
   }
@@ -283,11 +310,15 @@ function validateSingleRowRecords(
   );
 }
 
-function validateRowRecords(
+function validateRestoredRows(
   validated: ValidatedCutoverRevert,
+  home: string,
 ): RevertValidationFailure | null {
   for (const [index, row] of validated.rows.entries()) {
-    const failure = validateSingleRowRecords(validated.handle, index, row);
+    if (!shouldRestoreRow(validated.handle, index, row)) continue;
+    const failure =
+      validateActiveRow(row, home) ??
+      validateSingleRowRecords(validated.handle, index, row);
     if (failure !== null) return failure;
   }
   return null;
@@ -300,10 +331,10 @@ function validateGeminiCutoverRevert(
     dirs: findStepLedgerDirs(options.stateRoot, "gemini-cutover"),
     stateRoot: options.stateRoot,
     label: "gemini-cutover",
-    validateRow: (row) => validateRow(row, options.home),
+    validateRow,
   });
   if (!validated.ok) return validated;
-  return validateRowRecords(validated) ?? validated;
+  return validateRestoredRows(validated, options.home) ?? validated;
 }
 
 function stripInstructionBlock(
@@ -322,18 +353,25 @@ function stripInstructionBlock(
   return { ok: true, text: `${reading.before}${tail}` };
 }
 
-function revertedBlockText(current: string, prior: string | null): string {
+function revertedBlockBytes(
+  current: string,
+  prior: StrictFileContent | null,
+): Buffer {
   const stripped = stripInstructionBlock(current);
   if (!stripped.ok) throw new Error(stripped.reason);
-  if (prior === null) return stripped.text;
-  const priorReading = readInstructionBlock(prior);
+  if (prior === null) return Buffer.from(stripped.text, "utf8");
+  const priorReading = readInstructionBlock(prior.text);
   if (priorReading.kind === "malformed") throw new Error(priorReading.reason);
-  const priorStripped = stripInstructionBlock(prior);
-  if (priorStripped.ok && priorStripped.text === stripped.text) return prior;
-  if (priorReading.kind !== "present") return stripped.text;
+  const priorStripped = stripInstructionBlock(prior.text);
+  if (priorStripped.ok && priorStripped.text === stripped.text) {
+    return prior.bytes;
+  }
+  if (priorReading.kind !== "present") {
+    return Buffer.from(stripped.text, "utf8");
+  }
   const restored = withInstructionBlock(stripped.text, priorReading.block);
   if (!restored.ok) throw new Error(restored.reason);
-  return restored.text;
+  return Buffer.from(restored.text, "utf8");
 }
 
 function deleteAtPointer(doc: object, tokens: readonly string[]): void {
@@ -364,14 +402,14 @@ function restoreOwnedPointer(
   deleteAtPointer(doc, tokens);
 }
 
-function revertedOwnedKeysText(
+function revertedOwnedKeysBytes(
   current: string,
-  prior: string | null,
+  prior: StrictFileContent | null,
   ownedPointers: readonly string[],
-): string {
+): Buffer {
   const doc = parseJsonObject(current);
   if (doc === null) throw new Error("The file is not a JSON object.");
-  const priorDoc = prior === null ? null : parseJsonObject(prior);
+  const priorDoc = prior === null ? null : parseJsonObject(prior.text);
   if (prior !== null && priorDoc === null) {
     throw new Error("The prior copy is not a JSON object.");
   }
@@ -379,11 +417,13 @@ function revertedOwnedKeysText(
     restoreOwnedPointer(doc, priorDoc, pointer);
   }
   if (prior !== null && priorDoc !== null && deepJsonEqual(doc, priorDoc)) {
-    return prior;
+    return prior.bytes;
   }
-  return Object.keys(doc).length === 0 && prior === null
-    ? ""
-    : `${JSON.stringify(doc, null, 2)}\n`;
+  const nextText =
+    Object.keys(doc).length === 0 && prior === null
+      ? ""
+      : `${JSON.stringify(doc, null, 2)}\n`;
+  return Buffer.from(nextText, "utf8");
 }
 
 function recordedOwnedPointers(
@@ -391,7 +431,7 @@ function recordedOwnedPointers(
   index: number,
 ): readonly string[] {
   const path = ownedKeysRecordPath(handle, index);
-  const parsed = parseRecordedOwnedPointers(readStrictText(path), path);
+  const parsed = parseRecordedOwnedPointers(readStrictFile(path).text, path);
   if (!parsed.ok) throw new Error(`${parsed.reason}.`);
   return parsed.pointers;
 }
@@ -399,31 +439,30 @@ function recordedOwnedPointers(
 function revertRow(row: LedgerRow, index: number, handle: LedgerHandle): void {
   const tempPath = `${row.destination}.setup-tmp`;
   if (statEntryState(tempPath).kind === "file") unlinkSync(tempPath);
-  if (row.state === "started" && !hasRowRecords(handle, index, row)) return;
+  if (!shouldRestoreRow(handle, index, row)) return;
   const currentRead = readPointerFileText(row.destination);
   if (currentRead.kind === "absent") return;
   if (currentRead.kind === "not-utf8") {
     throw new Error(`${row.destination} is not UTF-8 text.`);
   }
-  const current = currentRead.text;
   const prior =
     row.before.kind === "file"
-      ? readStrictText(beforeCopyPath(handle, index))
+      ? readStrictFile(beforeCopyPath(handle, index))
       : null;
   const next =
     row.action === "instruction-block"
-      ? revertedBlockText(current, prior)
-      : revertedOwnedKeysText(
-          current,
+      ? revertedBlockBytes(currentRead.text, prior)
+      : revertedOwnedKeysBytes(
+          currentRead.text,
           prior,
           recordedOwnedPointers(handle, index),
         );
-  if (next === current) return;
+  if (next.equals(currentRead.bytes)) return;
   if (next.length === 0 && prior === null) {
     unlinkSync(row.destination);
     return;
   }
-  writeTextFile(
+  writeBytesFile(
     row.destination,
     next,
     statEntryState(row.destination).mode ?? 0o600,

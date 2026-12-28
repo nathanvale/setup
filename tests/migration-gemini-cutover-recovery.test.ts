@@ -21,6 +21,8 @@ import {
   expectOk,
   herdrHooksText,
   makeFixture,
+  readLedgerRowStates,
+  runApplyPausedAt,
   writeFixtureFile,
 } from "./support/gemini-cutover-fixture.ts";
 import {
@@ -87,48 +89,6 @@ async function readStream(
     seen += decoder.decode(chunk.value, { stream: true });
   }
   return seen;
-}
-
-async function runApplyPausedAt(
-  mode: string,
-  fixture: ReturnType<typeof makeFixture>,
-  whilePaused: (ledgerDir: string) => void,
-): Promise<{ readonly output: string; readonly ledgerDir: string }> {
-  const migrationDir = join(fixture.stateHome, "setup", "migration");
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      "run",
-      migrationApplyPauseWorkerPath,
-      mode,
-      "gemini-cutover",
-    ],
-    {
-      env: {
-        ...process.env,
-        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
-        ...fixture.env,
-      },
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    },
-  );
-  const reader = child.stdout.getReader();
-  try {
-    expect(await readStream(reader, "READY\n")).toContain("READY\n");
-    const ledgerName = readdirSync(migrationDir).find((name) =>
-      name.startsWith("gemini-cutover-"),
-    );
-    const ledgerDir = join(migrationDir, ledgerName ?? "missing");
-    whilePaused(ledgerDir);
-    await child.stdin.end();
-    const output = await readStream(reader, null);
-    await child.exited;
-    return { output, ledgerDir };
-  } finally {
-    if (child.exitCode === null) child.kill("SIGKILL");
-  }
 }
 
 describe("gemini-cutover recovery", () => {
@@ -296,12 +256,16 @@ describe("gemini-cutover recovery", () => {
       writeFixtureFile(fixture.geminiPath, context7Text);
       writeFixtureFile(fixture.hooksPath, herdrHooksText);
       const laterHooksText = `${JSON.stringify({ herdr: { SessionStart: [{ type: "command", command: "bash later-herdr.sh" }] } }, null, 2)}\n`;
+      let homeAfterPause = captureFingerprint(fixture.home);
+      let statesAtPause: readonly string[] = [];
 
       const { output, ledgerDir } = await runApplyPausedAt(
         "owned-keys",
         fixture,
-        () => {
+        (pausedLedgerDir) => {
           writeFileSync(fixture.hooksPath, laterHooksText);
+          homeAfterPause = captureFingerprint(fixture.home);
+          statesAtPause = readLedgerRowStates(pausedLedgerDir);
         },
       );
       expect(output).toContain("DOMAIN_MIGRATION_APPLY_FAILED");
@@ -309,6 +273,12 @@ describe("gemini-cutover recovery", () => {
       expect(output).toContain(
         "Repair: run setup migration revert gemini-cutover",
       );
+      expect(
+        compareFingerprints(homeAfterPause, captureFingerprint(fixture.home))
+          .differences,
+      ).toEqual([]);
+      expect(readLedgerRowStates(ledgerDir)).toEqual(statesAtPause);
+      expect(statesAtPause).toEqual(["done", "started"]);
       expect(readFileSync(fixture.hooksPath, "utf8")).toBe(laterHooksText);
       expect(existsSync(join(ledgerDir, "before-1"))).toBe(false);
       expect(existsSync(join(ledgerDir, "owned-keys-1.json"))).toBe(false);
@@ -329,39 +299,83 @@ describe("gemini-cutover recovery", () => {
   const liveChangeCases = [
     {
       name: "a file that appeared after planning",
+      mode: "owned-keys" as const,
+      expectedStates: ["done", "started"] as const,
       seedHooks: false,
-      mutate: (hooksPath: string) => {
-        writeFixtureFile(hooksPath, herdrHooksText);
+      mutate: (fixture: ReturnType<typeof makeFixture>) => {
+        writeFixtureFile(fixture.hooksPath, herdrHooksText);
       },
-      verifyAfter: (hooksPath: string) => {
-        expect(readFileSync(hooksPath, "utf8")).toBe(herdrHooksText);
+      verifyAfter: (fixture: ReturnType<typeof makeFixture>) => {
+        expect(readFileSync(fixture.hooksPath, "utf8")).toBe(herdrHooksText);
       },
+      recordFiles: ["before-1", "before-missing-1", "owned-keys-1.json"],
     },
     {
       name: "a file that disappeared after planning",
+      mode: "owned-keys" as const,
+      expectedStates: ["done", "started"] as const,
       seedHooks: true,
-      mutate: (hooksPath: string) => {
-        unlinkSync(hooksPath);
+      mutate: (fixture: ReturnType<typeof makeFixture>) => {
+        unlinkSync(fixture.hooksPath);
       },
-      verifyAfter: (hooksPath: string) => {
-        expect(existsSync(hooksPath)).toBe(false);
+      verifyAfter: (fixture: ReturnType<typeof makeFixture>) => {
+        expect(existsSync(fixture.hooksPath)).toBe(false);
       },
+      recordFiles: ["before-1", "owned-keys-1.json"],
     },
     {
       name: "a file replaced by a directory after planning",
+      mode: "owned-keys" as const,
+      expectedStates: ["done", "started"] as const,
       seedHooks: true,
-      mutate: (hooksPath: string) => {
-        unlinkSync(hooksPath);
-        mkdirSync(hooksPath);
+      mutate: (fixture: ReturnType<typeof makeFixture>) => {
+        unlinkSync(fixture.hooksPath);
+        mkdirSync(fixture.hooksPath);
       },
-      verifyAfter: (hooksPath: string) => {
-        expect(existsSync(hooksPath)).toBe(true);
+      verifyAfter: (fixture: ReturnType<typeof makeFixture>) => {
+        expect(existsSync(fixture.hooksPath)).toBe(true);
       },
+      recordFiles: ["before-1", "owned-keys-1.json"],
+    },
+    {
+      name: "a GEMINI.md edited after planning",
+      mode: "instruction-block" as const,
+      expectedStates: ["started", "planned"] as const,
+      seedHooks: true,
+      mutate: (fixture: ReturnType<typeof makeFixture>) => {
+        writeFixtureFile(
+          fixture.geminiPath,
+          `${context7Text}Added after planning.\n`,
+        );
+      },
+      verifyAfter: (fixture: ReturnType<typeof makeFixture>) => {
+        expect(readFileSync(fixture.geminiPath, "utf8")).toBe(
+          `${context7Text}Added after planning.\n`,
+        );
+      },
+      recordFiles: ["before-0"],
+    },
+    {
+      name: "a file that turned non-UTF-8 after planning",
+      mode: "owned-keys" as const,
+      expectedStates: ["done", "started"] as const,
+      seedHooks: true,
+      mutate: (fixture: ReturnType<typeof makeFixture>) => {
+        writeFileSync(fixture.hooksPath, Buffer.from([0x7b, 0xff, 0x7d]));
+      },
+      verifyAfter: (fixture: ReturnType<typeof makeFixture>) => {
+        expect(
+          readFileSync(fixture.hooksPath).equals(
+            Buffer.from([0x7b, 0xff, 0x7d]),
+          ),
+        ).toBe(true);
+      },
+      recordFiles: ["before-1", "owned-keys-1.json"],
     },
   ] as const;
 
   for (const liveCase of liveChangeCases) {
-    test(`apply refuses ${liveCase.name} without writing the destination or its row records`, async () => {
+    test(`apply refuses ${liveCase.name} without changing home after pause, keeping other row states and writing no row records`, async () => {
       const root = testFolder("gemini-cutover-live-change-");
       try {
         const fixture = makeFixture(root);
@@ -369,21 +383,32 @@ describe("gemini-cutover recovery", () => {
         if (liveCase.seedHooks) {
           writeFixtureFile(fixture.hooksPath, herdrHooksText);
         }
+        let homeAfterPause = captureFingerprint(fixture.home);
+        let statesAtPause: readonly string[] = [];
 
         const { output, ledgerDir } = await runApplyPausedAt(
-          "owned-keys",
+          liveCase.mode,
           fixture,
-          () => {
-            liveCase.mutate(fixture.hooksPath);
+          (pausedLedgerDir) => {
+            liveCase.mutate(fixture);
+            homeAfterPause = captureFingerprint(fixture.home);
+            statesAtPause = readLedgerRowStates(pausedLedgerDir);
           },
         );
         expect(output).toContain("DOMAIN_MIGRATION_APPLY_FAILED");
         expect(output).toContain(
           "Repair: run setup migration revert gemini-cutover",
         );
-        liveCase.verifyAfter(fixture.hooksPath);
-        expect(existsSync(join(ledgerDir, "before-1"))).toBe(false);
-        expect(existsSync(join(ledgerDir, "owned-keys-1.json"))).toBe(false);
+        expect(
+          compareFingerprints(homeAfterPause, captureFingerprint(fixture.home))
+            .differences,
+        ).toEqual([]);
+        expect(readLedgerRowStates(ledgerDir)).toEqual(statesAtPause);
+        expect(statesAtPause).toEqual([...liveCase.expectedStates]);
+        liveCase.verifyAfter(fixture);
+        for (const recordFile of liveCase.recordFiles) {
+          expect(existsSync(join(ledgerDir, recordFile))).toBe(false);
+        }
       } finally {
         rmSync(root, { recursive: true, force: true });
       }

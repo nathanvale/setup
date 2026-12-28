@@ -17,7 +17,7 @@ type MalformedPointerBlock = {
 
 type PointerFileText =
   | { readonly kind: "absent" }
-  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string; readonly bytes: Buffer }
   | { readonly kind: "not-utf8" };
 
 const notUtf8Reason = "the file is not UTF-8 text";
@@ -32,10 +32,9 @@ export function readPointerFileText(filePath: string): PointerFileText {
     throw error;
   }
   try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(
-      readFileSync(filePath),
-    );
-    return { kind: "text", text };
+    const bytes = readFileSync(filePath);
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { kind: "text", text, bytes };
   } catch (error) {
     if (error instanceof TypeError) return { kind: "not-utf8" };
     throw error;

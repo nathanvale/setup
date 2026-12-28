@@ -2,7 +2,7 @@
 
 ## App repository
 
-A repository that holds an app this Mac runs, such as `~/code/hyperflow` (cloned with `gh repo clone nathanvale/hyperflow`). `setup install` puts it on desktop and server profiles, never on the shell profile: it clones into a staging folder, runs `bun install --frozen-lockfile` there, and moves the folder into place only when both succeed. When `gh` is missing or signed out, or `bun` is missing from `PATH`, the step is skipped with a repair line naming the missing tool. Existing folders are left untouched. `setup check` reports a missing app command, such as `~/code/hyperflow/bin/hyperflow`, as drift. See also Instruction repository.
+A repository that holds an app this Mac runs, such as `~/code/hyperflow` (cloned with `gh repo clone nathanvale/hyperflow`). It is a kind of repository that `setup install` puts on desktop and server profiles only, never on the shell profile. `setup install` counts it present only after its dependencies install: it clones into a staging folder, runs `bun install --frozen-lockfile` there, and moves the folder into place only when both succeed. When `gh` is missing or signed out, or `bun` is missing from `PATH`, the step is skipped with a repair line naming the missing tool. An existing folder is left untouched. `setup check` reports a missing app command, such as `~/code/hyperflow/bin/hyperflow`, as drift. See also Instruction repository, which is a repository that instruction pointers reference rather than an app.
 
 _Avoid_: tool repository (the install tools step means Homebrew and mise).
 
@@ -12,15 +12,11 @@ The seven-day prerequisite enforced by `setup migration scan --archive-gate` bef
 
 ## Backup run
 
-A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setup/backups/<run>/` (`~/.local/share` when `XDG_DATA_HOME` is unset, relative, or outside `HOME`) by `setup install --backup`. It stores each backed-up regular file from a conflicting link-map destination under its home-relative path alongside a `ledger.jsonl` (mode `0600`) in the Ledger shape. `setup restore` finds the latest unrestored backup run, checks that every `done` destination still holds the symlink `setup` created, moves each original file back byte for byte with its mode, and writes `restored.json` (mode `0600`).
+A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setup/backups/<run>/` (defaulting to `~/.local/share/my-agent-dojo/setup/backups/<run>/` when `XDG_DATA_HOME` is unset, relative, or outside `HOME`) by `setup install --backup`. It stores each backed-up regular file from a conflicting link-map destination under its home-relative path alongside a `ledger.jsonl` (mode `0600`) in the Ledger shape. `setup restore` finds the latest unrestored backup run, checks that every `done` destination still holds the symlink `setup` created, moves each original file back byte for byte with its mode, and writes `restored.json` (mode `0600`).
 
 ## Boundary
 
 One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
-
-## Config split
-
-The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
 
 ## Delete safety
 
@@ -40,23 +36,17 @@ The `PreToolUse` hook script carried at `bin/fallow-gate/fallow-gate.sh` and wir
 
 ## Fingerprint
 
-A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. Each entry records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (original or resolved) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. Other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in.
+A test snapshot of every entry under a root directory used to prove that read-only commands, refusals, and reverts leave the expected state behind. For each entry it records path, type, mode, owner, inode, size, and link target, plus a SHA-256 content hash for regular files. Secret-shaped paths (matched on both the original path and the resolved path) are never opened; they compare nanosecond modification and change times instead, or path, type, mode, and size only after a revert. All other allowances (scan-log appends, writes inside a named ledger folder, and inode changes after revert) are opt-in options rather than defaults.
 
 ## Gate
 
 A read-only preflight check that must pass before a migration step makes its first change. `setup migration plan` evaluates every gate and writes nothing; `setup migration apply` re-runs every gate immediately before mutating anything and refuses with the Fingerprint unchanged when any gate fails.
 
-## Gemini cutover
-
-**Gemini cutover**:
-
-The gated migration step (`setup migration plan|apply|revert gemini-cutover`) that writes only the Instruction block in `~/.gemini/GEMINI.md` and the Owned keys in `~/.gemini/config/hooks.json`, before `setup install` can run. `apply` copies each changed file into its Ledger folder; `revert` undoes only the block and those keys.
-
 ## Git safety
 
 **Git safety**:
 
-The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (beside it, `git-policy.ts` holds the policy data, `pull-request-policy.ts` the pull request rules, and `shell-tokenizer.ts` the shell tokenization) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. Besides destructive git operations, it refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), called as `gh`, through `ghh exec`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
+The `PreToolUse` hook at `bin/git-safety/git-safety.ts` (with policy data in `bin/git-safety/git-policy.ts`, pull request policy matching in `bin/git-safety/pull-request-policy.ts`, and shell tokenization in `bin/git-safety/shell-tokenizer.ts`) that guards shell commands and file edits from coding agents across Claude Code, Codex, and Antigravity payloads. In addition to destructive git operations, its `gh pr` policy refuses draft pull requests (`gh pr create --draft` / `-d`) and rebase merges (`gh pr merge --rebase` / `-r`), whether called as `gh`, through `ghh exec --account <login> -- ...`, or through a shell-function wrapper, naming the rule and Repair. See also Delete safety, Fallow gate, Repair.
 
 ## Graveyard
 
@@ -72,19 +62,13 @@ The read-only command (`setup migration check layer-cutover --group <name>`) tha
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
 
-## Harness cutover
-
-**Harness cutover**:
-
-The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the three whole-file Instruction pointers (Claude Code, Codex and Pi). `plan` writes nothing; `apply` writes a Ledger first, then atomically replaces each pointer symlink into the old checkout or graveyard with `setup`'s real pointer file, and refuses other links and existing real files; `revert` restores each symlink target byte for byte from any interruption.
-
 ## Harness destination
 
-Any path `setup` manages for an agent harness as a real file, not a symlink: the four Instruction pointer destinations and any owned-keys settings target. Before writing one, `setup` checks it and every ancestor below `$HOME` with `lstat`, and refuses with nothing changed if any is a symlink.
+Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
 
 ## Instruction block
 
-The lines from `<!-- setup:instructions -->` through `<!-- /setup:instructions -->` that `setup` owns inside an instruction file it shares with other writers, such as `~/.gemini/GEMINI.md`. `setup` puts the block first when absent, rewrites only the block when it drifts, and refuses an unpaired marker or two blocks.
+The lines from `<!-- setup:instructions -->` through `<!-- /setup:instructions -->` that `setup` owns inside a harness instruction file it shares with other writers, such as `~/.gemini/GEMINI.md` beside the Context7 installer's block. `setup` writes the block first in a new or block-free file, rewrites only the block when it drifts, leaves every other byte unchanged, and refuses a file holding a start or end marker without its partner, or two blocks.
 
 ## Instruction pointer
 
@@ -108,16 +92,6 @@ _Avoid_: ticket system, backlog.
 
 A per-user macOS LaunchAgent: a plist in `config/launchd/`, named by its Nathanvale label, that the Link map links into `~/Library/LaunchAgents/`. Only the Mini link watchdog's is allowed, for the `desktop` profile; `tests/link-map.test.ts` refuses any other.
 
-## Layer cutover
-
-**Layer cutover**:
-
-The gated, group-scoped migration step (`setup migration plan|apply|revert layer-cutover --group <name>`) that re-points one Link group's symlinks from the old checkout or graveyard to the setup checkout. `plan` writes nothing; `apply` writes a per-group Ledger before its first change and re-points each link atomically via a temporary symlink and rename; `revert` undoes that group only from any interruption boundary.
-
-## Ledger
-
-A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run, or `$XDG_STATE_HOME/setup/migration/layer-cutover-<group>-<run>/` for each group-scoped Layer cutover run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, `done`, `reverting`, or `reverted`). `setup install` checks that every Link group used by the active profile has a latest un-reverted `done` `layer-cutover` ledger before acting when an old checkout is present.
-
 ## Link group
 
 **Link group**:
@@ -140,11 +114,7 @@ The machine-configuration portion of `nathanvale/setup`: shell startup files, Gi
 
 **Marketplace**:
 
-A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and removes a Codex `personal` marketplace whose realpath resolves inside `~/code/dotfiles/` through `codex plugin marketplace remove` once `codex plugin list --json -m personal` shows no enabled plugin from it. While any stays enabled, `setup install` leaves `personal` alone with a repair naming those plugins, and `setup check` passes with cause code `SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED` and `codexMarketplaces[].retireBlockedBy`. `setup check` reads Codex state through `codex plugin marketplace list --json` and `codex plugin list --json -m personal` without writing `~/.codex/config.toml`; other undeclared marketplaces belong to the harness.
-
-## Migration
-
-The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
+A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and removes a Codex `personal` marketplace whose realpath resolves inside `~/code/dotfiles/` through `codex plugin marketplace remove` once `codex plugin list --json -m personal` shows no enabled plugin from it. While any plugin stays enabled, `setup install` leaves `personal` untouched with a repair naming those plugins, and `setup check` stays ok with cause code `SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED` and `codexMarketplaces[].retireBlockedBy`. `setup check` reads Codex state through `codex plugin marketplace list --json` and `codex plugin list --json -m personal` without writing `~/.codex/config.toml`; other undeclared marketplaces belong to the harness.
 
 ## Mini link watchdog
 
@@ -206,7 +176,7 @@ The append-only JSON Lines file at `$XDG_STATE_HOME/setup/scan-log.jsonl` (mode 
 
 ## Seed
 
-A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper, seeded at `$XDG_DATA_HOME/superwhisper`). On `setup install`, missing parent folders are created with mode `0700`, existing folders keep theirs, and a missing seed is staged in a sibling temporary folder with modes preserved, checked for real parent directories and an absent destination, and published once (one `rename` for a folder, one exclusive hard link for a file), never overwriting, removing or symlinking an existing destination. `setup check` reports each seed's resolved path as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied. Node and Bun offer no `renameat`, so a process running as the same user could still swap an ancestor folder between the final check and publish.
+A starter file or folder declared in `config/seeds.json` for an application that rewrites its own files on disk (such as SuperWhisper, seeded at `$XDG_DATA_HOME/superwhisper`, defaulting to `~/.local/share/superwhisper`). On `setup install`, missing parent folders are created with mode `0700` while existing folders keep their mode, and a missing seed is staged in a unique sibling temporary folder with modes preserved, verified against real parent directories and an absent destination, and published once-by a single `rename` for folders or an exclusive hard link for files-never overwriting, removing, or symlinking an existing destination. `setup check` reports each seed's resolved path as `present`, `missing`, or `linked` rather than drift, and `setup plan` lists what would be copied. Because Node/Bun exposes path-based `rename` rather than `renameat`, a residual folder-swap race remains if an ancestor (`~/.local` or `~/.local/share`, outside iCloud) is swapped between the final check and publish, which requires a deliberate process running as the same user.
 
 ## Session ledger
 
@@ -229,12 +199,6 @@ A system temporary directory root guarded by Delete safety (`$TMPDIR`, `/tmp`, `
 **Triage**:
 
 Sorting a new issue into one of five roles by label: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` or `wontfix`. `docs/agents/triage-labels.md` maps each role to its label in the Issue tracker.
-
-## Unchanged row
-
-**Unchanged row**:
-
-A Layer cutover ledger row whose destination already resolves into the setup checkout or is missing on disk. Its `before` entry state equals its `after` entry state and its state starts as `done`, so `setup migration revert` skips modifying it on disk and a Link group with nothing left to re-point still records a non-empty done ledger.
 
 ## Untrusted
 

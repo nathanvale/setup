@@ -58,8 +58,11 @@ export type SeedInstallResult = {
   readonly changed: boolean;
 };
 
+type PointerKind = "file" | "block";
+
 export type PointerEntry = {
   readonly harness: HarnessName;
+  readonly placement: PointerKind;
   readonly destination: string;
   readonly source: string;
 };
@@ -144,21 +147,25 @@ const ownedKeyManifests: readonly OwnedKeyManifestEntry[] = [
 const instructionPointers: readonly PointerEntry[] = [
   {
     harness: "claude",
+    placement: "file",
     destination: "~/.claude/CLAUDE.md",
     source: "pointer/claude/CLAUDE.md",
   },
   {
     harness: "codex",
+    placement: "file",
     destination: "~/.codex/AGENTS.md",
     source: "pointer/codex/AGENTS.md",
   },
   {
     harness: "gemini",
-    destination: "~/.gemini/AGENTS.md",
-    source: "pointer/gemini/AGENTS.md",
+    placement: "block",
+    destination: "~/.gemini/GEMINI.md",
+    source: "pointer/gemini/GEMINI.md",
   },
   {
     harness: "pi",
+    placement: "file",
     destination: "~/.pi/agent/AGENTS.md",
     source: "pointer/pi/AGENTS.md",
   },
@@ -193,6 +200,7 @@ export const backupOption = {
 const validProfiles = new Set<string>(["desktop", "server", "shell"]);
 const validLedgerSteps = new Set<string>([
   "config-split",
+  "gemini-cutover",
   "harness-cutover",
   "layer-cutover",
 ]);
@@ -205,6 +213,8 @@ const validLedgerActions = new Set<string>([
   "file",
   "codex-key",
   "launch-agent",
+  "instruction-block",
+  "owned-keys",
 ]);
 const validLedgerStates = new Set<string>(["planned", "started", "done"]);
 

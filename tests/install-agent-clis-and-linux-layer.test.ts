@@ -122,7 +122,6 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
       for (const [relDest, source] of [
         [".claude/CLAUDE.md", "pointer/claude/CLAUDE.md"],
         [".codex/AGENTS.md", "pointer/codex/AGENTS.md"],
-        [".gemini/AGENTS.md", "pointer/gemini/AGENTS.md"],
         [".pi/agent/AGENTS.md", "pointer/pi/AGENTS.md"],
       ] as const) {
         const destPath = join(home, relDest);
@@ -132,6 +131,9 @@ describe("agent CLIs via pinned mise, Linux agent layer, and instruction repos",
           readFileSync(destPath).equals(readFileSync(join(repoRoot, source))),
         ).toBe(true);
       }
+      expect(readFileSync(join(home, ".gemini", "GEMINI.md"), "utf8")).toBe(
+        `<!-- setup:instructions -->\n${readFileSync(join(repoRoot, "pointer/gemini/GEMINI.md"), "utf8")}<!-- /setup:instructions -->\n`,
+      );
 
       const claudeDoc = readJsonObject(join(home, ".claude", "settings.json"));
       expect(

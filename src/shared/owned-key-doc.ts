@@ -96,7 +96,7 @@ function canSetPointer(doc: object, tokens: readonly string[]): boolean {
   return isPlainObject(current);
 }
 
-function setAtPointer(
+export function setAtPointer(
   doc: object,
   tokens: readonly string[],
   expected: unknown,

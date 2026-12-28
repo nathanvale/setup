@@ -50,7 +50,7 @@ export const harnessTextFiles = [
   ".codex/hooks.json",
   ".codex/AGENTS.md",
   ".gemini/settings.json",
-  ".gemini/AGENTS.md",
+  ".gemini/GEMINI.md",
   ".gemini/config/hooks.json",
   ".gemini/config/config.json",
   ".gemini/config/mcp_config.json",

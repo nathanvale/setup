@@ -46,6 +46,7 @@ import {
 } from "./install-result.ts";
 import { runInstallPreflight } from "./preflight.ts";
 import { backupOption, profileOption } from "./rules.ts";
+import { instructionBlockStation } from "./pointer-stations.ts";
 import { installStations } from "./stations.ts";
 import {
   allLinksInPlace,
@@ -106,7 +107,7 @@ export function createInstallCommand(options: InstallCommandOptions) {
     ifNoResult: options.state.descriptor.ifNoResult,
     heldLockCause: "DOMAIN_SETUP_INSTALL_HELD",
     unresolvedCaseCause: "DOMAIN_SETUP_INSTALL_UNRESOLVED",
-    stations: installStations(options.repoRoot),
+    stations: [...installStations(options.repoRoot), instructionBlockStation],
     run: async (input, context) => {
       const backup = input["--backup"] === true;
       const xdgDataHomeOption =

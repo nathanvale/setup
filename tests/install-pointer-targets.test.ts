@@ -18,7 +18,7 @@ setDefaultTimeout(30_000);
 const expectedPointers = [
   { harness: "claude", destination: "~/.claude/CLAUDE.md" },
   { harness: "codex", destination: "~/.codex/AGENTS.md" },
-  { harness: "gemini", destination: "~/.gemini/AGENTS.md" },
+  { harness: "gemini", destination: "~/.gemini/GEMINI.md" },
   { harness: "pi", destination: "~/.pi/agent/AGENTS.md" },
 ] as const;
 

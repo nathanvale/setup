@@ -328,6 +328,13 @@ export function runSetupCli(
   argv: readonly string[],
   env: Readonly<Record<string, string>>,
 ): CliRun {
+  return runSetupScript([cliPath, ...argv], env);
+}
+
+export function runSetupScript(
+  scriptArgv: readonly string[],
+  env: Readonly<Record<string, string>>,
+): CliRun {
   const spawnEnv: Record<string, string | undefined> = {
     ...process.env,
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
@@ -339,7 +346,7 @@ export function runSetupCli(
   if (!Object.hasOwn(env, "CODEX_HOME")) {
     delete spawnEnv.CODEX_HOME;
   }
-  const child = Bun.spawnSync([process.execPath, "run", cliPath, ...argv], {
+  const child = Bun.spawnSync([process.execPath, "run", ...scriptArgv], {
     cwd: repoRoot,
     env: spawnEnv,
     stdout: "pipe",

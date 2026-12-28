@@ -11,84 +11,21 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import {
-  captureFingerprint,
-  compareFingerprints,
-} from "./support/fingerprint.ts";
-import {
-  type CliRun,
-  makeInstallStubBin,
   runSetupCli,
   seedAppRepoCommands,
   seedPointerTargets,
   writeDoneLayerCutoverLedger,
 } from "./support/install-fixture.ts";
+import {
+  expectedPointers,
+  expectedPointerText,
+  makeFixtureEnv,
+  repoRoot,
+  runWithoutMutation,
+} from "./support/pointer-fixture.ts";
 import { testFolder } from "./support/test-folder.ts";
 
 setDefaultTimeout(30_000);
-
-const repoRoot = join(import.meta.dir, "..");
-
-const expectedPointers = [
-  {
-    harness: "claude",
-    destination: "~/.claude/CLAUDE.md",
-    relDest: ".claude/CLAUDE.md",
-    source: "pointer/claude/CLAUDE.md",
-  },
-  {
-    harness: "codex",
-    destination: "~/.codex/AGENTS.md",
-    relDest: ".codex/AGENTS.md",
-    source: "pointer/codex/AGENTS.md",
-  },
-  {
-    harness: "gemini",
-    destination: "~/.gemini/AGENTS.md",
-    relDest: ".gemini/AGENTS.md",
-    source: "pointer/gemini/AGENTS.md",
-  },
-  {
-    harness: "pi",
-    destination: "~/.pi/agent/AGENTS.md",
-    relDest: ".pi/agent/AGENTS.md",
-    source: "pointer/pi/AGENTS.md",
-  },
-] as const;
-
-function runWithoutMutation(
-  argv: readonly string[],
-  home: string,
-  stateHome: string,
-  env: Readonly<Record<string, string>>,
-): CliRun {
-  const beforeHome = captureFingerprint(home);
-  const beforeState = captureFingerprint(stateHome);
-  const ran = runSetupCli(argv, env);
-  expect(compareFingerprints(beforeHome, captureFingerprint(home)).equal).toBe(
-    true,
-  );
-  expect(
-    compareFingerprints(beforeState, captureFingerprint(stateHome)).equal,
-  ).toBe(true);
-  return ran;
-}
-
-function makeFixtureEnv(root: string) {
-  const home = join(root, "home");
-  const stateHome = join(root, "state");
-  mkdirSync(home, { recursive: true });
-  mkdirSync(stateHome, { recursive: true });
-  const { binDir } = makeInstallStubBin(root);
-  return {
-    home,
-    stateHome,
-    env: {
-      HOME: home,
-      XDG_STATE_HOME: stateHome,
-      PATH: `${binDir}:/usr/bin:/bin`,
-    },
-  };
-}
 
 describe("harness instruction pointers (AC-04)", () => {
   test("install creates all four pointers as regular files matching sources, detects drift, replaces on reinstall, and reports unchanged on repeat", () => {
@@ -148,11 +85,7 @@ describe("harness instruction pointers (AC-04)", () => {
         const stat = lstatSync(destPath);
         expect(stat.isFile()).toBe(true);
         expect(stat.isSymbolicLink()).toBe(false);
-        expect(
-          readFileSync(destPath).equals(
-            readFileSync(join(repoRoot, entry.source)),
-          ),
-        ).toBe(true);
+        expect(readFileSync(destPath, "utf8")).toBe(expectedPointerText(entry));
       }
 
       const secondInstall = runSetupCli(

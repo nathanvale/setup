@@ -18,10 +18,6 @@ A dated folder created with mode `0700` under `$XDG_DATA_HOME/my-agent-dojo/setu
 
 One of the named intermediate filesystem states at which a migration ledger action (`link`, `move-link`, `move`, `real-folder`, `file`, `codex-key`, or `launch-agent`) can stop if interrupted between writing `started` and writing `done`. `setup migration revert` restores the prior state from every listed boundary and refuses any other state before changing anything.
 
-## Config split
-
-The first migration step (`setup migration plan|apply|revert config-split`). It replaces the whole-folder `~/.config` symlink into `~/code/dotfiles/config` with a real `~/.config` directory: pure-tracked subtrees become links, mixed folders become real folders recursively, relative runtime links rebase via `move-link`, and runtime entries (including secrets) move by same-volume rename without reading their contents.
-
 ## Delete safety
 
 **Delete safety**:
@@ -66,19 +62,17 @@ The read-only command (`setup migration check layer-cutover --group <name>`) tha
 
 One of the four supported coding-agent clients whose global instruction pointer `setup` manages: Claude Code (`claude`), Codex (`codex`), Antigravity (`gemini`), and Pi (`pi`).
 
-## Harness cutover
-
-**Harness cutover**:
-
-The gated migration step (`setup migration plan|apply|revert harness-cutover`) for the four Instruction pointers. `plan` writes nothing; `apply` writes a Ledger before its first change and atomically replaces each pointer symlink resolving into the old checkout or graveyard with `setup`'s real pointer file, while refusing links outside the old checkout or existing real files untouched; `revert` restores each original symlink target string byte for byte from any interruption boundary.
-
 ## Harness destination
 
-Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
+Any file path that `setup` manages for an agent harness as a real file rather than a symlink: the four instruction pointer destinations (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`, `~/.pi/agent/AGENTS.md`) and any owned-keys settings target. Before writing to a harness destination, `setup` checks the destination and every ancestor between `$HOME` and it with `lstat`, and refuses with nothing changed if any is a symlink.
+
+## Instruction block
+
+The lines from `<!-- setup:instructions -->` through `<!-- /setup:instructions -->` that `setup` owns inside a harness instruction file it shares with other writers, such as `~/.gemini/GEMINI.md` beside the Context7 installer's block. `setup` writes the block first in a new or block-free file, rewrites only the block when it drifts, leaves every other byte unchanged, and refuses a file holding a start or end marker without its partner, or two blocks.
 
 ## Instruction pointer
 
-A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md`, or `~/.pi/agent/AGENTS.md`). Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
+A small real file copied from `pointer/` into a harness's global instruction destination (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, or `~/.pi/agent/AGENTS.md`), or, for Antigravity, an Instruction block in `~/.gemini/GEMINI.md`. Each pointer imports or directs its harness to read `$HOME/code/setup/pointer/global.md`, stopping with the exact path if it is missing or unreadable.
 
 ## Instruction repository
 
@@ -97,16 +91,6 @@ _Avoid_: ticket system, backlog.
 **Launchd job**:
 
 A per-user macOS LaunchAgent: a plist in `config/launchd/`, named by its Nathanvale label, that the Link map links into `~/Library/LaunchAgents/`. Only the Mini link watchdog's is allowed, for the `desktop` profile; `tests/link-map.test.ts` refuses any other.
-
-## Layer cutover
-
-**Layer cutover**:
-
-The gated, group-scoped migration step (`setup migration plan|apply|revert layer-cutover --group <name>`) that re-points one Link group's symlinks from the old checkout or graveyard to the setup checkout. `plan` writes nothing; `apply` writes a per-group Ledger before its first change and re-points each link atomically via a temporary symlink and rename; `revert` undoes that group only from any interruption boundary.
-
-## Ledger
-
-A durable JSON Lines record (`ledger.jsonl`, mode `0600`) written under `$XDG_STATE_HOME/setup/migration/<step>-<run>/` for each migration apply run, or `$XDG_STATE_HOME/setup/migration/layer-cutover-<group>-<run>/` for each group-scoped Layer cutover run. Each row records the step, action, destination, pre-change and post-change entry metadata (never file contents), and row state (`planned`, `started`, `done`, `reverting`, or `reverted`). `setup install` checks that every Link group used by the active profile has a latest un-reverted `done` `layer-cutover` ledger before acting when an old checkout is present.
 
 ## Link group
 
@@ -131,10 +115,6 @@ The machine-configuration portion of `nathanvale/setup`: shell startup files, Gi
 **Marketplace**:
 
 A named plugin catalog registered with a harness, such as a Claude `extraKnownMarketplaces` entry in `owned-key/claude-settings.json` or a declared Codex marketplace entry in `config/codex-marketplaces.json`. `setup install` adds declared Codex marketplaces through `codex plugin marketplace add`, and removes a Codex `personal` marketplace whose realpath resolves inside `~/code/dotfiles/` through `codex plugin marketplace remove` once `codex plugin list --json -m personal` shows no enabled plugin from it. While any plugin stays enabled, `setup install` leaves `personal` untouched with a repair naming those plugins, and `setup check` stays ok with cause code `SUCCESS_SETUP_CHECK_CODEX_MARKETPLACE_RETIRE_BLOCKED` and `codexMarketplaces[].retireBlockedBy`. `setup check` reads Codex state through `codex plugin marketplace list --json` and `codex plugin list --json -m personal` without writing `~/.codex/config.toml`; other undeclared marketplaces belong to the harness.
-
-## Migration
-
-The gated, ledgered command group (`setup migration plan|apply|revert|scan`) that moves a live Mac off `~/code/dotfiles` one step at a time (`config-split`, `harness-cutover`, `layer-cutover`), with a tested revert path from every interruption boundary.
 
 ## Mini link watchdog
 
@@ -219,12 +199,6 @@ A system temporary directory root guarded by Delete safety (`$TMPDIR`, `/tmp`, `
 **Triage**:
 
 Sorting a new issue into one of five roles by label: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human` or `wontfix`. `docs/agents/triage-labels.md` maps each role to its label in the Issue tracker.
-
-## Unchanged row
-
-**Unchanged row**:
-
-A Layer cutover ledger row whose destination already resolves into the setup checkout or is missing on disk. Its `before` entry state equals its `after` entry state and its state starts as `done`, so `setup migration revert` skips modifying it on disk and a Link group with nothing left to re-point still records a non-empty done ledger.
 
 ## Untrusted
 

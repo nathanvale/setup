@@ -136,7 +136,7 @@ jobs:
               and any(.status == "missing-target")
               and all(
                 .status == "in-place"
-                or (.status == "missing-target" and .missingTargets == ["~/code/wiki-personal/startup.md"])
+                or (.status == "missing-target" and .missingTargets == ["~/code/my-wiki/startup.md"])
               ))
           ' "$T/check.out" >/dev/null 2>&1; then
             exit 0

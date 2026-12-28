@@ -47,7 +47,7 @@ type GhPrivateRepoSpec = {
 
 type InstructionRepoSpec = PublicGitRepoSpec | GhPrivateRepoSpec;
 
-const wikiPersonalSkipRepair = "run `gh auth login`, then setup install";
+const myWikiSkipRepair = "run `gh auth login`, then setup install";
 
 const instructionRepoSpecs: readonly InstructionRepoSpec[] = [
   {
@@ -57,11 +57,11 @@ const instructionRepoSpecs: readonly InstructionRepoSpec[] = [
     url: "https://github.com/nathanvale/agent-home.git",
   },
   {
-    name: "wiki-personal",
-    destination: "~/code/wiki-personal",
+    name: "my-wiki",
+    destination: "~/code/my-wiki",
     kind: "gh-private",
-    repo: "nathanvale/wiki-personal",
-    skipRepair: wikiPersonalSkipRepair,
+    repo: "nathanvale/my-wiki",
+    skipRepair: myWikiSkipRepair,
   },
 ];
 

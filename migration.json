@@ -1,7 +1,4 @@
 {
   "version": 1,
-  "routeFiles": [
-    "~/code/agent-home/startup.md",
-    "~/code/wiki-personal/startup.md"
-  ]
+  "routeFiles": ["~/code/agent-home/startup.md", "~/code/my-wiki/startup.md"]
 }

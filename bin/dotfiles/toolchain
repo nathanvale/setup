@@ -845,10 +845,12 @@ snapshot_sources() {
 
 # Strict TOML reader for the Mise source and lock. It accepts the subset Mise
 # writes (comments, [table] and [[array]] headers, dotted and quoted keys,
-# basic and literal strings, conforming bare scalars, single-line arrays) and
-# fails closed on anything else: syntax errors, control characters, unsupported
-# escapes, inline tables, multi-line values, duplicate keys, redefined tables,
-# and bare text that is not a TOML boolean, integer, or float. Bare date and
+# basic and literal strings, conforming bare scalars, arrays of strings and bare
+# scalars on one line or across lines) and fails closed on anything else: syntax
+# errors, control characters, unsupported escapes, inline tables, nested arrays,
+# multi-line strings, an array still open at end of file, duplicate keys,
+# redefined tables, and bare text that is not a TOML boolean, integer, or float.
+# An error inside an array names the line where that array opens. Bare date and
 # time scalars are refused outright: no required Mise shape carries one, and
 # shape matching alone would accept impossible values such as `2026-99-99`.
 # Records are tab-separated: `table <path>`, `array <path> <index>`,
@@ -861,9 +863,9 @@ toml_records() {
 			US = sprintf("%c", 31); SQ = sprintf("%c", 39); DQ = "\""
 			for (i = 1; i < 32; i++) if (i != 9) CTRL = CTRL sprintf("%c", i)
 			CTRL = CTRL sprintf("%c", 127)
-			cur = ""; out = ""; failed = 0
+			cur = ""; out = ""; failed = 0; open_array_line = 0
 		}
-		function fail(reason) { failed = 1; printf "error\t%d\t%s\n", NR, reason; exit 1 }
+		function fail(reason) { failed = 1; printf "error\t%d\t%s\n", (open_array_line ? open_array_line : NR), reason; exit 1 }
 		function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 		# TOML 1.0 bare scalars only: booleans, integers (decimal, hex, octal,
 		# binary), and floats. Date and time scalars are not accepted at all,
@@ -976,7 +978,7 @@ toml_records() {
 			n = length(s); i = 2; VT = "array"; VN = 0; expect = "value"
 			while (1) {
 				while (i <= n && ws(substr(s, i, 1))) i++
-				if (i > n) fail("unterminated array")
+				if (i > n) return 0
 				c = substr(s, i, 1)
 				if (c == "]") { i++; break }
 				if (expect == "value") {
@@ -996,6 +998,7 @@ toml_records() {
 			}
 			VV = VN
 			if (trim(substr(s, i)) != "") fail("unexpected content after value")
+			return 1
 		}
 		function parse_value(s,    n, c, i) {
 			n = length(s); VN = 0
@@ -1004,14 +1007,25 @@ toml_records() {
 			if (c == DQ || c == SQ) {
 				i = parse_string(s, 1); VT = "string"; VV = STR
 				if (trim(substr(s, i + 1)) != "") fail("unexpected content after value")
-			} else if (c == "[") parse_array(s)
+			} else if (c == "[") return parse_array(s)
 			else if (c == "{") fail("inline table unsupported")
 			else {
 				if (!bare_scalar(s)) fail("invalid value")
 				VT = "bare"; VV = s
 			}
+			return 1
 		}
-		function keyvalue(line,    n, i, c, state, p, m, seg, base, full, j) {
+		function emit_value(base, name,    j) {
+			out = out "key\t" base "\t" name "\t" VT "\t" VV "\n"
+			for (j = 1; j <= VN; j++) out = out "item\t" base "\t" name "\t" j "\t" VAT[j] "\t" VA[j] "\n"
+		}
+		function continue_array(line) {
+			open_array_text = open_array_text " " line
+			if (!parse_array(open_array_text)) return
+			emit_value(open_array_base, open_array_name)
+			open_array_line = 0
+		}
+		function keyvalue(line,    n, i, c, state, p, m, seg, base, full, j, value) {
 			n = length(line); state = ""; p = 0
 			for (i = 1; i <= n; i++) {
 				c = substr(line, i, 1)
@@ -1031,17 +1045,23 @@ toml_records() {
 			if (full in keys) fail("duplicate key")
 			if (full in defined) fail("key redefines table")
 			keys[full] = 1
-			parse_value(trim(substr(line, p + 1)))
-			out = out "key\t" base "\t" seg[m] "\t" VT "\t" VV "\n"
-			for (j = 1; j <= VN; j++) out = out "item\t" base "\t" seg[m] "\t" j "\t" VAT[j] "\t" VA[j] "\n"
+			value = trim(substr(line, p + 1))
+			if (parse_value(value)) { emit_value(base, seg[m]); return }
+			open_array_line = NR; open_array_text = value
+			open_array_base = base; open_array_name = seg[m]
 		}
 		{
 			line = $0; sub(/\r$/, "", line)
 			line = trim(strip_comment(line))
 			if (line == "") next
-			if (substr(line, 1, 1) == "[") header(line); else keyvalue(line)
+			if (open_array_line) continue_array(line)
+			else if (substr(line, 1, 1) == "[") header(line); else keyvalue(line)
 		}
-		END { if (failed) exit 1; printf "%s", out }
+		END {
+			if (failed) exit 1
+			if (open_array_line) fail("array not closed before end of file")
+			printf "%s", out
+		}
 	' "$1"
 }
 

@@ -91,12 +91,12 @@
   `$HOME/code/agent-engineering/docs/agents/instruction-maintenance.md` before changing
   `AGENTS.md`, `CLAUDE.md`, `SKILL.md`, or a document they point to.
 - Skill or plugin authoring, installation, or routing (personal, Matt Pocock,
-  pstack, Pi): read `$HOME/code/wiki-personal/wiki/systems/skills.md` and follow its
+  pstack, Pi): read `$HOME/code/my-wiki/wiki/systems/skills.md` and follow its
   owner map.
 - Generated file: edit its named source, then regenerate the output.
 - New or relocated code, repository, project packet, note, plan,
   specification, ticket, research, finding, proof, or runtime evidence: read
-  `$HOME/code/wiki-personal/wiki/systems/work-placement.md` before choosing its owner.
+  `$HOME/code/my-wiki/wiki/systems/work-placement.md` before choosing its owner.
 - New Bun or TypeScript repository: after choosing its owner, use
   `$HOME/code/bun-typescript-template/README.md` for bootstrap.
 - All personal, project and engineering work: enter through
@@ -105,6 +105,14 @@
 - Connector or integration needing browser consent: read
   `$HOME/code/setup/docs/agents/browser-authorization.md` first, then run
   the login yourself and follow its handoff flow.
+- "Remind me", a calendar request, planning Nathan's day or week, or a scan or
+  personal file he says he has saved, in any session: read
+  `$HOME/code/my-wiki/.agents/skills/wiki-assistant/SKILL.md` and act on it
+  there and then. On a Monash model, ask him to use a personal session instead.
+- Personal booking, trip, delivery or form, in any session: first read only the
+  "Facts" section of `$HOME/code/my-wiki/wiki/me/nathan-vale.md`, which holds
+  his travel preferences and account logins to use. On a Monash model, ask him
+  to use a personal session instead.
 - Personal bill, payment notice, billing renewal, billing account, or
   bill-payment portal: read
   `$HOME/code/setup/docs/agents/personal-bills.md` before advising or acting.
@@ -139,14 +147,20 @@
   source an environment file or print secret values for an auth check.
 - Google service operation supported by `gog`: use the `gog` CLI and the `gog`
   skill, even when a connector or browser exists.
+- Gemini Notebook (NotebookLM) account: personal notebooks go in
+  `hi@nathanvale.com` (`nlm` profile `nathanvale-com`), engineering ones in
+  `nathanvale73@gmail.com` (`nathanvale73`). The saved default is the
+  engineering account, so for a personal notebook pass `--profile` to `nlm`, or
+  confirm the active account before creating through the connector.
 - GitHub CLI: `ghh exec --account <login> -- <gh arguments>`, where the login
   is the account with access (`nathanvale` for personal repositories);
   `ghh check --account <login>` verifies it.
-- Signed-in Chrome work when more than one Chrome profile is connected:
-  personal tasks run in Nathan's personal profile, the one signed in to Chrome
-  as `hi@nathanvale.com`. Select it before opening a tab; when the harness does
-  not show which connected browser that is, ask Nathan, because the default
-  can be a work profile.
+- Browser work, signed in or not: use Claude in Chrome
+  (`mcp__claude-in-chrome__*`) in Nathan's `nathanvale.com` profile, where he is
+  already signed in; Monash work uses the `Monash` profile. This replaces a
+  harness default of a built-in browser. Before opening a tab, select the
+  profile through `$HOME/code/setup/docs/agents/chrome-profiles.md`. When the
+  extension is not connected, ask Nathan to open Chrome and wait.
 - Pull request body: write or revise it with the `pr` skill.
 - Herdr or Herdr Projects (installation, coordinators, tasks, sessions, panes,
   agents, a defect report, or any change to its source): read
@@ -154,7 +168,7 @@
 - Ovis or Home Assistant browser access, home network or WireGuard access to
   the Mini, or cross-device previews of local apps, Storybook or Herdr review
   pages: read
-  `$HOME/code/wiki-personal/wiki/systems/browser-access.md#private-previews` before
+  `$HOME/code/my-wiki/wiki/systems/browser-access.md#private-previews` before
   selecting the route.
 - Coordinator or worker startup, resume, or model change (Herdr, Herdr
   Projects, or a Monash worker such as Sol 6.1): read
@@ -163,7 +177,7 @@
 - Prior shell activity: when recent terminal state may explain a task, use
   `atuin-agent-history recent --limit 20`; use `search --limit 20 -- <terms>` for a targeted lookup.
 - Accessible email question: read
-  `$HOME/code/wiki-personal/startup.md` before answering.
+  `$HOME/code/my-wiki/startup.md` before answering.
 - Long unattended local run on a sleep-capable Mac: launch it under
   `caffeinate -dimsu`, then prove the process completed. This does not protect
   a closed laptop lid.
@@ -173,8 +187,8 @@
 - Wayfinder maps and tickets: track them as GitHub issues on the owning
   repository, like specs and tickets, following that repository's
   `docs/agents/issue-tracker.md#wayfinding-operations` so Linear syncs them in.
-- Cross-ecosystem agent planning: read the configured vault's
-  `projects/mac-mini-development-migration/research/linear-project-planning.md`
+- Cross-ecosystem agent planning: read
+  `$HOME/code/my-second-brain-playground/projects/mac-mini-development-migration/research/linear-project-planning.md`
   for the live Linear map, subsystem questions, and cutover ledger.
 - Give capable agents maps, invariants, owner paths, inspectable state, and the
   next safe action.

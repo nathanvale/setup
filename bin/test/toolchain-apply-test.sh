@@ -19,6 +19,7 @@ LOCK_PRE_ORACLE="$TEST_ROOT/lock.pre.oracle"
 LOCK_V3_ORACLE="$TEST_ROOT/lock.v3.oracle"
 LOCK_V4_FRESH_ORACLE="$REPO_ROOT/bin/test/fixtures/toolchain/mise-format-4.lock"
 LOCK_V5_FRESH_ORACLE="$REPO_ROOT/bin/test/fixtures/toolchain/mise-format-5.lock"
+LOCK_V4_MULTILINE_ARRAY_ORACLE="$REPO_ROOT/bin/test/fixtures/toolchain/mise-format-4-atuin.lock"
 NEGATIVE_LOCKS="$TEST_ROOT/negative-locks"
 LOCK_OUTPUT_LEDGER="$TEST_ROOT/lock-output-ledger"
 CONTRACT_ORACLE="$TEST_ROOT/contract.oracle"
@@ -118,6 +119,11 @@ node_lock_entry | write_lock "$NEGATIVE_LOCKS/string-format.lock" 'lockfile_vers
 for spec in '0:0' '1:1' '7:7' 'str5:"5"'; do
   node_lock_entry | write_lock "$NEGATIVE_LOCKS/format-${spec%%:*}.lock" "lockfile_version = ${spec#*:}"
 done
+{ node_lock_entry; printf '%s\n' 'unsupported_platforms = [' '    "macos-x64",'; } | write_lock "$NEGATIVE_LOCKS/array-cut-off.lock"
+{ node_lock_entry; printf '%s\n' 'unsupported_platforms = [' '    "macos-x64"' '    "macos-x64-baseline",' ']'; } | write_lock "$NEGATIVE_LOCKS/array-missing-separator.lock"
+{ node_lock_entry; printf '%s\n' 'unsupported_platforms = [' '    ["macos-x64"],' ']'; } | write_lock "$NEGATIVE_LOCKS/array-nested.lock"
+{ node_lock_entry; printf '%s\n' 'unsupported_platforms = [' '    { os = "macos" },' ']'; } | write_lock "$NEGATIVE_LOCKS/array-inline-table.lock"
+{ node_lock_entry; printf '%s\n' 'unsupported_platforms = [' '    "macos-x64",' '] extra'; } | write_lock "$NEGATIVE_LOCKS/array-trailing-content.lock"
 node_lock_entry | write_lock "$LOCK_V3_ORACLE" 'lockfile_version = 3'
 printf 'mise-revision-v1\n' >"$CONTRACT_ORACLE"
 
@@ -590,6 +596,11 @@ $NEGATIVE_LOCKS/format-0.lock|mise_lock_format_unsupported: lockfile_version 0|b
 $NEGATIVE_LOCKS/format-1.lock|mise_lock_format_unsupported: lockfile_version 1|bare 1 lockfile format
 $NEGATIVE_LOCKS/format-7.lock|mise_lock_format_unsupported: lockfile_version 7|bare 7 lockfile format
 $NEGATIVE_LOCKS/format-str5.lock|mise_lock_format_unsupported: lockfile_version 5|string 5 lockfile format
+$NEGATIVE_LOCKS/array-cut-off.lock|mise_lock_toml_invalid: line 14: array not closed before end of file|multi-line array cut off at end of file
+$NEGATIVE_LOCKS/array-missing-separator.lock|mise_lock_toml_invalid: line 14: invalid array separator|multi-line array missing a separator between elements
+$NEGATIVE_LOCKS/array-nested.lock|mise_lock_toml_invalid: line 14: nested array or inline table unsupported|multi-line array holding a nested array
+$NEGATIVE_LOCKS/array-inline-table.lock|mise_lock_toml_invalid: line 14: nested array or inline table unsupported|multi-line array holding an inline table
+$NEGATIVE_LOCKS/array-trailing-content.lock|mise_lock_toml_invalid: line 14: unexpected content after value|multi-line array with content after its closing bracket
 EOF
 
 # The staged Mise source is parsed as TOML before any Mise process runs.
@@ -723,6 +734,7 @@ run_fresh_lock_apply() {
 run_fresh_lock_apply 'v3-lock' "$LOCK_V3_ORACLE"
 run_fresh_lock_apply 'v4-fresh-lock' "$LOCK_V4_FRESH_ORACLE"
 run_fresh_lock_apply 'v5-fresh-lock' "$LOCK_V5_FRESH_ORACLE"
+run_fresh_lock_apply 'v4-multiline-array-lock' "$LOCK_V4_MULTILINE_ARRAY_ORACLE"
 assert_equals "revisions/$revision" "$(readlink "$state/current")" 'recovery remains on the published revision'
 remove_fixture_revision "$rollback_id"
 register_oracle_column "$revision" 2

@@ -58,9 +58,9 @@ describe("setup install, check, and plan (AC-02)", () => {
       expect(calls[1]).toBe(`mise -C ${repoRoot} install`);
       expect(calls[2]).toBe("mise lock --global");
       expect(calls[3]).toBe(
-        "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+        "mise install aqua:anthropics/claude-code@2.1.354 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
       );
-      expect(calls[4]).toBe("mise where aqua:anthropics/claude-code@2.1.332");
+      expect(calls[4]).toBe("mise where aqua:anthropics/claude-code@2.1.354");
       expect(calls[5]).toBe("mise where aqua:openai/codex@0.172.0");
       expect(calls[6]).toBe(
         "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
@@ -176,7 +176,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       expect(cleanCalls[1]).toBe(`mise -C ${repoRoot} ls --json`);
       expect(cleanCalls[2]).toBe("mise ls --json");
       expect(cleanCalls[3]).toBe(
-        "mise where aqua:anthropics/claude-code@2.1.332",
+        "mise where aqua:anthropics/claude-code@2.1.354",
       );
       expect(cleanCalls[4]).toBe("mise where aqua:openai/codex@0.172.0");
       expect(cleanCalls[5]).toBe(
@@ -351,8 +351,8 @@ describe("setup install, check, and plan (AC-02)", () => {
       expect(readStubCalls(logFile)).toEqual([
         `mise -C ${repoRoot} install`,
         "mise lock --global",
-        "mise install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
-        "mise where aqua:anthropics/claude-code@2.1.332",
+        "mise install aqua:anthropics/claude-code@2.1.354 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+        "mise where aqua:anthropics/claude-code@2.1.354",
         "mise where aqua:openai/codex@0.172.0",
         "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
       ]);
@@ -371,7 +371,7 @@ describe("setup install, check, and plan (AC-02)", () => {
       expect(readStubCalls(logFile)).toEqual([
         `mise -C ${repoRoot} ls --json`,
         "mise ls --json",
-        "mise where aqua:anthropics/claude-code@2.1.332",
+        "mise where aqua:anthropics/claude-code@2.1.354",
         "mise where aqua:openai/codex@0.172.0",
         "mise where aqua:google-antigravity/antigravity-cli@1.5.17",
       ]);

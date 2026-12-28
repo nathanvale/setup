@@ -111,7 +111,7 @@ case "$*" in
     exit 0
     ;;
   *--json*)
-    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.332","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
+    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.354","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
     exit 0
     ;;
   *" ls"*)
@@ -225,7 +225,7 @@ case "$*" in
     printf '{"bun":[{"version":"1.4.4","installed":true,"active":true}]}\\n'
     ;;
   *--json*)
-    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.332","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
+    printf '{"aqua:anthropics/claude-code":[{"version":"2.1.354","installed":true}],"aqua:openai/codex":[{"version":"0.172.0","installed":true}],"aqua:google-antigravity/antigravity-cli":[{"version":"1.5.17","installed":true}]}\\n'
     ;;
   "install "*)
     shift
@@ -276,7 +276,7 @@ exit 0
       expect(lines[0]).toContain(`-C ${setupRepoRoot} install`);
       expect(lines[1]).toContain("lock --global");
       expect(lines[2]).toContain(
-        "install aqua:anthropics/claude-code@2.1.332 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
+        "install aqua:anthropics/claude-code@2.1.354 aqua:openai/codex@0.172.0 aqua:google-antigravity/antigravity-cli@1.5.17",
       );
       expect(lines[6]).toContain(`-C ${setupRepoRoot} ls --json`);
     } finally {

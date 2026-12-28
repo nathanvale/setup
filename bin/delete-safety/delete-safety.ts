@@ -9,6 +9,7 @@ import {
 	parseHookInput,
 } from '../hook-payload'
 import { checkDeleteCommand, findMktempDirSpecs } from './delete-command'
+import { TEMP_ROOT_REPAIR_LINE } from './delete-target'
 import { matchesMktempDirSpec } from './session-ledger-record'
 import {
 	appendSessionLedgerEntries,
@@ -23,8 +24,8 @@ import {
 	resolveRemoteCanonicalPath,
 } from './temp-root'
 
-const REPAIR_LINE =
-	'Repair: Delete the exact path mktemp -d printed for this session, or create and delete in one command with D=$(mktemp -d -t <prefix>.XXXXXX) && ... && rm -rf "$D".'
+export const DELETE_SAFETY_SCOPE_NOTE =
+	'delete-safety inspects Bash command text only; deletes made by a program (shutil.rmtree, fs.rm, find called by a script file) are not seen.'
 
 export interface DeleteSafetyRuntimeDeps {
 	readonly readStdin?: () => Promise<string>
@@ -35,10 +36,11 @@ export interface DeleteSafetyRuntimeDeps {
 
 function emitRefusal(
 	cause: string,
+	repair: string,
 	harness: HookHarness,
 	io: HookIo,
 ): number {
-	const message = `${cause}\n${REPAIR_LINE}`
+	const message = `${cause}\n${repair}`
 	io.writeStderr(`${message}\n`)
 	io.writeStdout(`${formatDenyJson(message, harness)}\n`)
 	return harness === 'antigravity' ? 0 : 2
@@ -122,6 +124,7 @@ export async function runDeleteSafetyHook(
 		} catch {
 			return emitRefusal(
 				'Refused malformed hook payload: delete-safety fails closed.',
+				TEMP_ROOT_REPAIR_LINE,
 				harness,
 				io,
 			)
@@ -132,6 +135,7 @@ export async function runDeleteSafetyHook(
 		if (input === null) {
 			return emitRefusal(
 				'Refused malformed hook payload: delete-safety fails closed.',
+				TEMP_ROOT_REPAIR_LINE,
 				harness,
 				io,
 			)
@@ -173,13 +177,14 @@ export async function runDeleteSafetyHook(
 			recordedEntries,
 		})
 		if (verdict.decision === 'refuse') {
-			return emitRefusal(verdict.cause, harness, io)
+			return emitRefusal(verdict.cause, verdict.repair, harness, io)
 		}
 		return 0
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error)
 		return emitRefusal(
 			`Refused due to delete-safety internal error (${detail}).`,
+			TEMP_ROOT_REPAIR_LINE,
 			harness,
 			io,
 		)

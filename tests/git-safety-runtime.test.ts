@@ -342,31 +342,31 @@ describe("git-safety runtime narrow mode across Claude, Codex, and Antigravity",
   test("routes narrow warnings to stdout JSON in Claude, Codex, and Antigravity", () => {
     const { cwd } = createTempRepo();
     const claude = runSafetyHook({
-      command: "git branch -D old",
+      command: "git stash drop",
       cwd,
       mode: "narrow",
     });
     const codex = runSafetyHook({
       cwd,
       mode: "narrow",
-      payload: codexPayload("git branch -D old", cwd),
+      payload: codexPayload("git stash drop", cwd),
     });
     const agy = runSafetyHook({
       cwd,
       mode: "narrow",
-      payload: antigravityPayload("git branch -D old", cwd),
+      payload: antigravityPayload("git stash drop", cwd),
     });
 
     for (const result of [claude, codex]) {
       expect(result.exitCode).toBe(0);
-      expect(result.stderr).toContain("force-deletes a branch");
-      assertWarningOutput(result.stdout, "force-deletes a branch");
+      expect(result.stderr).toContain("stash drop");
+      assertWarningOutput(result.stdout, "stash drop");
     }
 
     expect(agy.exitCode).toBe(0);
     const agyOutput = parseJsonRecord(agy.stdout);
     expect(agyOutput.decision).toBe("allow");
-    expect(String(agyOutput.reason)).toContain("force-deletes a branch");
+    expect(String(agyOutput.reason)).toContain("stash drop");
   });
 
   test("allows unbalanced input and protected-branch commit with stdout JSON warning", () => {

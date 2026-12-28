@@ -80,6 +80,12 @@
       "source": "config/tmux/tmux.conf"
     },
     {
+      "group": "shell",
+      "profiles": ["desktop"],
+      "destination": "~/Library/LaunchAgents/com.nathanvale.mini-link-watchdog.plist",
+      "source": "config/launchd/com.nathanvale.mini-link-watchdog.plist"
+    },
+    {
       "group": "local-bin",
       "profiles": ["desktop", "server"],
       "destination": "~/.local/bin/herdr-gui-server",

@@ -155,6 +155,15 @@ function tryConsumeOperator(ctx: LexerContext, ch: string): boolean {
 		ctx.i += 2
 		return true
 	}
+	if (ch === '&') {
+		const prev = ctx.i > 0 ? command[ctx.i - 1] : undefined
+		const next = ctx.i + 1 < length ? command[ctx.i + 1] : undefined
+		if (prev !== '>' && prev !== '<' && next !== '>') {
+			pushOperatorToken(ctx, '&')
+			ctx.i++
+			return true
+		}
+	}
 	if (ch === '|' && ctx.i + 1 < length && command[ctx.i + 1] === '|') {
 		pushOperatorToken(ctx, '||')
 		ctx.i += 2
@@ -289,6 +298,15 @@ function collectHeredocBody(ctx: LexerContext): void {
 function stepNormalState(ctx: LexerContext): void {
 	const ch = ctx.command[ctx.i] ?? ''
 	if (tryEnterEscape(ctx, ch, 'normal')) return
+	if (
+		ch === '#' &&
+		(ctx.i === 0 || /[\s;|&()\n]/.test(ctx.command[ctx.i - 1] ?? ''))
+	) {
+		while (ctx.i < ctx.length && ctx.command[ctx.i] !== '\n') {
+			ctx.i++
+		}
+		return
+	}
 	if (ch === "'") {
 		ctx.state = 'single-quote'
 		ctx.buf += ch
@@ -399,73 +417,21 @@ function consumeDoubleQuotedIntoBuf(ctx: LexerContext): void {
 	}
 }
 
-function consumeQuotedHeredocDelimiterIntoBuf(ctx: LexerContext): string {
-	const { command, length } = ctx
-	const quoteChar = command[ctx.i]!
-	let delimiter = ''
-	ctx.buf += quoteChar
-	ctx.i++
-	while (ctx.i < length && command[ctx.i] !== quoteChar) {
-		delimiter += command[ctx.i]
-		ctx.buf += command[ctx.i]!
-		ctx.i++
-	}
-	if (ctx.i < length) {
-		ctx.buf += command[ctx.i]!
-		ctx.i++
-	}
-	return delimiter
-}
-
-function consumeEscapedHeredocDelimiterIntoBuf(ctx: LexerContext): string {
-	const { command, length } = ctx
-	let delimiter = ''
-	ctx.buf += command[ctx.i]!
-	ctx.i++
-	while (ctx.i < length && /\S/.test(command[ctx.i] as string)) {
-		delimiter += command[ctx.i]
-		ctx.buf += command[ctx.i]!
-		ctx.i++
-	}
-	return delimiter
-}
-
-function consumeBareHeredocDelimiterIntoBuf(ctx: LexerContext): string {
-	const { command, length } = ctx
-	let delimiter = ''
-	while (ctx.i < length && /[A-Za-z0-9_]/.test(command[ctx.i] as string)) {
-		delimiter += command[ctx.i]
-		ctx.buf += command[ctx.i]!
-		ctx.i++
-	}
-	return delimiter
-}
-
 function consumeHeredocDelimiterIntoBuf(ctx: LexerContext): {
 	delimiter: string
 	strip: boolean
 } {
-	const { command, length } = ctx
-	let strip = false
-
-	if (ctx.i < length && command[ctx.i] === '-') {
-		strip = true
-		ctx.buf += '-'
-		ctx.i++
-	}
-
-	while (ctx.i < length && command[ctx.i] === ' ') {
-		ctx.buf += ' '
-		ctx.i++
-	}
-
-	if (ctx.i < length && (command[ctx.i] === "'" || command[ctx.i] === '"')) {
-		return { delimiter: consumeQuotedHeredocDelimiterIntoBuf(ctx), strip }
-	}
-	if (ctx.i < length && command[ctx.i] === '\\') {
-		return { delimiter: consumeEscapedHeredocDelimiterIntoBuf(ctx), strip }
-	}
-	return { delimiter: consumeBareHeredocDelimiterIntoBuf(ctx), strip }
+	const start = ctx.i
+	const { pos: afterStrip, strip } = readHeredocStripFlag(ctx.command, ctx.i)
+	let pos = afterStrip
+	while (pos < ctx.length && ctx.command[pos] === ' ') pos++
+	const { delimiter, pos: afterDelimiter } = readHeredocDelimiterAt(
+		ctx.command,
+		pos,
+	)
+	ctx.buf += ctx.command.slice(start, afterDelimiter)
+	ctx.i = afterDelimiter
+	return { delimiter, strip }
 }
 
 function consumeHeredocBodyIntoBuf(
@@ -736,6 +702,14 @@ function removeMixedQuoting(word: string): string {
 			continue
 		}
 		if (ch === '\\' && !inSingle && i + 1 < word.length) {
+			if (word[i + 1] === '\n') {
+				i += 2
+				continue
+			}
+			if (word[i + 1] === '\r' && word[i + 2] === '\n') {
+				i += 3
+				continue
+			}
 			out += word[i + 1]!
 			i += 2
 			continue
@@ -855,6 +829,17 @@ function stepWordScan(state: WordScanState): void {
 		return
 	}
 
+	if (!state.inSingle && ch === '\\' && state.i + 1 < segment.length) {
+		if (segment[state.i + 1] === '\n') {
+			state.i += 2
+			return
+		}
+		if (segment[state.i + 1] === '\r' && segment[state.i + 2] === '\n') {
+			state.i += 3
+			return
+		}
+	}
+
 	if (state.wordStart === -1) {
 		state.wordStart = state.i
 	}
@@ -917,10 +902,20 @@ export function splitShellWords(segment: string): string[] {
 	return splitShellWordsWithSpans(segment).map((span) => span.word)
 }
 
+const STANDALONE_REDIRECTION_PATTERN =
+	/^(?:\d*|&)?(?:>>?|<<?|<&|>&|<>|>\||<<<)$/
+const ATTACHED_REDIRECTION_PATTERN =
+	/^(?:\d*|&)?(?:>>?|<<?|<&|>&|<>|>\||<<<).+$/
+
 function findCommandWordIndex(words: readonly string[]): number {
 	for (let i = 0; i < words.length; i++) {
 		const word = words[i] || ''
 		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue
+		if (STANDALONE_REDIRECTION_PATTERN.test(word)) {
+			i++
+			continue
+		}
+		if (ATTACHED_REDIRECTION_PATTERN.test(word)) continue
 		return i
 	}
 	return -1
@@ -944,15 +939,11 @@ export function normalizeExecutableName(head: string | null): string | null {
 	return base.toLowerCase().endsWith('.exe') ? base.slice(0, -4) : base
 }
 
-const GIT_OPTIONS_WITH_VALUE = new Set([
-	'-C',
-	'-c',
-	'--git-dir',
-	'--work-tree',
-	'--namespace',
-	'--super-prefix',
-	'--config-env',
-])
+const GIT_OPTIONS_WITH_VALUE = new Set(
+	'-C -c --git-dir --work-tree --namespace --super-prefix --config-env'.split(
+		' ',
+	),
+)
 
 function isWordOption(word: string): boolean {
 	return word.startsWith('-')
@@ -978,81 +969,50 @@ function skipChrtPriority(words: string[], i: number): number {
 	return /^\d+$/.test(maybePriority) && i + 1 < words.length ? i + 1 : i
 }
 
-const TIME_OPTIONS_WITH_VALUE = new Set(['-f', '-o', '--format', '--output'])
-const NICE_OPTIONS_WITH_VALUE = new Set(['-n', '--adjustment'])
-const SUDO_OPTIONS_WITH_VALUE = new Set([
-	'-u',
-	'--user',
-	'-g',
-	'--group',
-	'-h',
-	'--host',
-	'-p',
-	'--prompt',
-	'-C',
-	'--close-from',
-	'-r',
-	'--role',
-	'-t',
-	'--type',
-	'-T',
-	'--command-timeout',
-])
-const STDBUF_OPTIONS_WITH_VALUE = new Set(['-i', '-o', '-e'])
-const SCHED_OPTIONS_WITH_VALUE = new Set([
-	'-p',
-	'--pid',
-	'-c',
-	'--class',
-	'-n',
-	'--classdata',
-])
-
-interface PrefixHandler {
-	match(head: string): boolean
-
-	skip(words: string[], afterHead: number, head: string): number
+const PREFIX_OPTIONS_BY_HEAD: Readonly<Record<string, ReadonlySet<string>>> = {
+	command: new Set(),
+	builtin: new Set(),
+	exec: new Set(['-a']),
+	time: new Set('-f -o --format --output'.split(' ')),
+	nice: new Set(['-n', '--adjustment']),
+	sudo: new Set(
+		'-u --user -g --group -h --host -p --prompt -C --close-from -r --role -t --type -T --command-timeout -D --chdir'.split(
+			' ',
+		),
+	),
+	stdbuf: new Set(['-i', '-o', '-e']),
+	ionice: new Set('-p --pid -c --class -n --classdata'.split(' ')),
+	setsid: new Set('-p --pid -c --class -n --classdata'.split(' ')),
 }
+const TIMEOUT_OPTIONS_WITH_VALUE = new Set(
+	'-k --kill-after -s --signal'.split(' '),
+)
+const CHRT_OPTIONS_WITH_VALUE = PREFIX_OPTIONS_BY_HEAD.ionice!
 
-const PREFIX_HANDLERS: PrefixHandler[] = [
-	{
-		match: (head) => head === 'command' || head === 'builtin',
-		skip: (words, i) => skipPrefixOptions(words, i, () => false),
-	},
-	{
-		match: (head) => head === 'time',
-		skip: (words, i) =>
-			skipPrefixOptions(words, i, (w) => TIME_OPTIONS_WITH_VALUE.has(w)),
-	},
-	{
-		match: (head) => head === 'nice',
-		skip: (words, i) =>
-			skipPrefixOptions(words, i, (w) => NICE_OPTIONS_WITH_VALUE.has(w)),
-	},
-	{
-		match: (head) => head === 'nohup' || head === 'chronic',
-		skip: (words, i) => ((words[i] || '') === '--' ? i + 1 : i),
-	},
-	{
-		match: (head) => head === 'sudo',
-		skip: (words, i) =>
-			skipPrefixOptions(words, i, (w) => SUDO_OPTIONS_WITH_VALUE.has(w)),
-	},
-	{
-		match: (head) => head === 'stdbuf',
-		skip: (words, i) =>
-			skipPrefixOptions(words, i, (w) => STDBUF_OPTIONS_WITH_VALUE.has(w)),
-	},
-	{
-		match: (head) => head === 'chrt' || head === 'ionice' || head === 'setsid',
-		skip: (words, i, head) => {
-			const afterOptions = skipPrefixOptions(words, i, (w) =>
-				SCHED_OPTIONS_WITH_VALUE.has(w),
-			)
-			return head === 'chrt' ? skipChrtPriority(words, afterOptions) : afterOptions
-		},
-	},
-]
+function skipExecutionPrefix(
+	words: string[],
+	afterHead: number,
+	head: string,
+): number | null {
+	if (head === 'nohup' || head === 'chronic') {
+		return (words[afterHead] || '') === '--' ? afterHead + 1 : afterHead
+	}
+	if (head === 'timeout') {
+		const afterOptions = skipPrefixOptions(words, afterHead, (w) =>
+			TIMEOUT_OPTIONS_WITH_VALUE.has(w),
+		)
+		return afterOptions + 1 < words.length ? afterOptions + 1 : afterOptions
+	}
+	if (head === 'chrt') {
+		const afterOptions = skipPrefixOptions(words, afterHead, (w) =>
+			CHRT_OPTIONS_WITH_VALUE.has(w),
+		)
+		return skipChrtPriority(words, afterOptions)
+	}
+	const opts = PREFIX_OPTIONS_BY_HEAD[head]
+	if (!opts) return null
+	return skipPrefixOptions(words, afterHead, (w) => opts.has(w))
+}
 
 function stripExecutionPrefixes(
 	words: string[],
@@ -1065,11 +1025,11 @@ function stripExecutionPrefixes(
 		const head = normalizeExecutableName(words[i] || null)
 		if (!head) break
 
-		const handler = PREFIX_HANDLERS.find((candidate) => candidate.match(head))
-		if (!handler) break
+		const next = skipExecutionPrefix(words, i + 1, head)
+		if (next === null) break
 
 		skippedPrefix = true
-		i = handler.skip(words, i + 1, head)
+		i = next
 	}
 
 	return { headIndex: i, skippedPrefix }
@@ -1166,16 +1126,9 @@ export function extractCommandSubstitutions(segment: string): string[] {
 	return snippets
 }
 
-const SHELL_INTERPRETER_HEADS = new Set([
-	'sh',
-	'bash',
-	'zsh',
-	'dash',
-	'ksh',
-	'fish',
-	'pwsh',
-	'powershell',
-])
+const SHELL_INTERPRETER_HEADS = new Set(
+	'sh bash zsh dash ksh fish pwsh powershell'.split(' '),
+)
 
 function extractShellDashCCommand(args: string[]): string | null {
 	for (let i = 0; i < args.length - 1; i++) {
@@ -1192,27 +1145,34 @@ function extractShellDashCCommand(args: string[]): string | null {
 	return null
 }
 
-const ENV_OPTIONS_WITH_VALUE = new Set([
-	'-u',
-	'--unset',
-	'-C',
-	'--chdir',
-	'-a',
-	'--argv0',
-	'-S',
-	'--split-string',
-])
+const ENV_OPTIONS_WITH_VALUE = new Set(
+	'-u --unset -C --chdir -a --argv0 -S --split-string'.split(' '),
+)
 
-function skipEnvOptionsAndAssignments(args: string[]): number {
+function extractEnvWrappedCommand(
+	segment: string,
+	spans: readonly WordSpan[],
+	args: readonly string[],
+	cmdIndex: number,
+): string | null {
 	let i = 0
 	while (i < args.length) {
 		const arg = args[i] || ''
-		if (arg === '--') return i + 1
+		if (arg === '--') {
+			return sliceSegmentFromWord(segment, spans, cmdIndex + 1 + i + 1)
+		}
+		if (arg === '-S' || arg === '--split-string') {
+			const val = args[i + 1]
+			return val ? [val, ...args.slice(i + 2)].join(' ').trim() || null : null
+		}
+		if (arg.startsWith('--split-string=')) {
+			const val = arg.slice(15)
+			return val ? [val, ...args.slice(i + 1)].join(' ').trim() || null : null
+		}
 		if (
 			arg.startsWith('--chdir=') ||
 			arg.startsWith('--unset=') ||
-			arg.startsWith('--argv0=') ||
-			arg.startsWith('--split-string=')
+			arg.startsWith('--argv0=')
 		) {
 			i++
 			continue
@@ -1221,44 +1181,26 @@ function skipEnvOptionsAndAssignments(args: string[]): number {
 			i += 2
 			continue
 		}
-		if (arg.startsWith('-')) {
+		if (arg.startsWith('-') || /^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
 			i++
 			continue
 		}
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) {
-			i++
-			continue
-		}
-		return i
+		return sliceSegmentFromWord(segment, spans, cmdIndex + 1 + i)
 	}
-	return i
+	return null
 }
 
-const XARGS_OPTIONS_WITH_VALUE = new Set([
-	'-I',
-	'--replace',
-	'-n',
-	'-L',
-	'-P',
-	'-s',
-	'-d',
-	'-E',
-	'-e',
-])
+const XARGS_OPTIONS_WITH_VALUE = new Set(
+	'-I --replace -n --max-args -L --max-lines -P --max-procs -s --max-chars -d --delimiter -E -e --eof -a --arg-file'.split(
+		' ',
+	),
+)
 
-const EXECUTION_PREFIX_HEADS = new Set([
-	'command',
-	'builtin',
-	'time',
-	'nice',
-	'nohup',
-	'chronic',
-	'sudo',
-	'stdbuf',
-	'chrt',
-	'ionice',
-	'setsid',
-])
+const EXECUTION_PREFIX_HEADS = new Set(
+	'command builtin exec timeout time nice nohup chronic sudo stdbuf chrt ionice setsid'.split(
+		' ',
+	),
+)
 
 function sliceSegmentFromWord(
 	segment: string,
@@ -1299,8 +1241,7 @@ export function extractWrappedShellCommand(segment: string): string | null {
 	}
 
 	if (normalizedHead === 'env') {
-		const nextArgIndex = skipEnvOptionsAndAssignments(args)
-		return sliceSegmentFromWord(segment, spans, cmdIndex + 1 + nextArgIndex)
+		return extractEnvWrappedCommand(segment, spans, args, cmdIndex)
 	}
 
 	if (normalizedHead === 'xargs') {

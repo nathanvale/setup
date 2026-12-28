@@ -49,3 +49,36 @@ export async function isGitRepo(cwd: string): Promise<boolean> {
 	const { exitCode } = await runGit(['rev-parse', '--git-dir'], { cwd })
 	return exitCode === 0
 }
+
+const GIT_LOCATION_OVERRIDES: readonly string[] = [
+	'GIT_DIR',
+	'GIT_WORK_TREE',
+	'GIT_INDEX_FILE',
+	'GIT_OBJECT_DIRECTORY',
+	'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+	'GIT_COMMON_DIR',
+	'GIT_CEILING_DIRECTORIES',
+	'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+	'GIT_PREFIX',
+	'GIT_NAMESPACE',
+]
+
+const GIT_CHILD_HARDENING: Readonly<Record<string, string>> = {
+	GIT_OPTIONAL_LOCKS: '0',
+	GIT_TERMINAL_PROMPT: '0',
+	GIT_NO_LAZY_FETCH: '1',
+	GIT_NO_REPLACE_OBJECTS: '1',
+}
+
+export function gitChildEnvironment(
+	env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> {
+	return {
+		...Object.fromEntries(
+			Object.entries(env).filter(
+				([name]) => !GIT_LOCATION_OVERRIDES.includes(name),
+			),
+		),
+		...GIT_CHILD_HARDENING,
+	}
+}

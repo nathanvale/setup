@@ -1,4 +1,4 @@
-import { afterEach, describe, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { join, sep } from "node:path";
 import {
@@ -51,8 +51,6 @@ describe("delete-safety cd and pushd target resolution", () => {
     const commands = [
       `cd ${sandbox.workspaceCwd} && rm -rf build`,
       `pushd ${sandbox.workspaceCwd} && rm -rf build`,
-      'cd "$HOME" && rm -rf build',
-      "cd ~ && rm -rf build",
     ];
     for (const command of commands) {
       expectAllowed(
@@ -61,6 +59,22 @@ describe("delete-safety cd and pushd target resolution", () => {
           payload: claudePrePayload(command, sandbox.workspaceCwd),
         }),
       );
+    }
+  });
+
+  test("refuses a relative delete after cd to the home folder, since it targets a folder directly inside home", () => {
+    const sandbox = createSandbox(tempDirs);
+    for (const command of [
+      'cd "$HOME" && rm -rf build',
+      "cd ~ && rm -rf build",
+    ]) {
+      const result = runDeleteSafety({
+        sandbox,
+        payload: claudePrePayload(command, sandbox.workspaceCwd),
+      });
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr).toContain("directly inside the home folder");
+      expect(result.stderr).toContain("Repair:");
     }
   });
 });

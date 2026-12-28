@@ -83,16 +83,13 @@ describe("mise check, config binding, and dangling links", () => {
       mkdirSync(binDir, { recursive: true });
       mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
       mkdirSync(join(home, "code", "agent-home"), { recursive: true });
-      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      mkdirSync(join(home, "code", "my-wiki"), { recursive: true });
       writeFileSync(
         join(home, "code", "setup", "pointer", "global.md"),
         "# ok\n",
       );
       writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
-      writeFileSync(
-        join(home, "code", "wiki-personal", "startup.md"),
-        "# ok\n",
-      );
+      writeFileSync(join(home, "code", "my-wiki", "startup.md"), "# ok\n");
 
       const miseStub = `#!/bin/sh
 installs_root="\${MISE_INSTALLS_DIR:-\${HOME}/.local/share/mise/installs}"
@@ -191,16 +188,13 @@ exit 0
       mkdirSync(binDir, { recursive: true });
       mkdirSync(join(home, "code", "setup", "pointer"), { recursive: true });
       mkdirSync(join(home, "code", "agent-home"), { recursive: true });
-      mkdirSync(join(home, "code", "wiki-personal"), { recursive: true });
+      mkdirSync(join(home, "code", "my-wiki"), { recursive: true });
       writeFileSync(
         join(home, "code", "setup", "pointer", "global.md"),
         "# ok\n",
       );
       writeFileSync(join(home, "code", "agent-home", "startup.md"), "# ok\n");
-      writeFileSync(
-        join(home, "code", "wiki-personal", "startup.md"),
-        "# ok\n",
-      );
+      writeFileSync(join(home, "code", "my-wiki", "startup.md"), "# ok\n");
       mkdirSync(otherProject, { recursive: true });
       writeFileSync(
         join(otherProject, "mise.toml"),

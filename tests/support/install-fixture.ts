@@ -248,7 +248,7 @@ if [ "\${1:-}" = "repo" ] && [ "\${2:-}" = "clone" ] && [ -n "\${4:-}" ]; then
     printf '#!/bin/sh\\n' > "$4/$STUB_GH_CLONE_FILE"
   fi
   if [ -n "\${STUB_GH_SEED_STARTUP:-}" ]; then
-    printf '# cloned wiki-personal\\n' > "$4/startup.md"
+    printf '# cloned my-wiki\\n' > "$4/startup.md"
   fi
 fi
 exit 0
@@ -368,16 +368,16 @@ export function seedResultsOf(parsed: unknown): readonly unknown[] {
 export function seedPointerTargets(home: string): void {
   const setupPointer = join(home, "code", "setup", "pointer");
   const agentHome = join(home, "code", "agent-home");
-  const wikiPersonal = join(home, "code", "wiki-personal");
+  const myWiki = join(home, "code", "my-wiki");
   mkdirSync(setupPointer, { recursive: true });
   mkdirSync(agentHome, { recursive: true });
-  mkdirSync(wikiPersonal, { recursive: true });
+  mkdirSync(myWiki, { recursive: true });
   writeFileSync(
     join(setupPointer, "global.md"),
     "# Personal Agent Instructions\n",
   );
   writeFileSync(join(agentHome, "startup.md"), "# agent-home startup\n");
-  writeFileSync(join(wikiPersonal, "startup.md"), "# wiki-personal startup\n");
+  writeFileSync(join(myWiki, "startup.md"), "# my-wiki startup\n");
 }
 
 export function seedAppRepoCommands(home: string): void {

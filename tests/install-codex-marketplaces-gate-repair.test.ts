@@ -5,6 +5,7 @@ import {
   buildPersonalPluginListPayload,
   makeMarketplaceFixtureEnv,
   recordedCodexMarketplacePayload,
+  stalledStepTimeoutMilliseconds,
 } from "./support/codex-marketplace-fixture.ts";
 import {
   readStubCalls,
@@ -203,7 +204,7 @@ describe("Codex plugin list failure repairs in install", () => {
       const { home, stateHome, pluginsDir } = setupDotfilesPluginsDir(root);
       const { logFile, env } = makeMarketplaceFixtureEnv(root, {
         listPayload: listWithPersonalSource(pluginsDir),
-        sleepPluginListSeconds: 2,
+        sleepPluginListSeconds: 60,
         sleepPluginListStderr: "plugin list stalled on lock",
       });
 
@@ -211,7 +212,7 @@ describe("Codex plugin list failure repairs in install", () => {
         home,
         stateHome,
         env,
-        timeoutMilliseconds: 200,
+        timeoutMilliseconds: stalledStepTimeoutMilliseconds,
       });
       expect({ exitCode: timedOut.exitCode, stderr: timedOut.stderr }).toEqual({
         exitCode: 0,

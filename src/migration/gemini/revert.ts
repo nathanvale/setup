@@ -1,7 +1,8 @@
-import { readFileSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import type { StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import {
+  instructionBlockRepair,
   readInstructionBlock,
   withInstructionBlock,
 } from "../../shared/instruction-block.ts";
@@ -13,6 +14,7 @@ import {
   parseJsonPointer,
   setAtPointer,
 } from "../../shared/owned-key-doc.ts";
+import { readPointerFileText } from "../../shared/pointer-block.ts";
 import { findLinkedPathInHome } from "../../shared/pointers.ts";
 import { isUnchangedRow } from "../cutover/plan-shared.ts";
 import {
@@ -48,10 +50,16 @@ type GeminiCutoverRevertOptions = {
 const conflictRepair =
   "Repair: make the file a readable regular file again (its content before apply is kept in the ledger folder as before-<row>), then run setup migration revert gemini-cutover again.";
 
-function readTextOrNull(path: string): string | null {
-  return statEntryState(path).kind === "file"
-    ? readFileSync(path, "utf8")
-    : null;
+function readStrictText(path: string): string {
+  const read = readPointerFileText(path);
+  if (read.kind !== "text") {
+    throw new Error(
+      read.kind === "not-utf8"
+        ? `${path} is not UTF-8 text.`
+        : `${path} is missing or not a regular file.`,
+    );
+  }
+  return read.text;
 }
 
 function parseJsonObject(text: string | null): object | null {
@@ -65,13 +73,14 @@ function parseJsonObject(text: string | null): object | null {
 }
 
 function currentContentProblem(row: LedgerRow): string | null {
-  const current = readTextOrNull(row.destination);
-  if (current === null) return null;
+  const read = readPointerFileText(row.destination);
+  if (read.kind === "absent") return null;
+  if (read.kind === "not-utf8") return "the file is not UTF-8 text";
   if (row.action === "instruction-block") {
-    const reading = readInstructionBlock(current);
+    const reading = readInstructionBlock(read.text);
     return reading.kind === "malformed" ? reading.reason : null;
   }
-  return parseJsonObject(current) === null
+  return parseJsonObject(read.text) === null
     ? "the file is not a JSON object"
     : null;
 }
@@ -140,22 +149,146 @@ function hasRowRecords(
   );
 }
 
+function readStrictRecordText(
+  path: string,
+  destination: string,
+):
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly failure: RevertValidationFailure } {
+  const read = readPointerFileText(path);
+  if (read.kind === "text") return { ok: true, text: read.text };
+  const reason =
+    read.kind === "not-utf8"
+      ? `${path} is not UTF-8 text`
+      : `${path} is missing or not a regular file`;
+  return {
+    ok: false,
+    failure: revertValidationFail(
+      "DOMAIN_MIGRATION_LEDGER_INVALID",
+      `Refused: cannot revert gemini-cutover at ${destination}: ${reason}. Repair: restore ${path} from a backup, or reconcile ${destination} by hand.`,
+      path,
+    ),
+  };
+}
+
+function parseRecordedOwnedPointers(
+  text: string,
+  recordPath: string,
+):
+  | { readonly ok: true; readonly pointers: readonly string[] }
+  | { readonly ok: false; readonly reason: string } {
+  const recorded = parseJsonObject(text);
+  if (recorded === null) {
+    return {
+      ok: false,
+      reason: `owned-keys record ${recordPath} is not a JSON object`,
+    };
+  }
+  const pointers = Object.keys(recorded);
+  const invalidPointer = pointers.find(
+    (pointer) => parseJsonPointer(pointer) === null,
+  );
+  if (invalidPointer !== undefined) {
+    return {
+      ok: false,
+      reason: `owned-keys record ${recordPath} has invalid JSON pointer ${JSON.stringify(invalidPointer)}`,
+    };
+  }
+  return { ok: true, pointers };
+}
+
+function validatePriorCopy(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): RevertValidationFailure | null {
+  if (row.before.kind !== "file") return null;
+  const path = beforeCopyPath(handle, index);
+  const read = readStrictRecordText(path, row.destination);
+  if (!read.ok) return read.failure;
+  if (row.action === "owned-keys") {
+    if (parseJsonObject(read.text) === null) {
+      return revertValidationFail(
+        "DOMAIN_MIGRATION_LEDGER_INVALID",
+        `Refused: cannot revert gemini-cutover at ${row.destination}: prior copy ${path} is not a JSON object. Repair: restore ${path} from a backup, or reconcile ${row.destination} by hand.`,
+        path,
+      );
+    }
+    return null;
+  }
+  const reading = readInstructionBlock(read.text);
+  if (reading.kind === "malformed") {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_LEDGER_INVALID",
+      `Refused: cannot revert gemini-cutover at ${row.destination}: prior copy ${path}: ${reading.reason} Repair: restore ${path} from a backup, or ${instructionBlockRepair}.`,
+      path,
+    );
+  }
+  return null;
+}
+
+function validateOwnedKeysRecord(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): RevertValidationFailure | null {
+  if (row.action !== "owned-keys") return null;
+  const path = ownedKeysRecordPath(handle, index);
+  const read = readStrictRecordText(path, row.destination);
+  if (!read.ok) return read.failure;
+  const parsed = parseRecordedOwnedPointers(read.text, path);
+  if (!parsed.ok) {
+    return revertValidationFail(
+      "DOMAIN_MIGRATION_LEDGER_INVALID",
+      `Refused: cannot revert gemini-cutover at ${row.destination}: ${parsed.reason}. Repair: restore ${path} from a backup, or reconcile ${row.destination} by hand.`,
+      path,
+    );
+  }
+  return null;
+}
+
+function missingRecordPath(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): RevertValidationFailure | null {
+  const missing = rowRecordPaths(handle, index, row).find(
+    (path) => inspectRegularFileStatus(path) !== "regular",
+  );
+  if (missing === undefined) return null;
+  return revertValidationFail(
+    "DOMAIN_MIGRATION_LEDGER_INVALID",
+    `The gemini-cutover ledger is missing ${missing} for ${row.destination}. Repair: restore ${missing} from a backup, or reconcile ${row.destination} by hand.`,
+    missing,
+  );
+}
+
+function validateSingleRowRecords(
+  handle: LedgerHandle,
+  index: number,
+  row: LedgerRow,
+): RevertValidationFailure | null {
+  if (isUnchangedRow(row)) return null;
+  const requiresRecords = row.state === "done" || row.state === "reverting";
+  const restoresStarted =
+    row.state === "started" && hasRowRecords(handle, index, row);
+  if (!requiresRecords && !restoresStarted) return null;
+  if (requiresRecords) {
+    const missingFailure = missingRecordPath(handle, index, row);
+    if (missingFailure !== null) return missingFailure;
+  }
+  return (
+    validatePriorCopy(handle, index, row) ??
+    validateOwnedKeysRecord(handle, index, row)
+  );
+}
+
 function validateRowRecords(
   validated: ValidatedCutoverRevert,
 ): RevertValidationFailure | null {
   for (const [index, row] of validated.rows.entries()) {
-    if (isUnchangedRow(row)) continue;
-    if (row.state !== "done" && row.state !== "reverting") continue;
-    const missing = rowRecordPaths(validated.handle, index, row).find(
-      (path) => inspectRegularFileStatus(path) !== "regular",
-    );
-    if (missing !== undefined) {
-      return revertValidationFail(
-        "DOMAIN_MIGRATION_LEDGER_INVALID",
-        `The gemini-cutover ledger is missing ${missing} for ${row.destination}. Repair: restore ${missing} from a backup, or reconcile ${row.destination} by hand.`,
-        missing,
-      );
-    }
+    const failure = validateSingleRowRecords(validated.handle, index, row);
+    if (failure !== null) return failure;
   }
   return null;
 }
@@ -193,9 +326,10 @@ function revertedBlockText(current: string, prior: string | null): string {
   const stripped = stripInstructionBlock(current);
   if (!stripped.ok) throw new Error(stripped.reason);
   if (prior === null) return stripped.text;
+  const priorReading = readInstructionBlock(prior);
+  if (priorReading.kind === "malformed") throw new Error(priorReading.reason);
   const priorStripped = stripInstructionBlock(prior);
   if (priorStripped.ok && priorStripped.text === stripped.text) return prior;
-  const priorReading = readInstructionBlock(prior);
   if (priorReading.kind !== "present") return stripped.text;
   const restored = withInstructionBlock(stripped.text, priorReading.block);
   if (!restored.ok) throw new Error(restored.reason);
@@ -212,6 +346,24 @@ function deleteAtPointer(doc: object, tokens: readonly string[]): void {
   Reflect.deleteProperty(value, leaf);
 }
 
+function restoreOwnedPointer(
+  doc: object,
+  priorDoc: object | null,
+  pointer: string,
+): void {
+  const tokens = parseJsonPointer(pointer);
+  if (tokens === null) {
+    throw new Error(`Invalid JSON pointer ${JSON.stringify(pointer)}.`);
+  }
+  const priorValue =
+    priorDoc === null ? { found: false } : getAtPointer(priorDoc, tokens);
+  if (priorValue.found && "value" in priorValue) {
+    setAtPointer(doc, tokens, priorValue.value);
+    return;
+  }
+  deleteAtPointer(doc, tokens);
+}
+
 function revertedOwnedKeysText(
   current: string,
   prior: string | null,
@@ -219,17 +371,12 @@ function revertedOwnedKeysText(
 ): string {
   const doc = parseJsonObject(current);
   if (doc === null) throw new Error("The file is not a JSON object.");
-  const priorDoc = parseJsonObject(prior);
+  const priorDoc = prior === null ? null : parseJsonObject(prior);
+  if (prior !== null && priorDoc === null) {
+    throw new Error("The prior copy is not a JSON object.");
+  }
   for (const pointer of ownedPointers) {
-    const tokens = parseJsonPointer(pointer);
-    if (tokens === null) continue;
-    const priorValue =
-      priorDoc === null ? { found: false } : getAtPointer(priorDoc, tokens);
-    if (priorValue.found && "value" in priorValue) {
-      setAtPointer(doc, tokens, priorValue.value);
-    } else {
-      deleteAtPointer(doc, tokens);
-    }
+    restoreOwnedPointer(doc, priorDoc, pointer);
   }
   if (prior !== null && priorDoc !== null && deepJsonEqual(doc, priorDoc)) {
     return prior;
@@ -243,26 +390,25 @@ function recordedOwnedPointers(
   handle: LedgerHandle,
   index: number,
 ): readonly string[] {
-  const recorded = parseJsonObject(
-    readFileSync(ownedKeysRecordPath(handle, index), "utf8"),
-  );
-  if (recorded === null) {
-    throw new Error(
-      `The owned-keys record ${ownedKeysRecordPath(handle, index)} is not a JSON object.`,
-    );
-  }
-  return Object.keys(recorded);
+  const path = ownedKeysRecordPath(handle, index);
+  const parsed = parseRecordedOwnedPointers(readStrictText(path), path);
+  if (!parsed.ok) throw new Error(`${parsed.reason}.`);
+  return parsed.pointers;
 }
 
 function revertRow(row: LedgerRow, index: number, handle: LedgerHandle): void {
   const tempPath = `${row.destination}.setup-tmp`;
   if (statEntryState(tempPath).kind === "file") unlinkSync(tempPath);
   if (row.state === "started" && !hasRowRecords(handle, index, row)) return;
-  const current = readTextOrNull(row.destination);
-  if (current === null) return;
+  const currentRead = readPointerFileText(row.destination);
+  if (currentRead.kind === "absent") return;
+  if (currentRead.kind === "not-utf8") {
+    throw new Error(`${row.destination} is not UTF-8 text.`);
+  }
+  const current = currentRead.text;
   const prior =
     row.before.kind === "file"
-      ? readFileSync(beforeCopyPath(handle, index), "utf8")
+      ? readStrictText(beforeCopyPath(handle, index))
       : null;
   const next =
     row.action === "instruction-block"

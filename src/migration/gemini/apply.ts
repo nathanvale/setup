@@ -5,13 +5,13 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
-  readFileSync,
   renameSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import type { commonCauses, StateCapability } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
 import { writeAllBytes, writeFileDurable0600 } from "../../shared/ledger-io.ts";
+import { readPointerFileText } from "../../shared/pointer-block.ts";
 import {
   executeCutoverRowsApply,
   formatCutoverApplyFailedResult,
@@ -19,7 +19,11 @@ import {
   runAtomicRowWrite,
 } from "../cutover/plan-shared.ts";
 import { createLedgerDir } from "../ledger/store.ts";
-import type { LedgerHandle, LedgerRow } from "../ledger/types.ts";
+import {
+  type LedgerHandle,
+  type LedgerRow,
+  statEntryState,
+} from "../ledger/types.ts";
 import type { BeforeTransactionHook } from "../split/apply.ts";
 import {
   migrationNothingChanged,
@@ -86,17 +90,44 @@ export function writeTextFile(
   renameSync(tempPath, destination);
 }
 
+type LiveDestinationRead =
+  | { readonly ok: true; readonly text: string | null }
+  | { readonly ok: false; readonly reason: string };
+
+function readLiveDestination(destination: string): LiveDestinationRead {
+  const entry = statEntryState(destination);
+  if (entry.kind === "missing") return { ok: true, text: null };
+  if (entry.kind !== "file") {
+    return {
+      ok: false,
+      reason: `${destination} is now a ${entry.kind}, not a regular file`,
+    };
+  }
+  const read = readPointerFileText(destination);
+  if (read.kind === "absent") {
+    return {
+      ok: false,
+      reason: `${destination} is no longer a regular file`,
+    };
+  }
+  if (read.kind === "not-utf8") {
+    return {
+      ok: false,
+      reason: `${destination} is no longer UTF-8 text`,
+    };
+  }
+  return { ok: true, text: read.text };
+}
+
 function keepRowRecords(
   handle: LedgerHandle,
   rowIndex: number,
   row: LedgerRow,
+  liveText: string | null,
   ownedKeys: Readonly<Record<string, unknown>>,
 ): void {
-  if (row.before.kind === "file") {
-    writeFileDurable0600(
-      beforeCopyPath(handle, rowIndex),
-      readFileSync(row.destination, "utf8"),
-    );
+  if (row.before.kind === "file" && liveText !== null) {
+    writeFileDurable0600(beforeCopyPath(handle, rowIndex), liveText);
   }
   if (row.action === "owned-keys") {
     writeFileDurable0600(
@@ -111,20 +142,41 @@ function writeRow(
   plan: PlannedGeminiCutover,
   row: LedgerRow,
 ): RowApplyOutcome {
-  const content = plan.contentByDestination.get(row.destination);
+  const planned = plan.plannedByDestination.get(row.destination);
   const rowIndex = plan.rows.findIndex(
     (item) => item.destination === row.destination,
   );
-  if (content === undefined || rowIndex < 0) {
+  if (planned === undefined || rowIndex < 0) {
     return {
       ok: false,
       errorCode: "EINVAL",
       errorMessage: `Missing planned content for ${row.destination}`,
     };
   }
+  const live = readLiveDestination(row.destination);
+  if (!live.ok) {
+    return {
+      ok: false,
+      errorCode: "EAGAIN",
+      errorMessage: `${live.reason} since planning.`,
+    };
+  }
+  if (live.text !== planned.beforeText) {
+    const change =
+      planned.beforeText === null
+        ? "appeared"
+        : live.text === null
+          ? "disappeared"
+          : "changed";
+    return {
+      ok: false,
+      errorCode: "EAGAIN",
+      errorMessage: `${row.destination} ${change} after planning.`,
+    };
+  }
   return runAtomicRowWrite(row, () => {
-    keepRowRecords(handle, rowIndex, row, plan.ownedKeySpec.keys);
-    writeTextFile(row.destination, content, row.after.mode ?? 0o600);
+    keepRowRecords(handle, rowIndex, row, live.text, plan.ownedKeySpec.keys);
+    writeTextFile(row.destination, planned.content, row.after.mode ?? 0o600);
   });
 }
 

@@ -15,6 +15,7 @@ import type {
   PointerInstallResult,
 } from "../install/rules.ts";
 import { expandHomePath } from "../install/rules.ts";
+import { readInstructionBlock } from "./instruction-block.ts";
 import {
   isInstructionBlockInPlace,
   pointerContentFor,
@@ -260,6 +261,16 @@ function recordTextReferenceHits(
   }
 }
 
+function textToScanForDotfiles(
+  rawText: string,
+  placement: PointerEntry["placement"],
+  depth: number,
+): string {
+  if (placement !== "block" || depth > 0) return rawText;
+  const reading = readInstructionBlock(rawText);
+  return reading.kind === "present" ? reading.block : "";
+}
+
 function collectDotfilesTargetsFromPath(
   filePath: string,
   home: string,
@@ -267,6 +278,7 @@ function collectDotfilesTargetsFromPath(
   visited: Set<string>,
   hits: Set<string>,
   depth: number,
+  placement: PointerEntry["placement"],
 ): void {
   if (depth > maxPointerFollowDepth) return;
   const normalizedPath = resolve(filePath);
@@ -280,7 +292,11 @@ function collectDotfilesTargetsFromPath(
     return;
   }
 
-  const text = readFileSync(targetToRead, "utf8");
+  const text = textToScanForDotfiles(
+    readFileSync(targetToRead, "utf8"),
+    placement,
+    depth,
+  );
   recordTextReferenceHits(text, home, roots, hits);
 
   for (const match of text.matchAll(atImportPattern)) {
@@ -294,6 +310,7 @@ function collectDotfilesTargetsFromPath(
       visited,
       hits,
       depth + 1,
+      placement,
     );
   }
 }
@@ -301,11 +318,20 @@ function collectDotfilesTargetsFromPath(
 function findDotfilesPointerTargets(
   destination: string,
   home: string,
+  placement: PointerEntry["placement"],
 ): readonly string[] {
   const roots = computeDotfilesRoots(home);
   const visited = new Set<string>();
   const hits = new Set<string>();
-  collectDotfilesTargetsFromPath(destination, home, roots, visited, hits, 0);
+  collectDotfilesTargetsFromPath(
+    destination,
+    home,
+    roots,
+    visited,
+    hits,
+    0,
+    placement,
+  );
   return [...hits].sort();
 }
 
@@ -349,7 +375,11 @@ export function inspectPointerEntries(
     const source = join(repoRoot, entry.source);
     const status = inspectPointerStatus(entry, destination, source, home);
     if (options?.checkTargets === true) {
-      const dotfilesTargets = findDotfilesPointerTargets(destination, home);
+      const dotfilesTargets = findDotfilesPointerTargets(
+        destination,
+        home,
+        entry.placement,
+      );
       if (dotfilesTargets.length > 0) {
         return {
           harness: entry.harness,

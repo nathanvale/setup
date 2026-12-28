@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type CliRun,
   runSetupCli,
   seedAppRepoCommands,
   seedPointerTargets,
@@ -106,6 +107,74 @@ describe("setup install writes agy's instruction block in ~/.gemini/GEMINI.md", 
       });
       expect(refused.stdout).toContain("UTF-8");
       expect(refused.stdout).toContain("Repair:");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function pointerFor(ran: CliRun, harness: string): unknown {
+    const result: unknown = Reflect.get(Object(ran.parsed), "result");
+    const data: unknown = Reflect.get(Object(result), "data");
+    const pointers: unknown = Reflect.get(Object(data), "pointers");
+    return Array.isArray(pointers)
+      ? pointers.find(
+          (item) => Reflect.get(Object(item), "harness") === harness,
+        )
+      : undefined;
+  }
+
+  test("setup check ignores ~/code/dotfiles references outside setup's block in GEMINI.md, still flags them inside the block, and keeps whole-file pointers scanning the whole file", () => {
+    const root = testFolder("pointers-gemini-check-scope-");
+    try {
+      const { home, stateHome, env } = makeFixtureEnv(root);
+      seedPointerTargets(home);
+      seedAppRepoCommands(home);
+      const gemini = expectedPointers.find((item) => item.harness === "gemini");
+      if (gemini === undefined) throw new Error("gemini pointer missing");
+
+      const geminiPath = join(home, ".gemini", "GEMINI.md");
+      mkdirSync(join(home, ".gemini"), { recursive: true });
+      writeFileSync(
+        geminiPath,
+        `${expectedPointerText(gemini)}\nUser notes referencing ~/code/dotfiles/notes.md\n@~/code/dotfiles/imported.md\n`,
+      );
+      const claudePath = join(home, ".claude", "CLAUDE.md");
+      mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(claudePath, "Read ~/code/dotfiles/old-claude.md\n");
+
+      const outsideBlock = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(pointerFor(outsideBlock, "gemini")).toEqual({
+        harness: "gemini",
+        destination: "~/.gemini/GEMINI.md",
+        source: "pointer/gemini/GEMINI.md",
+        status: "in-place",
+      });
+      expect(pointerFor(outsideBlock, "claude")).toMatchObject({
+        harness: "claude",
+        status: "different",
+        dotfilesTargets: ["~/code/dotfiles/old-claude.md"],
+      });
+
+      writeFileSync(
+        geminiPath,
+        `${blockStart}\nRead ~/code/dotfiles/notes.md\n${blockEnd}\nUser text.\n`,
+      );
+      const insideBlock = runWithoutMutation(
+        ["check", "--profile", "desktop", "--json"],
+        home,
+        stateHome,
+        env,
+      );
+      expect(pointerFor(insideBlock, "gemini")).toMatchObject({
+        harness: "gemini",
+        status: "different",
+        dotfilesTargets: ["~/code/dotfiles/notes.md"],
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

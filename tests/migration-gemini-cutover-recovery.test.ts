@@ -2,9 +2,12 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   cpSync,
+  existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -84,6 +87,48 @@ async function readStream(
     seen += decoder.decode(chunk.value, { stream: true });
   }
   return seen;
+}
+
+async function runApplyPausedAt(
+  mode: string,
+  fixture: ReturnType<typeof makeFixture>,
+  whilePaused: (ledgerDir: string) => void,
+): Promise<{ readonly output: string; readonly ledgerDir: string }> {
+  const migrationDir = join(fixture.stateHome, "setup", "migration");
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "run",
+      migrationApplyPauseWorkerPath,
+      mode,
+      "gemini-cutover",
+    ],
+    {
+      env: {
+        ...process.env,
+        BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0",
+        ...fixture.env,
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const reader = child.stdout.getReader();
+  try {
+    expect(await readStream(reader, "READY\n")).toContain("READY\n");
+    const ledgerName = readdirSync(migrationDir).find((name) =>
+      name.startsWith("gemini-cutover-"),
+    );
+    const ledgerDir = join(migrationDir, ledgerName ?? "missing");
+    whilePaused(ledgerDir);
+    await child.stdin.end();
+    const output = await readStream(reader, null);
+    await child.exited;
+    return { output, ledgerDir };
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+  }
 }
 
 describe("gemini-cutover recovery", () => {
@@ -239,6 +284,145 @@ describe("gemini-cutover recovery", () => {
         compareFingerprints(beforeHome, captureFingerprint(fixture.home))
           .differences,
       ).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("apply refuses a hooks.json edited after planning without overwriting it or writing its row records, and revert keeps the later edit", async () => {
+    const root = testFolder("gemini-cutover-later-hooks-edit-");
+    try {
+      const fixture = makeFixture(root);
+      writeFixtureFile(fixture.geminiPath, context7Text);
+      writeFixtureFile(fixture.hooksPath, herdrHooksText);
+      const laterHooksText = `${JSON.stringify({ herdr: { SessionStart: [{ type: "command", command: "bash later-herdr.sh" }] } }, null, 2)}\n`;
+
+      const { output, ledgerDir } = await runApplyPausedAt(
+        "owned-keys",
+        fixture,
+        () => {
+          writeFileSync(fixture.hooksPath, laterHooksText);
+        },
+      );
+      expect(output).toContain("DOMAIN_MIGRATION_APPLY_FAILED");
+      expect(output).toContain("changed");
+      expect(output).toContain(
+        "Repair: run setup migration revert gemini-cutover",
+      );
+      expect(readFileSync(fixture.hooksPath, "utf8")).toBe(laterHooksText);
+      expect(existsSync(join(ledgerDir, "before-1"))).toBe(false);
+      expect(existsSync(join(ledgerDir, "owned-keys-1.json"))).toBe(false);
+
+      expectOk(
+        runSetupCli(
+          ["migration", "revert", "gemini-cutover", "--json"],
+          fixture.env,
+        ),
+      );
+      expect(readFileSync(fixture.geminiPath, "utf8")).toBe(context7Text);
+      expect(readFileSync(fixture.hooksPath, "utf8")).toBe(laterHooksText);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  const liveChangeCases = [
+    {
+      name: "a file that appeared after planning",
+      seedHooks: false,
+      mutate: (hooksPath: string) => {
+        writeFixtureFile(hooksPath, herdrHooksText);
+      },
+      verifyAfter: (hooksPath: string) => {
+        expect(readFileSync(hooksPath, "utf8")).toBe(herdrHooksText);
+      },
+    },
+    {
+      name: "a file that disappeared after planning",
+      seedHooks: true,
+      mutate: (hooksPath: string) => {
+        unlinkSync(hooksPath);
+      },
+      verifyAfter: (hooksPath: string) => {
+        expect(existsSync(hooksPath)).toBe(false);
+      },
+    },
+    {
+      name: "a file replaced by a directory after planning",
+      seedHooks: true,
+      mutate: (hooksPath: string) => {
+        unlinkSync(hooksPath);
+        mkdirSync(hooksPath);
+      },
+      verifyAfter: (hooksPath: string) => {
+        expect(existsSync(hooksPath)).toBe(true);
+      },
+    },
+  ] as const;
+
+  for (const liveCase of liveChangeCases) {
+    test(`apply refuses ${liveCase.name} without writing the destination or its row records`, async () => {
+      const root = testFolder("gemini-cutover-live-change-");
+      try {
+        const fixture = makeFixture(root);
+        writeFixtureFile(fixture.geminiPath, context7Text);
+        if (liveCase.seedHooks) {
+          writeFixtureFile(fixture.hooksPath, herdrHooksText);
+        }
+
+        const { output, ledgerDir } = await runApplyPausedAt(
+          "owned-keys",
+          fixture,
+          () => {
+            liveCase.mutate(fixture.hooksPath);
+          },
+        );
+        expect(output).toContain("DOMAIN_MIGRATION_APPLY_FAILED");
+        expect(output).toContain(
+          "Repair: run setup migration revert gemini-cutover",
+        );
+        liveCase.verifyAfter(fixture.hooksPath);
+        expect(existsSync(join(ledgerDir, "before-1"))).toBe(false);
+        expect(existsSync(join(ledgerDir, "owned-keys-1.json"))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test("revert removes a leftover .setup-tmp file from a failed apply so the next apply succeeds", async () => {
+    const root = testFolder("gemini-cutover-leftover-tmp-");
+    try {
+      const fixture = makeFixture(root);
+      writeFixtureFile(fixture.geminiPath, context7Text);
+      writeFixtureFile(fixture.hooksPath, herdrHooksText);
+      const tempPath = `${fixture.hooksPath}.setup-tmp`;
+
+      const { output } = await runApplyPausedAt("owned-keys", fixture, () => {
+        writeFixtureFile(tempPath, "partial write\n");
+      });
+      expect(output).toContain("DOMAIN_MIGRATION_APPLY_FAILED");
+      expect(existsSync(tempPath)).toBe(true);
+
+      expectOk(
+        runSetupCli(
+          ["migration", "revert", "gemini-cutover", "--json"],
+          fixture.env,
+        ),
+      );
+      expect(existsSync(tempPath)).toBe(false);
+      expect(readFileSync(fixture.geminiPath, "utf8")).toBe(context7Text);
+      expect(readFileSync(fixture.hooksPath, "utf8")).toBe(herdrHooksText);
+
+      expectOk(
+        runSetupCli(
+          ["migration", "apply", "gemini-cutover", "--json"],
+          fixture.env,
+        ),
+      );
+      expect(readFileSync(fixture.geminiPath, "utf8")).toBe(
+        `${expectedBlock}\n${context7Text}`,
+      );
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

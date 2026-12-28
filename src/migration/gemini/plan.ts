@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   expandHomePath,
   type OwnedKeyFileSpec,
@@ -35,10 +35,15 @@ export type GeminiCutoverGateFailure = {
 
 type GeminiCutoverAction = "instruction-block" | "owned-keys";
 
+type PlannedFileWrite = {
+  readonly beforeText: string | null;
+  readonly content: string;
+};
+
 export type PlannedGeminiCutover = {
   readonly ok: true;
   readonly rows: readonly LedgerRow[];
-  readonly contentByDestination: ReadonlyMap<string, string>;
+  readonly plannedByDestination: ReadonlyMap<string, PlannedFileWrite>;
   readonly ownedKeySpec: OwnedKeyFileSpec;
   readonly counts: { readonly write: number; readonly unchanged: number };
 };
@@ -50,7 +55,12 @@ type PrepareGeminiCutoverOptions = {
 };
 
 type TargetPlan =
-  | { readonly ok: true; readonly row: LedgerRow; readonly content: string }
+  | {
+      readonly ok: true;
+      readonly row: LedgerRow;
+      readonly beforeText: string | null;
+      readonly content: string;
+    }
   | {
       readonly ok: false;
       readonly causeCode: GeminiCutoverGateCause;
@@ -77,10 +87,43 @@ function strictUtf8(path: string): string | null {
   return read.kind === "text" ? read.text : null;
 }
 
+function ancestorsBelowHome(
+  destination: string,
+  home: string,
+): readonly string[] {
+  const ancestors: string[] = [];
+  let current = dirname(destination);
+  while (current !== home && current !== dirname(current)) {
+    ancestors.push(current);
+    current = dirname(current);
+  }
+  return current === home ? ancestors.reverse() : [];
+}
+
+function findNonDirectoryAncestor(
+  destination: string,
+  home: string,
+): { readonly path: string; readonly kind: EntryState["kind"] } | null {
+  for (const ancestor of ancestorsBelowHome(destination, home)) {
+    const state = statEntryState(ancestor);
+    if (state.kind === "missing") return null;
+    if (state.kind !== "directory") {
+      return { path: ancestor, kind: state.kind };
+    }
+  }
+  return null;
+}
+
 function inspectDestination(
   destination: string,
   home: string,
-): { readonly ok: true; readonly before: EntryState } | TargetRefusal {
+):
+  | {
+      readonly ok: true;
+      readonly before: EntryState;
+      readonly beforeText: string | null;
+    }
+  | TargetRefusal {
   const linked = findLinkedPathInHome(destination, home);
   if (linked !== null) {
     return refuse(
@@ -88,6 +131,15 @@ function inspectDestination(
       linked,
       `${linked} is a symlink on the way to ${destination}`,
       `replace ${linked} with a real file or folder`,
+    );
+  }
+  const blockedAncestor = findNonDirectoryAncestor(destination, home);
+  if (blockedAncestor !== null) {
+    return refuse(
+      "DOMAIN_MIGRATION_DESTINATION_REAL",
+      blockedAncestor.path,
+      `${blockedAncestor.path} is a ${blockedAncestor.kind}, not a directory`,
+      `move ${blockedAncestor.path} aside`,
     );
   }
   const before = statEntryState(destination);
@@ -108,27 +160,33 @@ function inspectDestination(
       `delete ${tempPath} after checking it holds nothing you need`,
     );
   }
-  if (before.kind === "file" && strictUtf8(destination) === null) {
-    return refuse(
-      "DOMAIN_MIGRATION_PRECONDITION_FAILED",
-      destination,
-      `${destination} is not UTF-8 text`,
-      `rewrite ${destination} as UTF-8 text`,
-    );
+  if (before.kind === "file") {
+    const beforeText = strictUtf8(destination);
+    if (beforeText === null) {
+      return refuse(
+        "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+        destination,
+        `${destination} is not UTF-8 text`,
+        `rewrite ${destination} as UTF-8 text`,
+      );
+    }
+    return { ok: true, before, beforeText };
   }
-  return { ok: true, before };
+  return { ok: true, before, beforeText: null };
 }
 
 function rowFor(
   action: GeminiCutoverAction,
   destination: string,
   before: EntryState,
-  current: string | null,
+  beforeText: string | null,
   content: string,
+  unchanged: boolean,
 ): TargetPlan {
-  if (current === content) {
+  if (unchanged) {
     return {
       ok: true,
+      beforeText,
       content,
       row: {
         step: "gemini-cutover",
@@ -142,6 +200,7 @@ function rowFor(
   }
   return {
     ok: true,
+    beforeText,
     content,
     row: {
       step: "gemini-cutover",
@@ -179,14 +238,14 @@ function planInstructionBlock(
       planned.repair,
     );
   }
-  const current =
-    inspected.before.kind === "file" ? strictUtf8(destination) : null;
+  const content = planned.content.toString();
   return rowFor(
     "instruction-block",
     destination,
     inspected.before,
-    current,
-    planned.content.toString(),
+    inspected.beforeText,
+    content,
+    inspected.beforeText === content,
   );
 }
 
@@ -205,16 +264,14 @@ function planOwnedKeys(spec: OwnedKeyFileSpec, home: string): TargetPlan {
       `make ${destination} a JSON object whose setup-owned keys are objects, or move it aside`,
     );
   }
-  if (!merged.mutated && !merged.missing) {
-    return rowFor(
-      "owned-keys",
-      destination,
-      inspected.before,
-      merged.text,
-      merged.text,
-    );
-  }
-  return rowFor("owned-keys", destination, inspected.before, null, merged.text);
+  return rowFor(
+    "owned-keys",
+    destination,
+    inspected.before,
+    inspected.beforeText,
+    merged.text,
+    !merged.mutated && !merged.missing,
+  );
 }
 
 function gateFail(
@@ -287,8 +344,11 @@ export function prepareGeminiCutover(
   return {
     ok: true,
     rows,
-    contentByDestination: new Map(
-      accepted.map((item) => [item.row.destination, item.content]),
+    plannedByDestination: new Map(
+      accepted.map((item) => [
+        item.row.destination,
+        { beforeText: item.beforeText, content: item.content },
+      ]),
     ),
     ownedKeySpec: targets.spec,
     counts: { write, unchanged: rows.length - write },

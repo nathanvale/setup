@@ -1,5 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import {
   type CliRun,
   runSetupCli,
@@ -273,4 +274,50 @@ describe("gemini-cutover writes setup's instruction block and owned hook keys", 
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  const nonDirectoryAncestors = [
+    {
+      name: "~/.gemini/config is a regular file",
+      setup: (fixture: ReturnType<typeof makeFixture>) => {
+        writeFixtureFile(fixture.geminiPath, context7Text);
+        const configPath = join(fixture.home, ".gemini", "config");
+        writeFixtureFile(configPath, "not a directory\n");
+        return configPath;
+      },
+    },
+    {
+      name: "~/.gemini is a regular file",
+      setup: (fixture: ReturnType<typeof makeFixture>) => {
+        const geminiDirPath = join(fixture.home, ".gemini");
+        writeFixtureFile(geminiDirPath, "not a directory\n");
+        return geminiDirPath;
+      },
+    },
+  ] as const;
+
+  for (const ancestorCase of nonDirectoryAncestors) {
+    test(`plan and apply refuse when ${ancestorCase.name} with a cause and a Repair line, writing nothing`, () => {
+      const root = testFolder("gemini-cutover-ancestor-file-");
+      try {
+        const fixture = makeFixture(root);
+        const blocker = ancestorCase.setup(fixture);
+
+        for (const action of ["plan", "apply"] as const) {
+          const refused = runReadOnly(
+            ["migration", action, "gemini-cutover", "--json"],
+            fixture,
+          );
+          expect(refused.exitCode).toBe(3);
+          expect(refused.parsed).toMatchObject({
+            result: { causeCode: "DOMAIN_MIGRATION_DESTINATION_REAL" },
+          });
+          expect(refused.stdout).toContain(blocker);
+          expect(refused.stdout).toContain("not a directory");
+          expect(refused.stdout).toContain("Repair:");
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });

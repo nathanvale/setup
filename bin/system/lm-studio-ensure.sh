@@ -2,6 +2,7 @@
 # Recover the server-profile LM Studio stack without disturbing healthy state.
 
 set -euo pipefail
+typeset -F SECONDS
 
 profile="${DOTFILES_PROFILE:-desktop}"
 if [[ -z "${DOTFILES_PROFILE:-}" && -r "$HOME/.dotfiles_state/profile" ]]; then

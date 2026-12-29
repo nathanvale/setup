@@ -7,6 +7,7 @@ import {
   buildPersonalPluginListPayload,
   makeMarketplaceFixtureEnv,
   recordedCodexMarketplacePayload,
+  stalledStepTimeoutMilliseconds,
 } from "./support/codex-marketplace-fixture.ts";
 import {
   readStubCalls,
@@ -356,7 +357,7 @@ describe("Codex dotfiles personal marketplace gated retirement (AC-4)", () => {
       const { env } = makeMarketplaceFixtureEnv(root, {
         listPayload: listWithPersonalSource(pluginsDir),
         pluginListPayload: buildPersonalPluginListPayload(pluginsDir, []),
-        sleepRemoveSeconds: 2,
+        sleepRemoveSeconds: 60,
         sleepRemoveStderr: "remove stalled on lock",
       });
       process.env.PATH = env.PATH;
@@ -366,7 +367,7 @@ describe("Codex dotfiles personal marketplace gated retirement (AC-4)", () => {
         home,
         stateRoot: join(stateHome, "setup"),
         platform: "darwin",
-        codexMarketplaceTimeoutMilliseconds: 200,
+        codexMarketplaceTimeoutMilliseconds: stalledStepTimeoutMilliseconds,
       });
       const timedOut = await runInProcess(
         contract,

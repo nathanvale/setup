@@ -137,6 +137,20 @@ set -euo pipefail
 [[ "$(<"$LM_STUDIO_FIXTURE/core.state")" == running ]]
 STUB
   chmod 700 "$fixture/bin/pgrep"
+
+  cat >"$fixture/bin/sleep-until-load-starts" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+for ((attempt = 0; attempt < 600; attempt++)); do
+  if grep -q '^load ' "$LM_STUDIO_FIXTURE/commands.log"; then
+    exec /bin/sleep "$1"
+  fi
+  /bin/sleep 0.05
+done
+printf 'load never started within 30 seconds. Repair: check the lms stub in lm-studio-ensure-test.sh\n' >&2
+exit 1
+STUB
+  chmod 700 "$fixture/bin/sleep-until-load-starts"
 }
 
 run_subject() {
@@ -152,7 +166,7 @@ run_subject() {
     LM_STUDIO_JQ_BIN="$(command -v jq)" \
     LM_STUDIO_PGREP_BIN="$fixture/bin/pgrep" \
     LM_STUDIO_LOCK_DIR="$fixture/lock" \
-    LM_STUDIO_COMMAND_TIMEOUT=2 \
+    LM_STUDIO_COMMAND_TIMEOUT=30 \
     LM_STUDIO_HTTP_TIMEOUT=1 \
     LM_STUDIO_READY_ATTEMPTS=3 \
     LM_STUDIO_READY_DELAY=0 \
@@ -208,7 +222,8 @@ assert_log_excludes "$locked" 'daemon' 'concurrent invocation performs no daemon
 
 timeout="$TEST_ROOT/timeout"
 make_fixture "$timeout" running ready absent 4
-run_subject "$timeout" env LM_STUDIO_FIXTURE_HANG_LOAD=1 LM_STUDIO_COMMAND_TIMEOUT=1
+run_subject "$timeout" env LM_STUDIO_FIXTURE_HANG_LOAD=1 LM_STUDIO_COMMAND_TIMEOUT=1 \
+  LM_STUDIO_SLEEP_BIN="$timeout/bin/sleep-until-load-starts"
 assert_status 4 'model load timeout exits with a distinct status'
 assert_contains "$RUN_OUTPUT" 'status=error cause=model-load-timeout' 'model load timeout is explicit'
 assert_log_contains "$timeout" 'load qwen3.8-27b --identifier qwen3.8-27b --context-length 32768 --parallel 4 --no-speculative-draft-mtp --yes' 'timed out load attempted only the exact model'

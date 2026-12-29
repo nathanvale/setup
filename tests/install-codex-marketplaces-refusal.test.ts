@@ -7,6 +7,7 @@ import { parseCodexMarketplaceOutput } from "../src/shared/codex-marketplaces.ts
 import {
   makeMarketplaceFixtureEnv,
   recordedCodexMarketplacePayload,
+  stalledStepTimeoutMilliseconds,
   writeFakeCodexBinary,
 } from "./support/codex-marketplace-fixture.ts";
 import {
@@ -256,7 +257,7 @@ describe("Codex marketplaces refusals, repairs, and plan", () => {
       };
       const { home, stateHome, env } = makeMarketplaceFixtureEnv(root, {
         listPayload: partialList,
-        sleepAddSeconds: 2,
+        sleepAddSeconds: 60,
         sleepAddStderr: "network stalled adding marketplace",
       });
       process.env.PATH = env.PATH;
@@ -266,7 +267,7 @@ describe("Codex marketplaces refusals, repairs, and plan", () => {
         home,
         stateRoot: join(stateHome, "setup"),
         platform: "darwin",
-        codexMarketplaceTimeoutMilliseconds: 200,
+        codexMarketplaceTimeoutMilliseconds: stalledStepTimeoutMilliseconds,
       });
       const run = runInProcess(contract, setup);
       const timedOut = await run(["install", "--profile", "desktop", "--json"]);

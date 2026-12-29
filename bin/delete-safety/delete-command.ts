@@ -171,7 +171,7 @@ function isMktempDirInvocation(segment: string): boolean {
 	return parseMktempDirSpec(segment, 'local') !== null
 }
 
-function extractAssignment(
+export function extractAssignment(
 	segment: string,
 ): { readonly name: string; readonly rawValue: string } | null {
 	const { cmdIndex, head } = getCommandWords(segment)
@@ -187,7 +187,7 @@ function extractAssignment(
 	return { name: match[1], rawValue: match[2] ?? '' }
 }
 
-function unwrapSubstitutionBody(rawValue: string): string | null {
+export function unwrapSubstitutionBody(rawValue: string): string | null {
 	const trimmed = rawValue.trim()
 	const unwrapped =
 		trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')

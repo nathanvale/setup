@@ -176,3 +176,9 @@ export function formatDenyJson(reason: string, harness: HookHarness): string {
 	}
 	return JSON.stringify({ hookSpecificOutput })
 }
+
+export function formatPostToolUseContextJson(additionalContext: string): string {
+	return JSON.stringify({
+		hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext },
+	})
+}

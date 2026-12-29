@@ -254,8 +254,7 @@ function buildPluginListShellBlock(options: FakeCodexOptions): string {
     if [ -n ${quotePosixShell(sleepPluginListStderr)} ]; then
       printf '%s\\n' ${quotePosixShell(sleepPluginListStderr)} >&2
     fi
-    sleep ${String(sleepPluginListSeconds)}
-    exit 0
+    exec sleep ${String(sleepPluginListSeconds)}
   fi
   if [ -n ${quotePosixShell(pluginListStderr)} ]; then
     printf '%s\\n' ${quotePosixShell(pluginListStderr)} >&2
@@ -290,8 +289,7 @@ function buildRemoveShellBlock(options: FakeCodexOptions): string {
     if [ -n ${quotePosixShell(sleepRemoveStderr)} ]; then
       printf '%s\\n' ${quotePosixShell(sleepRemoveStderr)} >&2
     fi
-    sleep ${String(sleepRemoveSeconds)}
-    exit 0
+    exec sleep ${String(sleepRemoveSeconds)}
   fi
   if [ -n ${quotePosixShell(failRemoveName)} ] && [ "$remove_name" = ${quotePosixShell(failRemoveName)} ]; then
     if [ -n ${quotePosixShell(failRemoveStderr)} ]; then
@@ -305,6 +303,26 @@ function buildRemoveShellBlock(options: FakeCodexOptions): string {
 ${removeStdoutSnippet}
   exit 0
 fi`;
+}
+
+export const stalledStepTimeoutMilliseconds = 2_000;
+const firstLaunchArgument = "--finish-first-launch";
+
+function stallsOneStep(options: FakeCodexOptions): boolean {
+  return [
+    options.sleepAddSeconds,
+    options.sleepRemoveSeconds,
+    options.sleepPluginListSeconds,
+  ].some((seconds) => seconds !== undefined && seconds > 0);
+}
+
+function finishFirstLaunch(executable: string): void {
+  const launched = Bun.spawnSync([executable, firstLaunchArgument]);
+  if (launched.exitCode !== 0) {
+    throw new Error(
+      `Fake codex first launch failed at ${executable} (exit ${String(launched.exitCode)}). Repair: check the script writeFakeCodexBinary wrote.`,
+    );
+  }
 }
 
 export function writeFakeCodexBinary(
@@ -336,6 +354,7 @@ export function writeFakeCodexBinary(
   fi`;
 
   const script = `#!/bin/sh
+if [ "\${1:-}" = ${quotePosixShell(firstLaunchArgument)} ]; then exit 0; fi
 printf 'codex %s\\n' "$*" >> ${quotePosixShell(logFile)}
 ${emitOverflowStderrLines}
 ${buildPluginListShellBlock(options)}
@@ -355,8 +374,7 @@ ${addEnvLogSnippet}  if [ ${String(sleepSeconds)} -gt 0 ]; then
     if [ -n ${quotePosixShell(sleepStderr)} ]; then
       printf '%s\\n' ${quotePosixShell(sleepStderr)} >&2
     fi
-    sleep ${String(sleepSeconds)}
-    exit 0
+    exec sleep ${String(sleepSeconds)}
   fi
   if [ -n ${quotePosixShell(failSource)} ] && [ "$source_arg" = ${quotePosixShell(failSource)} ]; then
     if [ -n ${quotePosixShell(failStderr)} ]; then
@@ -376,6 +394,7 @@ exit 1
   const codexPath = join(binDir, "codex");
   writeFileSync(codexPath, script);
   chmodSync(codexPath, 0o755);
+  if (stallsOneStep(options)) finishFirstLaunch(codexPath);
 }
 
 type MarketplaceFixtureEnv = {

@@ -59,7 +59,7 @@
   request to ship, merge, or deploy a named result supplies that approval;
   check the result is ready.
 - Nathan asking for a Content Studio picture approves its cost, up to the
-  monthly spending limit. Ask before raising that limit.
+  monthly spending limit. Ask before setting or raising that limit.
 - Before a decision, complete authorized reversible preparation. Present the
   recommendation, material trade-off, and exact action needing approval. Name
   the governing rule only when it actually requires the pause. Silence is not

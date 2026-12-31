@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import {
   lstatSync,
   mkdirSync,
+  readdirSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -236,6 +237,12 @@ describe("migration config-split gates and R3-F1 (AC-09)", () => {
     rmSync(join(fx.checkoutConfig, "karabiner", "automatic_backups"), {
       recursive: true,
     });
+    writeFileSync(
+      join(fx.checkoutConfig, "karabiner", "notes.md"),
+      "synthetic",
+    );
+    git(fx.checkout, "add", "--", "config/karabiner/notes.md");
+    git(fx.checkout, "commit", "--quiet", "-m", "tracked sibling");
 
     const applyRun = runMigration(fx, "apply");
 
@@ -245,6 +252,16 @@ describe("migration config-split gates and R3-F1 (AC-09)", () => {
     expect(readlinkSync(join(karabiner, "karabiner.json"))).toBe(
       join(fx.checkoutConfig, "karabiner", "karabiner.json"),
     );
+    expect(readlinkSync(join(karabiner, "notes.md"))).toBe(
+      join(fx.checkoutConfig, "karabiner", "notes.md"),
+    );
+
+    expect(runMigration(fx, "revert").exitCode).toBe(0);
+    expect(readlinkSync(fx.homeConfig)).toBe(fx.checkoutConfig);
+    expect(readdirSync(join(fx.checkoutConfig, "karabiner")).sort()).toEqual([
+      "karabiner.json",
+      "notes.md",
+    ]);
   });
 
   test("refuses when Git's list of tracked paths was cut short", async () => {

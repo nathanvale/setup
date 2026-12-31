@@ -61,7 +61,7 @@ herdr_sock_dir="${herdr_sock_dir%\]}"
 [[ "$herdr_sock_dir/herdr" -ef "$test_home/.config/herdr" ]] || fail 'resolved path reaches the same herdr directory'
 pass 'resolved path and the alias reach the same herdr directory'
 
-# agent-tool-google keeps its settings in the suite folder under the config home.
+# agent-tool-google keeps its settings under the config home.
 # shellcheck disable=SC2016
 probe='print -r -- "$AGENT_TOOL_GOOGLE_CONFIG_HOME"'
 assert_equals "$(run_zsh -c)" "$test_home/.config/nathanvale.com/agent-tool-google" \

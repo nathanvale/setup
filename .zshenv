@@ -102,6 +102,9 @@ export PATH
 # the secret. Restore on a new machine from the 1Password entries.
 export GOG_HOME="$HOME/.local/state/gogcli"
 
+# Settings only, never credentials: gogcli keeps those in GOG_HOME above.
+export AGENT_TOOL_GOOGLE_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}/nathanvale.com/agent-tool-google"
+
 # ----------------------------------------------------------------------------
 # Canonical config home for remote (SSH) commands
 # ----------------------------------------------------------------------------

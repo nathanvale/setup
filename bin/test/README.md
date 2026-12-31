@@ -202,7 +202,8 @@ description. A snapshot that predates the repair is not evidence for it.
 `zsh-ssh-config-home-test.sh` proves that a non-interactive SSH command gets the
 resolved `~/.config` path in `XDG_CONFIG_HOME` (so the Herdr web bridge registers
 under the canonical socket path), and that local, interactive and caller-set
-values are untouched.
+values are untouched. It also proves that the agent-tool-google config folder uses
+a caller-set `XDG_CONFIG_HOME`.
 
 `zsh-startup-silence-test.sh` is the companion contract for startup noise. It
 claims what the file above deliberately leaves out: every startup mode exits

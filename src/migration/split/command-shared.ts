@@ -7,6 +7,7 @@ import {
   toLinkGroup,
 } from "../../install/rules.ts";
 import { causes } from "../../shared/causes.ts";
+import { readLinkMapFile } from "../../shared/filesystem.ts";
 import type { PathValidator } from "../../shared/programs.ts";
 import {
   type ConfigSplitGateFailure,
@@ -213,6 +214,7 @@ export async function runRecordedMigrationStep<
 }
 
 type ConfigSplitReadOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
   readonly validatePath: PathValidator;
@@ -229,7 +231,14 @@ export async function prepareConfigSplit(
     validatePath: options.validatePath,
   });
   if (!gates.ok) return gates;
-  return { ok: true, gates, plan: buildConfigSplitPlan(gates) };
+  const linkMapDestinations = readLinkMapFile(options.repoRoot).map(
+    (entry) => entry.destination,
+  );
+  return {
+    ok: true,
+    gates,
+    plan: buildConfigSplitPlan(gates, linkMapDestinations),
+  };
 }
 
 export const migrationStationWords = {

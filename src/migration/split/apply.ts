@@ -19,6 +19,7 @@ type SetupStateAddon = ReturnType<typeof stateAddon>;
 export type BeforeTransactionHook = () => void | Promise<void>;
 
 type MigrationApplyRunOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
   readonly state: SetupStateAddon;

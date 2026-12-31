@@ -230,6 +230,23 @@ describe("migration config-split gates and R3-F1 (AC-09)", () => {
     expect(readlinkSync(tmux)).toBe(join(fx.checkoutConfig, "tmux"));
   });
 
+  test("makes a real folder where setup links single files inside a fully tracked folder", () => {
+    const fx = createConfigSplitFixture();
+    cleanupPaths.push(fx.root);
+    rmSync(join(fx.checkoutConfig, "karabiner", "automatic_backups"), {
+      recursive: true,
+    });
+
+    const applyRun = runMigration(fx, "apply");
+
+    expect(applyRun.exitCode).toBe(0);
+    const karabiner = join(fx.homeConfig, "karabiner");
+    expect(lstatSync(karabiner).isSymbolicLink()).toBe(false);
+    expect(readlinkSync(join(karabiner, "karabiner.json"))).toBe(
+      join(fx.checkoutConfig, "karabiner", "karabiner.json"),
+    );
+  });
+
   test("refuses when Git's list of tracked paths was cut short", async () => {
     const fx = createConfigSplitFixture();
     cleanupPaths.push(fx.root);

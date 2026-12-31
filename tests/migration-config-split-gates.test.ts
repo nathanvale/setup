@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  lstatSync,
   mkdirSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import type { ProgramsCapability } from "agent-cli-kernel";
+import { setupCli } from "../src/commands.ts";
+import { runConfigSplitGates } from "../src/migration/split/gates.ts";
 import {
   createConfigSplitFixture,
   createFifo,
@@ -18,6 +23,7 @@ import {
   captureFingerprint,
   compareFingerprints,
 } from "./support/fingerprint.ts";
+import { git } from "./support/git-fixture.ts";
 
 const cleanupPaths: string[] = [];
 const activeClosers: (() => Promise<void>)[] = [];
@@ -202,6 +208,66 @@ describe("migration config-split gates and R3-F1 (AC-09)", () => {
     expect(compareFingerprints(before, after)).toEqual({
       equal: true,
       differences: [],
+    });
+  });
+
+  test("links a tracked folder that Git lists after the first 64 KB of paths", () => {
+    const fx = createConfigSplitFixture();
+    cleanupPaths.push(fx.root);
+    const longFolder = join(fx.checkoutConfig, "agents", "x".repeat(200));
+    mkdirSync(longFolder, { recursive: true });
+    for (let index = 0; index < 400; index += 1) {
+      writeFileSync(join(longFolder, `tracked-${String(index)}`), "synthetic");
+    }
+    git(fx.checkout, "add", "--", "config/agents");
+    git(fx.checkout, "commit", "--quiet", "-m", "many tracked paths");
+
+    const applyRun = runMigration(fx, "apply");
+
+    expect(applyRun.exitCode).toBe(0);
+    const tmux = join(fx.homeConfig, "tmux");
+    expect(lstatSync(tmux).isSymbolicLink()).toBe(true);
+    expect(readlinkSync(tmux)).toBe(join(fx.checkoutConfig, "tmux"));
+  });
+
+  test("refuses when Git's list of tracked paths was cut short", async () => {
+    const fx = createConfigSplitFixture();
+    cleanupPaths.push(fx.root);
+    const cutShort = () =>
+      Promise.resolve({
+        stdout: "config/agents/AGENTS.md\0",
+        stderr: "",
+        exitCode: 0,
+        terminationConfirmed: true,
+        outputTruncated: true,
+      });
+    const programs: ProgramsCapability = {
+      inspect: cutShort,
+      supplied: cutShort,
+      domain: () => {
+        throw new Error("The gates must not start a domain program.");
+      },
+    };
+
+    const stateRoot = join(fx.stateHome, "setup");
+    const { contract } = setupCli({
+      repoRoot: join(import.meta.dir, ".."),
+      home: fx.home,
+      stateRoot,
+      platform: "darwin",
+    });
+
+    const outcome = await runConfigSplitGates({
+      home: fx.home,
+      stateRoot,
+      programs,
+      validatePath: (value) => contract.boundary.path(value),
+    });
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      message: "Git's list of tracked config paths was cut short.",
     });
   });
 });

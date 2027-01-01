@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import { setupCli } from "../src/commands.ts";
+import { prepareConfigSplit } from "../src/migration/split/command-shared.ts";
 import { runConfigSplitGates } from "../src/migration/split/gates.ts";
 import {
   createConfigSplitFixture,
@@ -304,4 +305,59 @@ describe("migration config-split gates and R3-F1 (AC-09)", () => {
       message: "Git's list of tracked config paths was cut short.",
     });
   });
+
+  test.each([
+    ["is missing", null],
+    ["is not valid JSON", "{"],
+    ["has no links array", "{}"],
+  ])(
+    "refuses with a named cause when config/links.json %s",
+    async (_case, content) => {
+      const fx = createConfigSplitFixture();
+      cleanupPaths.push(fx.root);
+      const repoRoot = join(fx.root, "setup");
+      mkdirSync(join(repoRoot, "config"), { recursive: true });
+      if (content !== null) {
+        writeFileSync(join(repoRoot, "config", "links.json"), content);
+      }
+      const listed = () =>
+        Promise.resolve({
+          stdout: "config/tmux/tmux.conf\0",
+          stderr: "",
+          exitCode: 0,
+          terminationConfirmed: true,
+          outputTruncated: false,
+        });
+      const programs: ProgramsCapability = {
+        inspect: listed,
+        supplied: listed,
+        domain: () => {
+          throw new Error("Planning must not start a domain program.");
+        },
+      };
+      const stateRoot = join(fx.stateHome, "setup");
+      const { contract } = setupCli({
+        repoRoot,
+        home: fx.home,
+        stateRoot,
+        platform: "darwin",
+      });
+
+      const prepared = await prepareConfigSplit(
+        {
+          repoRoot,
+          home: fx.home,
+          stateRoot,
+          validatePath: (value) => contract.boundary.path(value),
+        },
+        programs,
+      );
+
+      expect(prepared).toMatchObject({
+        ok: false,
+        causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+        message: `Could not read the link map. Repair: restore ${join(repoRoot, "config", "links.json")}, then run the command again.`,
+      });
+    },
+  );
 });

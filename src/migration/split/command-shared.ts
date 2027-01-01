@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { ProgramsCapability, StateCapability } from "agent-cli-kernel";
 import { station } from "agent-cli-kernel";
 import type { stateAddon } from "agent-cli-kernel/addons/state";
@@ -7,6 +8,7 @@ import {
   toLinkGroup,
 } from "../../install/rules.ts";
 import { causes } from "../../shared/causes.ts";
+import { readLinkMapFile } from "../../shared/filesystem.ts";
 import type { PathValidator } from "../../shared/programs.ts";
 import {
   type ConfigSplitGateFailure,
@@ -213,10 +215,31 @@ export async function runRecordedMigrationStep<
 }
 
 type ConfigSplitReadOptions = {
+  readonly repoRoot: string;
   readonly home: string;
   readonly stateRoot: string;
   readonly validatePath: PathValidator;
 };
+
+function readLinkMapDestinations(
+  repoRoot: string,
+):
+  | { readonly ok: true; readonly destinations: readonly string[] }
+  | ConfigSplitGateFailure {
+  try {
+    return {
+      ok: true,
+      destinations: readLinkMapFile(repoRoot).map((entry) => entry.destination),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      message: `Could not read the link map. Repair: restore ${join(repoRoot, "config", "links.json")}, then run the command again.`,
+      detail: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
 
 export async function prepareConfigSplit(
   options: ConfigSplitReadOptions,
@@ -229,7 +252,13 @@ export async function prepareConfigSplit(
     validatePath: options.validatePath,
   });
   if (!gates.ok) return gates;
-  return { ok: true, gates, plan: buildConfigSplitPlan(gates) };
+  const linkMap = readLinkMapDestinations(options.repoRoot);
+  if (!linkMap.ok) return linkMap;
+  return {
+    ok: true,
+    gates,
+    plan: buildConfigSplitPlan(gates, linkMap.destinations),
+  };
 }
 
 export const migrationStationWords = {

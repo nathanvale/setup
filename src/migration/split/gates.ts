@@ -8,7 +8,7 @@ import {
 import { dirname, join, relative, resolve } from "node:path";
 import type { ProgramsCapability } from "agent-cli-kernel";
 import type { PathValidator } from "../../shared/programs.ts";
-import { resolveExecutable, runInspectProgram } from "../../shared/programs.ts";
+import { resolveExecutable } from "../../shared/programs.ts";
 import { findStepLedgerDirs } from "../ledger/store.ts";
 import { isMissingFsError } from "../ledger/types.ts";
 
@@ -234,6 +234,8 @@ function checkFilesystemPreconditions(
   return linkCheck;
 }
 
+const trackedListLimitBytes = 8_388_608;
+
 async function readTrackedConfigPaths(
   checkout: string,
   programs: ProgramsCapability,
@@ -251,19 +253,27 @@ async function readTrackedConfigPaths(
       detail: "git",
     };
   }
-  const result = await runInspectProgram(programs, validatePath(gitBinary), [
-    "-C",
-    checkout,
-    "ls-files",
-    "-z",
-    "config",
-  ]);
+  const result = await programs.inspect({
+    executable: validatePath(gitBinary),
+    args: ["-C", checkout, "ls-files", "-z", "config"],
+    timeoutMilliseconds: 300_000,
+    outputLimitBytes: trackedListLimitBytes,
+    shutdownMilliseconds: 2_000,
+  });
   if (result.exitCode !== 0) {
     return {
       ok: false,
       causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
       message: "Failed to list tracked config paths from ~/code/dotfiles.",
       detail: result.stderr.trim() || `git exited ${String(result.exitCode)}`,
+    };
+  }
+  if (result.outputTruncated) {
+    return {
+      ok: false,
+      causeCode: "DOMAIN_MIGRATION_PRECONDITION_FAILED",
+      message: "Git's list of tracked config paths was cut short.",
+      detail: `more than ${String(trackedListLimitBytes)} bytes from git ls-files in ${checkout}`,
     };
   }
   const trackedSet = new Set<string>();

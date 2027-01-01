@@ -216,9 +216,19 @@ function walkDirectoryDescendants(
   return state;
 }
 
+function holdsLinkMapDestination(
+  rel: string,
+  linkMapDestinations: readonly string[],
+): boolean {
+  return linkMapDestinations.some((destination) =>
+    destination.startsWith(`~/.config/${rel}/`),
+  );
+}
+
 function classifyEntry(
   rel: string,
   preflight: ConfigSplitPreflight,
+  linkMapDestinations: readonly string[],
 ): EntryClassification {
   if (preflight.trackedSet.has(rel)) return "tracked";
   const full = join(preflight.checkoutConfig, rel);
@@ -232,6 +242,9 @@ function classifyEntry(
   );
   if (hasTracked && hasRuntime) return "mixed";
   if (hasRebasedLink) return "mixed";
+  if (hasTracked && holdsLinkMapDestination(rel, linkMapDestinations)) {
+    return "mixed";
+  }
   return hasTracked ? "tracked" : "runtime";
 }
 
@@ -316,6 +329,7 @@ function buildTrackedRow(
 
 export function buildConfigSplitPlan(
   preflight: ConfigSplitPreflight,
+  linkMapDestinations: readonly string[],
 ): PlannedConfigSplit {
   const rows: LedgerRow[] = [];
   const mixedDirs: MixedDirPlan[] = [];
@@ -330,7 +344,7 @@ export function buildConfigSplitPlan(
         : join(preflight.checkoutConfig, relDir);
     for (const name of readdirSync(fullDir).sort()) {
       const rel = relDir === "" ? name : `${relDir}/${name}`;
-      const kind = classifyEntry(rel, preflight);
+      const kind = classifyEntry(rel, preflight, linkMapDestinations);
       if (kind === "mixed") {
         const mode =
           lstatSync(join(preflight.checkoutConfig, rel)).mode & 0o7777;

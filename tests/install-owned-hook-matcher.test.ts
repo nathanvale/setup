@@ -8,6 +8,7 @@ import {
   ownedCodexFallowGateCommand,
   ownedDeleteSafetyCommand,
   ownedDiskHygieneCommand,
+  ownedWorkerHistoryGateCommand,
   readJsonObject,
   runWithoutMutation,
 } from "./support/owned-key-fixture.ts";
@@ -159,6 +160,7 @@ describe("owned hook matcher and git-safety wiring across all three harnesses", 
                   `PreToolUse: ${ownedGitSafetyCommand}`,
                   `PreToolUse: ${ownedCodexFallowGateCommand}`,
                   `PreToolUse: ${ownedDeleteSafetyCommand}`,
+                  `PreToolUse: ${ownedWorkerHistoryGateCommand}`,
                 ],
               },
               {

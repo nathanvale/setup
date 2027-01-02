@@ -5,6 +5,7 @@ import {
   ownedCodexFallowGateCommand,
   ownedDeleteSafetyCommand,
   ownedDiskHygieneCommand,
+  ownedWorkerHistoryGateCommand,
   readJsonObject,
 } from "./owned-key-fixture.ts";
 
@@ -101,6 +102,18 @@ export function expectedSetupHookEntries(home: string) {
       }),
     },
     {
+      event: "PreToolUse",
+      eventLabel: "pre_tool_use",
+      matcher: "spawn_agent|collaborationspawn_agent",
+      command: ownedWorkerHistoryGateCommand,
+      key: `${hooksFile}:pre_tool_use:3:0`,
+      hash: expectedCanonicalHashForSetupHook({
+        eventLabel: "pre_tool_use",
+        matcher: "spawn_agent|collaborationspawn_agent",
+        command: ownedWorkerHistoryGateCommand,
+      }),
+    },
+    {
       event: "PostToolUse",
       eventLabel: "post_tool_use",
       matcher: "Bash",
@@ -118,6 +131,7 @@ export function expectedSetupHookEntries(home: string) {
 export function buildConfigToml(
   home: string,
   modes: readonly [
+    HookStateMode,
     HookStateMode,
     HookStateMode,
     HookStateMode,
@@ -200,10 +214,12 @@ export const allTrustedModes = [
   "trusted",
   "trusted",
   "trusted",
+  "trusted",
 ] as const;
 
 export const absentFirstModes = [
   "absent",
+  "trusted",
   "trusted",
   "trusted",
   "trusted",
@@ -218,27 +234,35 @@ export const hookTrustClassCases: readonly {
     HookStateMode,
     HookStateMode,
     HookStateMode,
+    HookStateMode,
   ];
 }[] = [
   {
     label: "all absent",
-    modes: ["absent", "absent", "absent", "absent", "absent"],
+    modes: ["absent", "absent", "absent", "absent", "absent", "absent"],
   },
   {
     label: "all trusted",
-    modes: ["trusted", "trusted", "trusted", "trusted", "trusted"],
+    modes: ["trusted", "trusted", "trusted", "trusted", "trusted", "trusted"],
   },
   {
     label: "single disabled among trusted",
-    modes: ["trusted", "disabled", "trusted", "trusted", "trusted"],
+    modes: ["trusted", "disabled", "trusted", "trusted", "trusted", "trusted"],
   },
   {
     label: "single stale hash among trusted",
-    modes: ["trusted", "trusted", "stale-hash", "trusted", "trusted"],
+    modes: [
+      "trusted",
+      "trusted",
+      "stale-hash",
+      "trusted",
+      "trusted",
+      "trusted",
+    ],
   },
   {
     label: "mixed absent and trusted",
-    modes: ["absent", "trusted", "trusted", "trusted", "trusted"],
+    modes: ["absent", "trusted", "trusted", "trusted", "trusted", "trusted"],
   },
 ];
 

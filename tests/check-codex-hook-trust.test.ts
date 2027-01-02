@@ -54,6 +54,7 @@ describe("Codex hook trust check (AC-5)", () => {
         "disabled",
         "trusted",
         "trusted",
+        "trusted",
       ]);
       writeFileSync(configPath, untrustedToml);
 

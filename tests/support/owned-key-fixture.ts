@@ -20,6 +20,8 @@ export const ownedCodexFallowGateCommand =
   'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; [ -r "$HOME/.config/mise/bootstrap.sh" ] && . "$HOME/.config/mise/bootstrap.sh"; cd "./$(git rev-parse --show-cdup 2>/dev/null)" && "$HOME/code/setup/bin/fallow-gate/fallow-gate.sh"';
 export const ownedDeleteSafetyCommand =
   'MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/delete-safety/delete-safety.ts"';
+export const ownedWorkerHistoryGateCommand =
+  'gate="$HOME/code/setup/bin/worker-history-gate/worker-history-gate.sh"; [ -r "$gate" ] || { echo "Worker history gate refused the launch: $gate is missing. Repair: restore the setup checkout at $HOME/code/setup." >&2; exit 2; }; PATH="$HOME/.local/share/mise/shims:$PATH" MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" bash "$gate" || exit 2';
 export const herdrHookCommand = 'bash "$HOME/.local/bin/herdr-agent-state.sh"';
 export const codexPreToolCommand = 'bash "$HOME/.local/bin/codex-pre-tool.sh"';
 

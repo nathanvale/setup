@@ -8,7 +8,12 @@ if ! bun_executable=$(command -v bun 2>/dev/null); then
 	exit 2
 fi
 
-"$bun_executable" "$script_dir/worker-history-gate.ts"
+if ! cd "$script_dir"; then
+	printf '%s\n' "Worker history gate refused the launch: its folder $script_dir is unreadable. $repair" >&2
+	exit 2
+fi
+
+"$bun_executable" ./worker-history-gate.ts
 status=$?
 
 if [ "$status" -eq 0 ] || [ "$status" -eq 2 ]; then
@@ -17,4 +22,3 @@ fi
 
 printf '%s\n' "Worker history gate refused the launch: the parser runtime failed with exit $status. $repair" >&2
 exit 2
-

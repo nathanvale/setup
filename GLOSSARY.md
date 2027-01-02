@@ -216,10 +216,10 @@ A home-directory folder or path listed in code beside the Link group list (`~/.c
 
 **Worker history gate**:
 
-The Codex `PreToolUse` hook at `bin/worker-history-gate/worker-history-gate.sh`, wired as an Owned hook in `owned-key/codex-hooks.json` for the `spawn_agent` tool. It refuses to start a worker unless `fork_turns` is exactly `"none"`, so a worker never inherits the parent session's history, and it also refuses when Bun is missing or the gate itself fails. See also Owned hook, Untrusted.
+The Codex `PreToolUse` hook at `bin/worker-history-gate/worker-history-gate.sh`, wired as an Owned hook in `owned-key/codex-hooks.json` for the `spawn_agent` tool. It refuses to start a worker unless `fork_turns` is exactly `"none"`, so a worker never inherits the parent session's history, and it also refuses when Bun or the gate itself is missing or fails. See also Owned hook, Untrusted.
 
 ## Worktree hook
 
 **Worktree hook**:
 
-The Claude Code `WorktreeCreate` and `WorktreeRemove` hook at `bin/worktree-hook/worktree-hook.ts`, run with `create` or `remove`. `create` puts the checkout at `.worktrees/<name>` under the main checkout, or reopens the one already there. `remove` refuses a protected branch, uncommitted or untracked files, a detached checkout, and commits the default branch is not shown to contain; otherwise it keeps a backup ref, then removes the checkout and its branch. It is carried but not wired: `setup install` adds an Owned hook without removing the entry it supersedes, and two worktree hooks running together would race. See also Owned hook.
+The Claude Code `WorktreeCreate` and `WorktreeRemove` hook at `bin/worktree-hook/worktree-hook.ts`, run with `create` or `remove`. `create` puts the checkout at `.worktrees/<name>` under the main checkout, or reopens the one already there. `remove` refuses a protected branch, uncommitted or untracked files, commits the default branch is not shown to contain, and a checkout that is detached, locked, holds another worktree, or shares its branch with one; otherwise it keeps a backup ref, then removes the checkout and its branch. Both refuse a bare repository. It is carried but not wired: `setup install` adds an Owned hook without removing the entry it supersedes, and two worktree hooks running together would race. See also Owned hook.

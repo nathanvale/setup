@@ -1,9 +1,11 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -70,8 +72,31 @@ function create(
   return runHookText("create", JSON.stringify({ cwd, name }), env);
 }
 
-function remove(cwd: string, path: string): HookRun {
-  return runHookText("remove", JSON.stringify({ cwd, worktree_path: path }));
+function remove(
+  cwd: string,
+  path: string,
+  env: Readonly<Record<string, string>> = {},
+): HookRun {
+  return runHookText(
+    "remove",
+    JSON.stringify({ cwd, worktree_path: path }),
+    env,
+  );
+}
+
+function pathThatActsBeforeRemoval(
+  action: string,
+): Readonly<Record<string, string>> {
+  const realGit = Bun.which("git");
+  if (realGit === null) throw new Error("git is not on PATH");
+  const folder = testFolder("worktree-hook-git-");
+  const wrapper = join(folder, "git");
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nif [ "$1 $2" = "worktree remove" ]; then\n  for path; do :; done\n  (cd "$path" && ${action}) >/dev/null 2>&1\nfi\nexec "${realGit}" "$@"\n`,
+  );
+  chmodSync(wrapper, 0o755);
+  return { PATH: `${folder}:${gitEnv.PATH}`, REAL_GIT: realGit };
 }
 
 function createdPath(cwd: string, name: string): string {
@@ -81,17 +106,17 @@ function createdPath(cwd: string, name: string): string {
   return run.stdout.trim();
 }
 
-function makeRepo(): string {
+function makeRepo(defaultBranch = "main"): string {
   const repo = join(testFolder("worktree-hook-"), "repo");
   mkdirSync(repo);
-  git(repo, "init", "--initial-branch=main");
+  git(repo, "init", `--initial-branch=${defaultBranch}`);
   git(repo, "commit", "--allow-empty", "-m", "chore: seed");
-  git(repo, "update-ref", "refs/remotes/origin/main", "HEAD");
+  git(repo, "update-ref", `refs/remotes/origin/${defaultBranch}`, "HEAD");
   git(
     repo,
     "symbolic-ref",
     "refs/remotes/origin/HEAD",
-    "refs/remotes/origin/main",
+    `refs/remotes/origin/${defaultBranch}`,
   );
   return repo;
 }
@@ -194,6 +219,25 @@ describe("worktree hook: create", () => {
     expect(existsSync(join(repo, ".worktrees", "taken"))).toBe(false);
   });
 
+  test("refuses to reopen a checkout Git never finished", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "partial");
+    git(repo, "worktree", "lock", "--reason", "initializing", path);
+    const run = create(repo, "partial");
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("never finished");
+  });
+
+  test("refuses in a bare repository", () => {
+    const bare = makeBareClone();
+    const run = create(bare, "probe");
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("bare repository");
+    expect(existsSync(join(bare, ".worktrees"))).toBe(false);
+  });
+
   test("refuses a registered checkout whose folder is gone", () => {
     const repo = makeRepo();
     const path = createdPath(repo, "moved");
@@ -205,7 +249,110 @@ describe("worktree hook: create", () => {
   });
 });
 
+function makeBareClone(): string {
+  const origin = makeRepo();
+  const bare = join(testFolder("worktree-hook-bare-"), "bare.git");
+  git(origin, "clone", "--bare", origin, bare);
+  return bare;
+}
+
 describe("worktree hook: remove", () => {
+  test("keeps the branch when a commit lands during the removal", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "race");
+    const run = remove(
+      repo,
+      path,
+      pathThatActsBeforeRemoval(
+        '"$REAL_GIT" commit --allow-empty -m "feat: late work"',
+      ),
+    );
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("Repair: ");
+    expect(git(repo, "log", "-1", "--format=%s", "race")).toBe(
+      "feat: late work",
+    );
+  });
+
+  test("keeps a file written during the removal", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "late-file");
+    const run = remove(
+      repo,
+      path,
+      pathThatActsBeforeRemoval("echo keep > late.txt"),
+    );
+    expect(run.exitCode).toBe(1);
+    expect(readFileSync(join(path, "late.txt"), "utf8")).toBe("keep\n");
+  });
+
+  test("refuses a branch that a second worktree has checked out", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "twice");
+    const second = join(repo, ".worktrees", "second");
+    git(repo, "worktree", "add", "--force", second, "twice");
+    expectRemoveRefusal(repo, path, "checked_out_elsewhere");
+    expect(existsSync(path)).toBe(true);
+  });
+
+  test("refuses a worktree that holds another worktree", () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, ".git", "info", "exclude"), "nested\n");
+    const path = createdPath(repo, "holder");
+    const nested = join(path, "nested");
+    git(repo, "worktree", "add", "-b", "nested", nested);
+    writeFileSync(join(nested, "draft.txt"), "keep me\n");
+    expectRemoveRefusal(repo, path, "holds another worktree");
+    expect(existsSync(join(nested, "draft.txt"))).toBe(true);
+  });
+
+  test("refuses in a bare repository", () => {
+    const bare = makeBareClone();
+    const path = join(bare, "..", "linked");
+    git(bare, "worktree", "add", "-b", "linked", path);
+    expectRemoveRefusal(bare, path, "bare repository");
+  });
+
+  test("refuses unmerged commits when a tag is named like the default branch", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "tagged");
+    git(path, "commit", "--allow-empty", "-m", "feat: unpushed work");
+    git(repo, "tag", "main", "tagged");
+    expectRemoveRefusal(repo, path, "evidence_unreliable");
+  });
+
+  test("refuses the default branch whatever its name", () => {
+    const repo = makeRepo("trunk");
+    git(repo, "checkout", "-b", "work");
+    const path = join(repo, ".worktrees", "trunk");
+    git(repo, "worktree", "add", path, "trunk");
+    expectRemoveRefusal(repo, path, "protected_branch");
+  });
+
+  test("accepts the worktree path through a linked folder", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "via-link");
+    const link = join(testFolder("worktree-hook-link-"), "repo");
+    symlinkSync(repo, link);
+    expect(remove(repo, join(link, ".worktrees", "via-link")).exitCode).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  test("names the cause and Repair when the session folder is gone", () => {
+    const missing = join(testFolder("worktree-hook-gone-"), "gone");
+    const run = remove(missing, missing);
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("does not exist");
+    expect(run.stderr).toContain("Repair: ");
+  });
+
+  test("names the cause and Repair when the worktree folder is gone", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "vanished");
+    renameSync(path, join(repo, "..", "vanished-away"));
+    expectRemoveRefusal(repo, path, "does not exist");
+  });
+
   test("removes a clean merged checkout and its branch, and keeps a backup ref", () => {
     const repo = makeRepo();
     const path = createdPath(repo, "clean");
@@ -316,11 +463,8 @@ describe("worktree hook: remove", () => {
     const repo = makeRepo();
     const path = createdPath(repo, "locked");
     git(repo, "worktree", "lock", path);
-    const run = remove(repo, path);
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("locked");
+    expectRemoveRefusal(repo, path, "locked");
     expect(existsSync(path)).toBe(true);
-    expect(git(repo, "branch", "--list", "locked")).toContain("locked");
   });
 });
 

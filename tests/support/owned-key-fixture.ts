@@ -21,7 +21,7 @@ export const ownedCodexFallowGateCommand =
 export const ownedDeleteSafetyCommand =
   'MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" "$HOME/.local/share/mise/shims/bun" run "$HOME/code/setup/bin/delete-safety/delete-safety.ts"';
 export const ownedWorkerHistoryGateCommand =
-  'MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" bash "$HOME/code/setup/bin/worker-history-gate/worker-history-gate.sh"';
+  'MISE_GLOBAL_CONFIG_FILE="$HOME/code/setup/mise.toml" bash "$HOME/code/setup/bin/worker-history-gate/worker-history-gate.sh" || exit 2';
 export const herdrHookCommand = 'bash "$HOME/.local/bin/herdr-agent-state.sh"';
 export const codexPreToolCommand = 'bash "$HOME/.local/bin/codex-pre-tool.sh"';
 

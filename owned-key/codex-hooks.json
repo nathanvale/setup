@@ -31,7 +31,7 @@
     {
       "event": "PreToolUse",
       "matcher": "spawn_agent|collaborationspawn_agent",
-      "command": "MISE_GLOBAL_CONFIG_FILE=\"$HOME/code/setup/mise.toml\" bash \"$HOME/code/setup/bin/worker-history-gate/worker-history-gate.sh\"",
+      "command": "MISE_GLOBAL_CONFIG_FILE=\"$HOME/code/setup/mise.toml\" bash \"$HOME/code/setup/bin/worker-history-gate/worker-history-gate.sh\" || exit 2",
       "replaces": ["bash \"$HOME/.claude/hooks/codex/worker-history-gate.sh\""]
     },
     {

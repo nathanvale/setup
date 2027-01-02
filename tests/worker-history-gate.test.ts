@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { testFolder } from "./support/test-folder.ts";
 
@@ -16,8 +22,13 @@ type GateRun = {
   readonly stderr: string;
 };
 
-function runGate(input: string, path = dirname(process.execPath)): GateRun {
+function runGate(
+  input: string,
+  path = dirname(process.execPath),
+  cwd = repoRoot,
+): GateRun {
   const result = Bun.spawnSync(["/bin/sh", launcher], {
+    cwd,
     env: { PATH: path },
     stdin: new TextEncoder().encode(input),
     stdout: "pipe",
@@ -108,39 +119,58 @@ describe("worker history gate", () => {
     );
   });
 
+  test("ignores a bunfig.toml in the session folder", () => {
+    const session = testFolder("worker-history-gate-session-");
+    writeFileSync(join(session, "bunfig.toml"), 'preload = ["./quit.ts"]\n');
+    writeFileSync(join(session, "quit.ts"), "process.exit(0);\n");
+    expectRefusal(
+      runGate(
+        spawnPayload("spawn_agent", { fork_turns: "all" }),
+        dirname(process.execPath),
+        session,
+      ),
+      'fork_turns must be the explicit string "none".',
+    );
+  });
+
   test("leaves every other tool alone", () => {
     expect(
       runGate(JSON.stringify({ tool_name: "read_file", tool_input: {} })),
     ).toEqual({ exitCode: 0, stdout: "", stderr: "" });
   });
 
-  test("the command wired for Codex runs this gate from a HOME checkout", () => {
-    const specs: unknown = JSON.parse(
-      readFileSync(join(repoRoot, "owned-key/codex-hooks.json"), "utf8"),
-    );
-    const hooks: unknown = Reflect.get(Object(specs), "hooks");
-    const wired = (Array.isArray(hooks) ? hooks : []).filter(
-      (hook: unknown) =>
-        Reflect.get(Object(hook), "matcher") ===
-        "spawn_agent|collaborationspawn_agent",
-    );
-    expect(wired).toHaveLength(1);
-    const command: unknown = Reflect.get(Object(wired[0]), "command");
-    const home = testFolder("worker-history-gate-home-");
-    Bun.spawnSync(["mkdir", "-p", join(home, "code")]);
-    Bun.spawnSync(["ln", "-s", repoRoot, join(home, "code/setup")]);
-    const result = Bun.spawnSync(["/bin/sh", "-c", String(command)], {
-      env: {
-        HOME: home,
-        PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
-      },
-      stdin: new TextEncoder().encode(
-        spawnPayload("spawn_agent", { fork_turns: "all" }),
-      ),
-      stdout: "pipe",
-      stderr: "pipe",
+  for (const { checkout, linked, cause } of [
+    { checkout: "present", linked: true, cause: "fork_turns must be" },
+    { checkout: "missing", linked: false, cause: "worker-history-gate.sh" },
+  ]) {
+    test(`the command wired for Codex refuses with the setup checkout ${checkout}`, () => {
+      const specs: unknown = JSON.parse(
+        readFileSync(join(repoRoot, "owned-key/codex-hooks.json"), "utf8"),
+      );
+      const hooks: unknown = Reflect.get(Object(specs), "hooks");
+      const wired = (Array.isArray(hooks) ? hooks : []).filter(
+        (hook: unknown) =>
+          Reflect.get(Object(hook), "matcher") ===
+          "spawn_agent|collaborationspawn_agent",
+      );
+      expect(wired).toHaveLength(1);
+      const command: unknown = Reflect.get(Object(wired[0]), "command");
+      const home = testFolder("worker-history-gate-home-");
+      mkdirSync(join(home, "code"));
+      if (linked) symlinkSync(repoRoot, join(home, "code/setup"));
+      const result = Bun.spawnSync(["/bin/sh", "-c", String(command)], {
+        env: {
+          HOME: home,
+          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+        },
+        stdin: new TextEncoder().encode(
+          spawnPayload("spawn_agent", { fork_turns: "all" }),
+        ),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(result.exitCode).toBe(2);
+      expect(result.stderr.toString()).toContain(cause);
     });
-    expect(result.exitCode).toBe(2);
-    expect(result.stderr.toString()).toContain("fork_turns must be");
-  });
+  }
 });

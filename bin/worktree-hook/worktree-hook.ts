@@ -7,6 +7,8 @@ type WorktreeHookEvent = 'create' | 'remove'
 interface RegisteredWorktree {
 	readonly path: string
 	readonly branch: string | null
+	readonly lockedReason: string | null
+	readonly isBare: boolean
 }
 
 interface WorktreeListing {
@@ -33,6 +35,12 @@ class WorktreeHookRefusal extends Error {
 }
 
 function runGit(cwd: string, args: readonly string[]): GitResult {
+	if (!existsSync(cwd)) {
+		throw new WorktreeHookRefusal(
+			`The folder ${cwd} does not exist.`,
+			'Repair: run git worktree list; if Git still lists it, run git worktree prune.',
+		)
+	}
 	const result = Bun.spawnSync(['git', ...args], {
 		cwd,
 		env: gitChildEnvironment(process.env),
@@ -42,6 +50,12 @@ function runGit(cwd: string, args: readonly string[]): GitResult {
 		timeout: GIT_TIMEOUT_MS,
 		killSignal: 'SIGKILL',
 	})
+	if (result.exitedDueToTimeout) {
+		throw new WorktreeHookRefusal(
+			`git ${args.slice(0, 2).join(' ')} did not finish within ${GIT_TIMEOUT_MS} ms and was stopped.`,
+			'Repair: run git worktree list, inspect what was left behind, then run the same git command by hand.',
+		)
+	}
 	return {
 		exitCode: result.exitCode ?? 1,
 		stdout: result.stdout.toString(),
@@ -75,18 +89,22 @@ function canonicalPath(path: string): string {
 
 function parseWorktreeEntry(entry: string): RegisteredWorktree | null {
 	const fields = entry.split('\0')
-	const path = fields
-		.find((field) => field.startsWith('worktree '))
-		?.slice('worktree '.length)
-	if (path === undefined) return null
-	const ref = fields
-		.find((field) => field.startsWith('branch '))
-		?.slice('branch '.length)
+	const readField = (name: string): string | null => {
+		const field = fields.find(
+			(candidate) => candidate === name || candidate.startsWith(`${name} `),
+		)
+		return field === undefined ? null : field.slice(name.length + 1)
+	}
+	const path = readField('worktree')
+	if (path === null) return null
+	const ref = readField('branch')
 	return {
 		path,
 		branch: ref?.startsWith(BRANCH_REF_PREFIX)
 			? ref.slice(BRANCH_REF_PREFIX.length)
 			: null,
+		lockedReason: readField('locked'),
+		isBare: readField('bare') !== null,
 	}
 }
 
@@ -100,7 +118,14 @@ function listWorktrees(cwd: string): WorktreeListing {
 		.split('\0\0')
 		.map(parseWorktreeEntry)
 		.filter((worktree) => worktree !== null)
-	return { mainCheckout: worktrees[0]?.path ?? cwd, worktrees }
+	const main = worktrees[0]
+	if (main === undefined || main.isBare) {
+		throw new WorktreeHookRefusal(
+			`${cwd} belongs to a bare repository, which has no main checkout to hold .worktrees/.`,
+			'Repair: use git worktree directly, or work from an ordinary clone.',
+		)
+	}
+	return { mainCheckout: main.path, worktrees }
 }
 
 function readRemoteDefaultRef(mainCheckout: string): string | null {
@@ -120,7 +145,10 @@ function toWorktreeFolderName(name: string): string {
 	)
 }
 
-function reopenWorktree(path: string, mainCheckout: string): string {
+function reopenWorktree(
+	{ path, lockedReason }: RegisteredWorktree,
+	mainCheckout: string,
+): string {
 	const ownedRoot = `${canonicalPath(join(mainCheckout, '.worktrees'))}/`
 	if (!canonicalPath(path).startsWith(ownedRoot)) {
 		throw new WorktreeHookRefusal(
@@ -134,13 +162,19 @@ function reopenWorktree(path: string, mainCheckout: string): string {
 			'Repair: run git worktree prune, then try again.',
 		)
 	}
+	if (lockedReason === 'initializing') {
+		throw new WorktreeHookRefusal(
+			`Git never finished creating ${path}, so its files are incomplete.`,
+			`Repair: inspect it, then run git worktree unlock and git worktree remove on ${path}.`,
+		)
+	}
 	return path
 }
 
 function createWorktree(cwd: string, name: string): string {
 	const { mainCheckout, worktrees } = listWorktrees(cwd)
 	const existing = worktrees.find((worktree) => worktree.branch === name)
-	if (existing !== undefined) return reopenWorktree(existing.path, mainCheckout)
+	if (existing !== undefined) return reopenWorktree(existing, mainCheckout)
 	const path = join(mainCheckout, '.worktrees', toWorktreeFolderName(name))
 	const defaultRef = readRemoteDefaultRef(mainCheckout)
 	const isUsableBase =
@@ -161,6 +195,37 @@ function isProtectedBranch(branch: string, defaultBranch: string): boolean {
 		branch.startsWith('release/') ||
 		branch.startsWith('prod/')
 	)
+}
+
+function refuseSharedWorktree(
+	target: RegisteredWorktree,
+	worktrees: readonly RegisteredWorktree[],
+): void {
+	const { path, branch, lockedReason } = target
+	if (lockedReason !== null) {
+		throw new WorktreeHookRefusal(
+			`${path} is locked${lockedReason === '' ? '' : ` (${lockedReason})`}.`,
+			'Repair: find out who locked it, then run git worktree unlock.',
+		)
+	}
+	const others = worktrees.filter((worktree) => worktree !== target)
+	const twin = others.find((worktree) => worktree.branch === branch)
+	if (twin !== undefined) {
+		throw new WorktreeHookRefusal(
+			`checked_out_elsewhere: ${twin.path} has ${branch} checked out too.`,
+			'Repair: switch one of the two worktrees to another branch first.',
+		)
+	}
+	const folder = `${canonicalPath(path)}/`
+	const nested = others.find((worktree) =>
+		canonicalPath(worktree.path).startsWith(folder),
+	)
+	if (nested !== undefined) {
+		throw new WorktreeHookRefusal(
+			`${path} holds another worktree at ${nested.path}.`,
+			'Repair: move or remove the inner worktree first.',
+		)
+	}
 }
 
 function refuseUnfinishedWork(
@@ -229,6 +294,7 @@ function removeWorktree(cwd: string, requestedPath: string): void {
 	}
 	const { path, branch } = target
 	refuseUnfinishedWork(mainCheckout, path, branch)
+	refuseSharedWorktree(target, worktrees)
 	const branchRef = `${BRANCH_REF_PREFIX}${branch}`
 	const head = requireGit(
 		mainCheckout,
@@ -247,9 +313,10 @@ function removeWorktree(cwd: string, requestedPath: string): void {
 	requireGit(mainCheckout, ['worktree', 'remove', path], INSPECT_REPAIR)
 	requireGit(
 		mainCheckout,
-		['branch', '-D', branch],
-		`Repair: the folder is gone and the branch remains; inspect ${branch} before deleting it.`,
+		['update-ref', '-d', branchRef, head],
+		`Repair: the folder is gone and the branch remains, with commits made during the removal; inspect ${branch} before deleting it.`,
 	)
+	runGit(mainCheckout, ['config', '--remove-section', `branch.${branch}`])
 }
 
 function readPayloadText(payload: unknown, key: string): string {

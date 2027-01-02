@@ -1,9 +1,8 @@
 # `bin/` command inventory
 
-This file is the maintained ownership map for tracked files under `bin/`. It
-records the intended invocation, the effective path class, the source owner,
-and the covering route or test. It is a review index, not a replacement for a
-command's `--help`, source, or owning package documentation.
+This file is the ownership map for tracked files under `bin/`: invocation,
+path class, source owner and covering route or test. It does not replace a
+command's `--help`, source or package documentation.
 
 Check this inventory against `git ls-files --stage 'bin/**'`. Git mode
 100755 identifies executable regular files; mode 120000 identifies a symlink
@@ -34,18 +33,15 @@ Status labels in the tables are deliberately narrow:
 
 - `public` means a user, app, launch agent, config, or package route is
   intended to invoke the file.
-- `helper` means the file is sourced, wrapped, or otherwise consumed by another
-  command.
-- `unqualified` means the file has an invocation shape, but this checkout does
-  not establish a current caller or dedicated covering test. It is not a claim
-  that the file is unused or retired.
+- `helper` means another command sources, wraps or consumes the file.
+- `unqualified` means no current caller or dedicated test is established here;
+  it does not mean unused or retired.
 - `test`, `retired`, and `template` identify their repository roles.
 
 ## Top-level commands
 
-These 37 executable files are exposed as `TOP` through the managed `HOME/bin`
-directory. The command column shows the basename after activation; the direct
-path remains valid when a caller has not activated the managed tree.
+These 38 executable files are exposed as `TOP` through the managed `HOME/bin`
+directory; the direct path works too.
 
 | Status | File | Intended invocation | Source owner and covering route |
 | --- | --- | --- | --- |
@@ -71,6 +67,7 @@ path remains valid when a caller has not activated the managed tree.
 | unqualified | `bin/obsidian-restart.sh` | `bin/obsidian-restart.sh` | Source: self. Current tracked caller and dedicated covering test are unverified. |
 | direct | `bin/open-chrome-clipboard` | `open-chrome-clipboard PROFILE_DIRECTORY` | Source: self. No tracked machine-specific shortcut is installed. |
 | unqualified | `bin/open-dev-document` | `open-dev-document FILE [FILE ...]` | Source: self help. Current tracked caller and dedicated covering test are unverified. |
+| public | `bin/publish-page` | `publish-page FILE.html [NAME]` | Source: self help. Test: `bin/test/publish-page-test.sh`. |
 | unqualified | `bin/quarantine` | `quarantine <subcommand>` | Source: self help. Current tracked caller and dedicated covering test are unverified. |
 | unqualified | `bin/raycast_install_extensions.sh` | `bin/raycast_install_extensions.sh` | Source: self. It opens extension store pages; current tracked caller and dedicated covering test are unverified. |
 | public | `bin/review-my-diff` | `review-my-diff` | Source: self. Route: `config/tmux/tmux.conf:146`; The command has a help path; no dedicated behavior test is recorded. |
@@ -166,6 +163,7 @@ invocation map and describes the process and qualification boundaries.
 | test | `bin/test/symlinks-manage-test.sh` | `bin/dotfiles/symlinks/symlinks_manage.sh` | Test source: this file. Run: `bin/test/symlinks-manage-test.sh`. |
 | test | `bin/test/mise-config-review-test.sh` | `bin/dotfiles/mise-config-review` | Test source: this file. Run: `bin/test/mise-config-review-test.sh`. |
 | test | `bin/test/pnpm-provision-test.sh` | `bin/dotfiles/pnpm-provision` | Test source: this file. Run: `bin/test/pnpm-provision-test.sh`. |
+| test | `bin/test/publish-page-test.sh` | `bin/publish-page` | Run this file. |
 | test | `bin/test/husky-direct-pins-test.sh` | `config/husky/direct-pins.sh` via `config/husky/init.sh` | Test source: this file. Run: `bin/test/husky-direct-pins-test.sh`. |
 | test | `bin/test/husky-toolchain-guard-test.sh` | `config/husky/toolchain-guard.sh` via `config/husky/init.sh` | Test source: this file. Run: `bin/test/husky-toolchain-guard-test.sh`. |
 | test | `bin/test/symlinks-real-directory-test.sh` | `bin/dotfiles/symlinks/symlinks_manage.sh` replacement and recovery | Test source: this file. Run: `bin/test/symlinks-real-directory-test.sh`. |

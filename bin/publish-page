@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# publish-page - Copy one self-contained HTML file to the Mac Mini and print
+# its pages.nathanvale.com URL.
+#
+# The Mini serves ~/Sites/pages/<name>/index.html through Caddy (home network
+# and Mini link) and the Cloudflare tunnel behind the hi@nathanvale.com Google
+# login (everywhere else). Owner doc: the wiki note "Home Web Access".
+
+set -euo pipefail
+
+PROGRAM_NAME='publish-page'
+MINI_HOST="${PUBLISH_PAGE_HOST:-mac-mini}"
+PAGES_ROOT="${PUBLISH_PAGE_ROOT:-Sites/pages}"
+BASE_URL="${PUBLISH_PAGE_BASE_URL:-https://pages.nathanvale.com}"
+
+usage() {
+  cat <<'EOF'
+Usage: publish-page [--replace] FILE.html [NAME]
+
+Copies FILE.html to the Mac Mini as pages/NAME/index.html and prints its URL:
+  https://pages.nathanvale.com/NAME/
+
+NAME defaults to the file name without .html, in lower case with spaces
+turned into hyphens. It may use a-z, 0-9 and hyphens only.
+
+The page must be one self-contained file (images embedded). Off the home
+network it opens only after Google sign-in as hi@nathanvale.com.
+
+Options:
+  --replace   overwrite a page that is already published under NAME
+  -h, --help  show this help
+EOF
+}
+
+fail() {
+  printf '%s:error:%s:%s Repair: %s\n' "$PROGRAM_NAME" "$1" "$2" "$3" >&2
+  exit "${4:-1}"
+}
+
+UNREACHABLE_REPAIR="turn on Mini link or join home Wi-Fi, check 'ssh mac-mini' works, then run publish-page again."
+
+replace=false
+positional=()
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -h | --help) usage; exit 0 ;;
+    --replace) replace=true ;;
+    --) shift; positional+=("$@"); break ;;
+    -*) fail 'usage-invalid' "unknown option '$1'." 'see publish-page --help.' 2 ;;
+    *) positional+=("$1") ;;
+  esac
+  shift
+done
+
+[[ "${#positional[@]}" -ge 1 && "${#positional[@]}" -le 2 ]] \
+  || fail 'usage-invalid' 'expected FILE.html and an optional NAME.' 'see publish-page --help.' 2
+
+source_file="${positional[0]}"
+[[ -f "$source_file" ]] || fail 'file-missing' "no file at '$source_file'." 'pass the path of an existing .html file.' 2
+case "$source_file" in
+  *.html | *.htm) ;;
+  *) fail 'file-not-html' "'$source_file' is not an .html file." 'save the page as one self-contained .html file.' 2 ;;
+esac
+
+if [[ "${#positional[@]}" -eq 2 ]]; then
+  page_name="${positional[1]}"
+else
+  page_name="$(basename "$source_file")"
+  page_name="${page_name%.*}"
+  page_name="$(printf '%s' "$page_name" | tr '[:upper:] _' '[:lower:]--')"
+fi
+
+[[ "$page_name" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] \
+  || fail 'name-invalid' "page name '$page_name' is not a-z, 0-9 and hyphens." 'pass NAME as a second argument, for example cork-wall-manual.' 2
+
+page_dir="$PAGES_ROOT/$page_name"
+page_file="$page_dir/index.html"
+staging_file="$page_dir/.index.html.publishing.$$.$RANDOM"
+exists_repair="pick another NAME, or pass --replace to overwrite '$page_name'."
+
+if [[ "$replace" == false ]]; then
+  exists_status=0
+  ssh -o BatchMode=yes "$MINI_HOST" "test -e '$page_file'" || exists_status=$?
+  case "$exists_status" in
+    0) fail 'page-exists' "a page is already published as '$page_name'." "$exists_repair" 3 ;;
+    1) ;;
+    *) fail 'mini-unreachable' "cannot check '$page_name' on '$MINI_HOST' over SSH." "$UNREACHABLE_REPAIR" 4 ;;
+  esac
+fi
+
+ssh -o BatchMode=yes "$MINI_HOST" "mkdir -p '$page_dir' && chmod 755 '$page_dir'" \
+  || fail 'mini-unreachable' "cannot reach '$MINI_HOST' over SSH." "$UNREACHABLE_REPAIR" 4
+scp -q -o BatchMode=yes "$source_file" "$MINI_HOST:$staging_file" \
+  || fail 'copy-failed' "could not copy '$source_file' to '$MINI_HOST'." "$UNREACHABLE_REPAIR" 4
+
+if [[ "$replace" == true ]]; then
+  commit_script="chmod 644 '$staging_file' && mv -f '$staging_file' '$page_file'"
+else
+  commit_script="chmod 644 '$staging_file' || exit 1
+if ln '$staging_file' '$page_file' 2>/dev/null; then rm -f '$staging_file'; exit 0; fi
+rm -f '$staging_file'
+test -e '$page_file' && exit 3
+exit 1"
+fi
+
+commit_status=0
+ssh -o BatchMode=yes "$MINI_HOST" "$commit_script" || commit_status=$?
+case "$commit_status" in
+  0) ;;
+  3) fail 'page-exists' "another publish claimed '$page_name' first." "$exists_repair" 3 ;;
+  *)
+    ssh -o BatchMode=yes "$MINI_HOST" "rm -f '$staging_file'" || true
+    fail 'copy-failed' "could not move the page into place on '$MINI_HOST'." "$UNREACHABLE_REPAIR" 4
+    ;;
+esac
+
+printf '%s/%s/\n' "$BASE_URL" "$page_name"

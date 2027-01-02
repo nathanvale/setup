@@ -3,7 +3,7 @@ interface PreToolUseInput {
 	tool_input: Record<string, unknown>
 }
 
-const REPAIR = 'Retry the spawn_agent call with fork_turns: none.'
+const REPAIR = 'Repair: retry the spawn_agent call with fork_turns: none.'
 const SPAWN_TOOL_NAMES = new Set(['spawn_agent', 'collaborationspawn_agent'])
 
 function refuse(reason: string): never {

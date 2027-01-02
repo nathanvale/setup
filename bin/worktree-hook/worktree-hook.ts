@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { gitChildEnvironment } from '../git-safety/git-utils'
 
@@ -39,6 +39,12 @@ function runGit(cwd: string, args: readonly string[]): GitResult {
 		throw new WorktreeHookRefusal(
 			`The folder ${cwd} does not exist.`,
 			'Repair: run git worktree list; if Git still lists it, run git worktree prune.',
+		)
+	}
+	if (!statSync(cwd).isDirectory()) {
+		throw new WorktreeHookRefusal(
+			`${cwd} is not a folder.`,
+			'Repair: run the session from inside a Git repository.',
 		)
 	}
 	const result = Bun.spawnSync(['git', ...args], {
@@ -145,6 +151,15 @@ function toWorktreeFolderName(name: string): string {
 	)
 }
 
+function hasIndex(path: string): boolean {
+	const index = requireGit(
+		path,
+		['rev-parse', '--path-format=absolute', '--git-path', 'index'],
+		'Repair: run git worktree repair, then try again.',
+	)
+	return existsSync(index.trim())
+}
+
 function reopenWorktree(
 	{ path, lockedReason }: RegisteredWorktree,
 	mainCheckout: string,
@@ -162,7 +177,7 @@ function reopenWorktree(
 			'Repair: run git worktree prune, then try again.',
 		)
 	}
-	if (lockedReason === 'initializing') {
+	if (lockedReason === 'initializing' || !hasIndex(path)) {
 		throw new WorktreeHookRefusal(
 			`Git never finished creating ${path}, so its files are incomplete.`,
 			`Repair: inspect it, then run git worktree unlock and git worktree remove on ${path}.`,
@@ -232,6 +247,7 @@ function refuseUnfinishedWork(
 	mainCheckout: string,
 	path: string,
 	branch: string,
+	head: string,
 ): void {
 	const defaultBranch = readRemoteDefaultRef(mainCheckout)?.replace(
 		/^origin\//,
@@ -264,7 +280,7 @@ function refuseUnfinishedWork(
 	const merged = runGit(mainCheckout, [
 		'merge-base',
 		'--is-ancestor',
-		`${BRANCH_REF_PREFIX}${branch}`,
+		head,
 		`${BRANCH_REF_PREFIX}${defaultBranch}`,
 	])
 	if (shallow.stdout.trim() !== 'false' || merged.exitCode !== 0) {
@@ -293,14 +309,14 @@ function removeWorktree(cwd: string, requestedPath: string): void {
 		)
 	}
 	const { path, branch } = target
-	refuseUnfinishedWork(mainCheckout, path, branch)
-	refuseSharedWorktree(target, worktrees)
 	const branchRef = `${BRANCH_REF_PREFIX}${branch}`
 	const head = requireGit(
 		mainCheckout,
 		['rev-parse', '--verify', branchRef],
 		INSPECT_REPAIR,
 	).trim()
+	refuseUnfinishedWork(mainCheckout, path, branch, head)
+	refuseSharedWorktree(target, worktrees)
 	requireGit(
 		mainCheckout,
 		[

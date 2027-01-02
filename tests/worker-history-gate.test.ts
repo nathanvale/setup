@@ -14,7 +14,7 @@ const launcher = join(
   repoRoot,
   "bin/worker-history-gate/worker-history-gate.sh",
 );
-const repair = "Retry the spawn_agent call with fork_turns: none.";
+const repair = "Repair: retry the spawn_agent call with fork_turns: none.";
 
 type GateRun = {
   readonly exitCode: number;
@@ -139,11 +139,30 @@ describe("worker history gate", () => {
     ).toEqual({ exitCode: 0, stdout: "", stderr: "" });
   });
 
-  for (const { checkout, linked, cause } of [
-    { checkout: "present", linked: true, cause: "fork_turns must be" },
-    { checkout: "missing", linked: false, cause: "worker-history-gate.sh" },
+  for (const { title, linked, forkTurns, exitCode, causes } of [
+    {
+      title: "refuses inherited history",
+      linked: true,
+      forkTurns: "all",
+      exitCode: 2,
+      causes: ["fork_turns must be", "Repair: "],
+    },
+    {
+      title: "allows a fresh worker",
+      linked: true,
+      forkTurns: "none",
+      exitCode: 0,
+      causes: [],
+    },
+    {
+      title: "refuses when the setup checkout is missing",
+      linked: false,
+      forkTurns: "none",
+      exitCode: 2,
+      causes: ["worker-history-gate.sh is missing", "Repair: "],
+    },
   ]) {
-    test(`the command wired for Codex refuses with the setup checkout ${checkout}`, () => {
+    test(`the command wired for Codex ${title}, with Bun only among the mise shims`, () => {
       const specs: unknown = JSON.parse(
         readFileSync(join(repoRoot, "owned-key/codex-hooks.json"), "utf8"),
       );
@@ -158,19 +177,26 @@ describe("worker history gate", () => {
       const home = testFolder("worker-history-gate-home-");
       mkdirSync(join(home, "code"));
       if (linked) symlinkSync(repoRoot, join(home, "code/setup"));
+      const shims = join(home, ".local/share/mise/shims");
+      mkdirSync(shims, { recursive: true });
+      symlinkSync(process.execPath, join(shims, "bun"));
+      const tools = testFolder("worker-history-gate-tools-");
+      symlinkSync(Bun.which("bash") ?? "", join(tools, "bash"));
       const result = Bun.spawnSync(["/bin/sh", "-c", String(command)], {
         env: {
           HOME: home,
-          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
+          PATH: tools,
         },
         stdin: new TextEncoder().encode(
-          spawnPayload("spawn_agent", { fork_turns: "all" }),
+          spawnPayload("spawn_agent", { fork_turns: forkTurns }),
         ),
         stdout: "pipe",
         stderr: "pipe",
       });
-      expect(result.exitCode).toBe(2);
-      expect(result.stderr.toString()).toContain(cause);
+      expect(result.exitCode).toBe(exitCode);
+      for (const cause of causes) {
+        expect(result.stderr.toString()).toContain(cause);
+      }
     });
   }
 });

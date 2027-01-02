@@ -84,7 +84,9 @@ function remove(
   );
 }
 
-function pathThatActsBeforeRemoval(
+function pathThatActsBefore(
+  gitCommand: string,
+  folderToActIn: string,
   action: string,
 ): Readonly<Record<string, string>> {
   const realGit = Bun.which("git");
@@ -93,7 +95,7 @@ function pathThatActsBeforeRemoval(
   const wrapper = join(folder, "git");
   writeFileSync(
     wrapper,
-    `#!/bin/sh\nif [ "$1 $2" = "worktree remove" ]; then\n  for path; do :; done\n  (cd "$path" && ${action}) >/dev/null 2>&1\nfi\nexec "${realGit}" "$@"\n`,
+    `#!/bin/sh\ncase "$*" in "${gitCommand}"*) (cd "${folderToActIn}" && ${action}) >/dev/null 2>&1 ;; esac\nexec "${realGit}" "$@"\n`,
   );
   chmodSync(wrapper, 0o755);
   return { PATH: `${folder}:${gitEnv.PATH}`, REAL_GIT: realGit };
@@ -219,6 +221,31 @@ describe("worktree hook: create", () => {
     expect(existsSync(join(repo, ".worktrees", "taken"))).toBe(false);
   });
 
+  test("refuses to reopen an unfinished checkout whatever language Git wrote", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "partiel");
+    git(repo, "worktree", "lock", "--reason", "initialisation", path);
+    const index = git(
+      path,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "index",
+    );
+    renameSync(index, `${index}.lock`);
+    const run = create(repo, "partiel");
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toContain("never finished");
+  });
+
+  test("reopens a finished checkout that someone locked", () => {
+    const repo = makeRepo();
+    const path = createdPath(repo, "kept");
+    git(repo, "worktree", "lock", "--reason", "in use", path);
+    expect(createdPath(repo, "kept")).toBe(path);
+  });
+
   test("refuses to reopen a checkout Git never finished", () => {
     const repo = makeRepo();
     const path = createdPath(repo, "partial");
@@ -257,22 +284,31 @@ function makeBareClone(): string {
 }
 
 describe("worktree hook: remove", () => {
-  test("keeps the branch when a commit lands during the removal", () => {
-    const repo = makeRepo();
-    const path = createdPath(repo, "race");
-    const run = remove(
-      repo,
-      path,
-      pathThatActsBeforeRemoval(
-        '"$REAL_GIT" commit --allow-empty -m "feat: late work"',
-      ),
-    );
-    expect(run.exitCode).toBe(1);
-    expect(run.stderr).toContain("Repair: ");
-    expect(git(repo, "log", "-1", "--format=%s", "race")).toBe(
-      "feat: late work",
-    );
-  });
+  for (const moment of [
+    "worktree remove",
+    "update-ref refs/agent-worktree",
+    "merge-base --is-ancestor",
+    "rev-parse --verify refs/heads/race",
+  ]) {
+    test(`keeps the branch when a commit lands just before git ${moment}`, () => {
+      const repo = makeRepo();
+      const path = createdPath(repo, "race");
+      const run = remove(
+        repo,
+        path,
+        pathThatActsBefore(
+          moment,
+          path,
+          '"$REAL_GIT" commit --allow-empty -m "feat: late work"',
+        ),
+      );
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toContain("Repair: ");
+      expect(git(repo, "log", "-1", "--format=%s", "race")).toBe(
+        "feat: late work",
+      );
+    });
+  }
 
   test("keeps a file written during the removal", () => {
     const repo = makeRepo();
@@ -280,7 +316,7 @@ describe("worktree hook: remove", () => {
     const run = remove(
       repo,
       path,
-      pathThatActsBeforeRemoval("echo keep > late.txt"),
+      pathThatActsBefore("worktree remove", path, "echo keep > late.txt"),
     );
     expect(run.exitCode).toBe(1);
     expect(readFileSync(join(path, "late.txt"), "utf8")).toBe("keep\n");
@@ -336,6 +372,15 @@ describe("worktree hook: remove", () => {
     symlinkSync(repo, link);
     expect(remove(repo, join(link, ".worktrees", "via-link")).exitCode).toBe(0);
     expect(existsSync(path)).toBe(false);
+  });
+
+  test("names the cause and Repair when the session folder is a file", () => {
+    const file = join(testFolder("worktree-hook-file-"), "file");
+    writeFileSync(file, "");
+    const run = remove(file, file);
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr).toContain("is not a folder");
+    expect(run.stderr).toContain("Repair: ");
   });
 
   test("names the cause and Repair when the session folder is gone", () => {

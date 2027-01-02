@@ -1,6 +1,6 @@
 #!/bin/sh
 
-repair='Retry the spawn_agent call with fork_turns: none.'
+repair='Repair: retry the spawn_agent call with fork_turns: none.'
 script_dir=${0%/*}
 
 if ! bun_executable=$(command -v bun 2>/dev/null); then
